@@ -1,2 +1,5 @@
 build/
 *.wav
+node_modules/
+/projects/
+.env

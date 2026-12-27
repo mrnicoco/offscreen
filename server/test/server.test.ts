@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { WebSocket } from 'ws'
+import { apply, isObj, type Obj, type Op, read } from '../src/address.ts'
+import { Meter } from '../src/loudness.ts'
+import { serve } from '../src/main.ts'
+import { Projects } from '../src/projects.ts'
+
+const engine = process.env.OFFSCREEN_ENGINE ?? join(import.meta.dirname, '../../build/offscreen')
+const example = async (name: string) => JSON.parse(await readFile(join(import.meta.dirname, `../../engine/examples/${name}.json`), 'utf8')) as Obj
+const password = 'correct horse battery'
+let folder: string, server: Awaited<ReturnType<typeof serve>>
+
+before(async () => {
+  folder = await mkdtemp(join(tmpdir(), 'offscreen-'))
+  server = await serve({ engine, data: join(folder, 'served'), host: '127.0.0.1', port: 0, password })
+  await server.projects.create('beat', await example('patterns'))
+})
+after(async () => { await server.close(); await rm(folder, { recursive: true }) })
+
+const form = (path: string, fields: Record<string, string>) => fetch(server.url + path, { method: 'POST', body: new URLSearchParams(fields), redirect: 'manual' })
+const login = async () => (await form('/login', { password })).headers.get('set-cookie')!.split(';')[0]
+const tick = (ms: number) => new Promise(done => setTimeout(done, ms))
+
+test('every operation can be taken back', async () => {
+  const p = await example('orbit-ring'), old = structuredClone(p)
+  const steps: Op[] = [
+    { op: 'set', at: 'music/strings/level_db', value: -3 },
+    { op: 'set', at: 'music/strings/pan', value: 0.5 },
+    { op: 'set', at: 'music/strings/pan/curve', value: [[0, 0], [2, -0.5]] },
+    { op: 'add', to: 'music/strings/pan/modulators', item: { type: 'lfo', depth: 0.2 } },
+    { op: 'set', at: 'music/strings/pan/lfo/rate_hz', value: 3 },
+    { op: 'set', at: 'music/strings/pan', value: 0.1 },
+    { op: 'add', to: 'music/strings/inserts', item: { type: 'echo' }, before: undefined },
+    { op: 'move', at: 'music', to: 'tracks' },
+    { op: 'remove', at: 'music/strings' },
+    { op: 'set', at: 'tempo', value: [{ beat: 0, bpm: 90 }] },
+  ]
+  const back = steps.map(s => apply(p, s).back)
+  assert.notDeepEqual(p, old)
+  assert.throws(() => read(p, 'music/strings'), /nothing at/)
+  for (const b of back.reverse()) apply(p, b)
+  assert.ok(isObj(read(p, 'music/strings/level_db')))
+  // What remains are empty lists and settings written as objects, which mean the same to the engine.
+  const same = (x: unknown): unknown => Array.isArray(x) ? x.map(same) : x && typeof x === 'object'
+    ? (k => k.length === 1 && k[0][0] === 'value' ? k[0][1] : k.length ? Object.fromEntries(k) : undefined)(Object.entries(x).map(([k, v]) => [k, same(v)] as const).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => a < b ? -1 : 1)) : x
+  assert.deepEqual(same(p), same(old))
+  assert.throws(() => apply(p, { op: 'set', at: '__proto__/x', value: 1 }), /not an address/)
+})
+
+test('edits are kept, undone one by one, and survive a crash', async () => {
+  const projects = new Projects(join(folder, 'kept'), engine)
+  const p = await projects.create('film', await example('patterns'))
+  await p.edit('You', 'Louder bass', [{ op: 'set', at: 'bass/level_db', value: -6 }])
+  await p.edit('Claude', 'An echo', [{ op: 'add', to: 'bass/inserts', item: { type: 'echo', time_s: 0.2 } }])
+  await p.edit('You', 'Shorter echo', [{ op: 'set', at: 'bass/echo/time_s', value: 0.1 }])
+  await assert.rejects(p.edit('You', 'Wrong', [{ op: 'set', at: 'bass/level_db', value: 0 }, { op: 'set', at: 'bass/pan', value: 9 }]), /outside -1 to 1/)
+  assert.equal(read(p.data, 'bass/level_db'), -6)
+  await p.undo('You', 1)
+  assert.equal(read(p.data, 'bass/level_db'), -12)
+  assert.equal(read(p.data, 'bass/echo/time_s'), 0.1)
+  await assert.rejects(p.undo('You', 2), /a later edit changed the same place/)
+  await assert.rejects(p.undo('You', 1), /already undone/)
+  await p.undo('You', 4)  // the undo itself
+  assert.equal(read(p.data, 'bass/level_db'), -6)
+  await p.undo('You', 1)
+  await assert.rejects(p.edit('Claude', 'Secrets', [{ op: 'set', at: 'bass/source', value: { type: 'file', file: '../../secret.wav' } }]), /not a file of this project/)
+  await Promise.all(Array.from({ length: 20 }, (_, i) => p.edit('You', `Pan ${i}`, [{ op: 'set', at: 'bass/pan', value: i / 20 }])))
+  const last = p.edits.at(-1)!.n
+  assert.equal(last, 26)
+
+  // The history was written, but the project was not, and the next line was cut.
+  const lost = { n: last + 1, at: '', by: 'You', label: 'Lost', ops: [{ op: 'set', at: 'bass/pan', value: -1 }], back: [] }
+  await appendFile(join(p.folder, 'history.jsonl'), JSON.stringify(lost) + '\n{"n": 28, "a')
+  projects.close()
+  const again = new Projects(join(folder, 'kept'), engine), q = await again.get('film')
+  assert.equal(read(q.data, 'bass/pan'), -1)
+  await q.restore('You', 3)
+  assert.equal(read(q.data, 'bass/level_db'), -6)
+  assert.equal(read(q.data, 'bass/echo/time_s'), 0.1)
+  assert.throws(() => read(q.data, 'bass/pan'), /nothing at/)
+  await assert.rejects(again.get('../film'), /can't be the id/)
+  again.close()
+})
+
+test('nobody gets in without the password', async () => {
+  assert.match(await (await fetch(server.url)).text(), /type="password"/)
+  for (const path of ['/api/projects', '/api/projects/beat', '/files/beat/x.wav', '/api/catalogue']) assert.equal((await fetch(server.url + path)).status, 401)
+  const refused = await fetch(`${server.url}/mcp`, { method: 'POST', body: '{}' })
+  assert.equal(refused.status, 401)
+  assert.match(refused.headers.get('www-authenticate')!, /resource_metadata="http.*oauth-protected-resource\/mcp"/)
+  assert.equal((await form('/login', { password: 'wrong' })).status, 403)
+  const cookie = await login()
+  assert.equal((await fetch(`${server.url}/api/projects`, { headers: { cookie } })).status, 200)
+  assert.equal((await fetch(`${server.url}/api/projects`, { method: 'POST', headers: { cookie, origin: 'https://evil.example' }, body: '{}' })).status, 403)
+  for (const headers of [{ cookie, origin: 'https://evil.example' }, { origin: server.url }] as Record<string, string>[]) {
+    const s = new WebSocket(`${server.url.replace('http', 'ws')}/live?project=beat`, { headers })
+    assert.match(await new Promise<string>(done => { s.on('error', e => done(e.message)); s.on('open', () => done('open')) }), /403/)
+  }
+  await assert.rejects(serve({ engine, data: folder, host: '0.0.0.0', port: 0 }), /set OFFSCREEN_PASSWORD/)
+})
+
+async function connect() {
+  const meta = await (await fetch(`${server.url}/.well-known/oauth-protected-resource/mcp`)).json() as { resource: string; authorization_servers: string[] }
+  const oauth = await (await fetch(`${meta.authorization_servers[0]}/.well-known/oauth-authorization-server`)).json() as Record<string, string>
+  const register = (redirect: string) => fetch(oauth.registration_endpoint, { method: 'POST', body: JSON.stringify({ client_name: 'Claude', redirect_uris: [redirect] }) })
+  assert.equal((await register('https://evil.example/callback')).status, 400)
+  const redirect = 'https://claude.ai/api/mcp/auth_callback', client = await (await register(redirect)).json() as { client_id: string }
+  const verifier = randomBytes(32).toString('base64url'), challenge = createHash('sha256').update(verifier).digest('base64url')
+  const ask = { client_id: client.client_id, redirect_uri: redirect, response_type: 'code', code_challenge: challenge, code_challenge_method: 'S256', state: 'a&b', resource: meta.resource }
+  const page = await (await fetch(`${oauth.authorization_endpoint}?${new URLSearchParams(ask)}`)).text()
+  assert.match(page, /return to claude\.ai/)
+  assert.equal((await form('/oauth/authorize', { ...ask, password: 'wrong' })).status, 403)
+  assert.equal((await form('/oauth/authorize', { ...ask, redirect_uri: 'https://claude.ai/other', password })).status, 400)
+  const code = async () => {
+    const back = new URL((await form('/oauth/authorize', { ...ask, password })).headers.get('location')!)
+    assert.equal(back.searchParams.get('state'), 'a&b')
+    return back.searchParams.get('code')!
+  }
+  const exchange = (fields: Record<string, string>) => form('/oauth/token', { client_id: client.client_id, ...fields })
+  assert.equal((await exchange({ grant_type: 'authorization_code', code: await code(), redirect_uri: redirect, code_verifier: 'guess' })).status, 400)
+  const good = await code(), fields = { grant_type: 'authorization_code', code: good, redirect_uri: redirect, code_verifier: verifier }
+  const first = await (await exchange(fields)).json() as Record<string, string>
+  assert.equal((await exchange(fields)).status, 400)  // a code works once
+  const second = await (await exchange({ grant_type: 'refresh_token', refresh_token: first.refresh_token })).json() as Record<string, string>
+  assert.deepEqual(await (await exchange({ grant_type: 'refresh_token', refresh_token: first.refresh_token })).json(), { error: 'invalid_grant' })
+  return second.access_token
+}
+
+test('Claude signs in, reads, edits, renders and undoes', async () => {
+  const token = await connect()
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }))
+  const call = async (name: string, args: object) => {
+    const r = await client.callTool({ name, arguments: args as Record<string, unknown> })
+    return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text, content: r.content as { resource?: { blob: string } }[] }
+  }
+  assert.equal((await client.listTools()).tools.length, 12)
+  assert.match((await call('list_projects', {})).text, /beat: One beat/)
+  assert.match((await call('read_project', { project: 'beat' })).text, /bass: synth, 2 placements; level_db -12/)
+  assert.match((await call('read_format', {})).text, /Drum pads/)
+  assert.match((await call('read_catalogue', { section: 'effects' })).text, /reverb/)
+  const loud = JSON.parse((await call('render', { project: 'beat', from: 4, to: 10 })).text)
+  assert.equal(loud.seconds, 6)
+  const wrong = await call('edit_project', { project: 'beat', label: 'x', operations: [{ op: 'add', to: 'bass/inserts', item: { type: 'flanger' } }] })
+  assert.ok(wrong.wrong && /Choose one of: lowpass/.test(wrong.text))
+  assert.match((await call('edit_project', { project: 'beat', label: 'Quieter', operations: [{ op: 'set', at: 'master/level_db', value: -10 }] })).text, /1\. Quieter \(Claude/)
+  const soft = JSON.parse((await call('render', { project: 'beat', from: 4, to: 10 })).text)
+  assert.ok(Math.abs(loud.loudness_lufs - soft.loudness_lufs - 10) < 0.3, `${loud.loudness_lufs} then ${soft.loudness_lufs}`)
+  assert.match((await call('undo_edit', { project: 'beat', edit: 1 })).text, /undoes 1/)
+  const midi = (await call('export_midi', { project: 'beat' })).content[1].resource!.blob
+  await call('create_project', { id: 'copy', name: 'Copy', length_seconds: 4 })
+  assert.match((await call('import_midi', { project: 'copy', name: 'Beat', data: midi })).text, /Done/)
+  assert.equal(read((await server.projects.get('copy')).data, 'length_seconds'), 19.143)  // 32 beats at 112 bpm, and 2 seconds
+  assert.match((await call('import_midi', { project: 'copy', name: 'Beat', data: midi, at_seconds: 3 })).text, /Done/)
+  assert.match((await call('read_project', { project: 'copy' })).text, /beat\/drums/)
+
+  const cookie = await login()
+  const part = await fetch(loud.listen, { headers: { cookie, range: 'bytes=0-43' } })
+  assert.equal(part.status, 206)
+  assert.equal(Buffer.from(await part.arrayBuffer()).toString('latin1', 0, 4), 'RIFF')
+  await client.close()
+})
+
+test('a browser hears the project and the edits of others', async () => {
+  const cookie = await login(), project = await server.projects.create('heard', await example('patterns'))
+  const socket = new WebSocket(`${server.url.replace('http', 'ws')}/live?project=heard`, { headers: { cookie, origin: server.url } })
+  const told: Obj[] = [], sound: { counter: number; at: number; peak: number }[] = []
+  socket.on('message', (data: Buffer, binary) => {
+    if (!binary) return void told.push(JSON.parse(String(data)))
+    let peak = 0
+    for (let i = 12; i < data.length; i += 2) peak = Math.max(peak, Math.abs(data.readInt16LE(i)))
+    sound.push({ counter: data.readUInt32LE(0), at: data.readDoubleLE(4), peak })
+  })
+  const until = async (what: () => unknown) => { for (let i = 0; i < 300 && !what(); ++i) await tick(10); assert.ok(what()) }
+  const send = (m: object) => socket.send(JSON.stringify(m))
+  await until(() => told.some(m => m.type === 'project'))
+  send({ do: 'seek', seconds: 4 }); send({ do: 'play' })
+  await until(() => sound.length >= 8)
+  assert.ok(sound[0].at >= 4 && sound.every((s, i) => !i || Math.abs(s.at - sound[i - 1].at - 0.1) < 1e-6), 'the pieces follow each other')
+  assert.ok(sound.length < 12, 'it does not run far ahead')
+  assert.ok(sound.some(s => s.peak > 5000))
+
+  await project.edit('Claude', 'Silence', [{ op: 'set', at: 'master/level_db', value: -120 }])
+  const then = sound.length
+  await until(() => sound.length > then + 4)
+  assert.ok(sound.at(-1)!.peak < 5)
+  assert.ok(told.some(m => m.type === 'edit'))
+  send({ do: 'undo', edit: 1, ref: 'u' })
+  await until(() => told.some(m => m.type === 'done' && m.ref === 'u'))
+  send({ do: 'edit', label: 'Two', ops: [{ op: 'add', to: 'bass/inserts', item: { type: 'saturator' } }], ref: 'e' })
+  await until(() => told.some(m => m.type === 'done' && m.ref === 'e'))
+  send({ do: 'edit', label: 'Wrong', ops: [{ op: 'remove', at: 'nobody' }], ref: 'w' })
+  await until(() => told.some(m => m.type === 'mistake' && m.ref === 'w'))
+  send({ do: 'seek', seconds: 17.5 })
+  await until(() => told.some(m => m.type === 'ended'))
+  socket.close()
+})
+
+test('loudness follows the standard', () => {  // EBU Tech 3341: a 1 kHz tone at -23 dB on both sides is -23 LUFS
+  const tone = (seconds: number, silence: number) => {
+    const m = new Meter(), g = 10 ** (-23 / 20)
+    for (let i = 0; i < 48000 * seconds; ++i) { const x = g * Math.sin(2 * Math.PI * 1000 * i / 48000); m.add(x, x) }
+    for (let i = 0; i < 48000 * silence; ++i) m.add(0, 0)
+    return m.result()
+  }
+  assert.equal(tone(10, 0).loudness, -23)
+  assert.equal(tone(10, 0).peak, -23)
+  assert.deepEqual(tone(2, 1).silences, [{ from: 2, to: 3 }])
+  assert.equal(new Meter().result().loudness, null)
+})

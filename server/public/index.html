@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offscreen</title>
+<style>
+:root{color-scheme:light dark;--line:light-dark(#c4c7cc,#43464c);--soft:light-dark(#54575c,#a5a8ad);--hot:light-dark(#d94300,#ff6a26);--bg:light-dark(#e9eaec,#141517)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font:16px/1.5 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:24px 16px 64px}
+h1{font-size:28px;font-weight:500;margin:0 0 16px}h2{font-size:19px;font-weight:500;margin:36px 0 8px}
+button,select,input{font:inherit}button,select{min-height:40px;padding:0 14px}select,input[type=file]{max-width:100%}input[type=range]{width:100%;accent-color:var(--hot)}
+label{max-width:100%}.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.bar input[type=range]{flex:1 1 240px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,2fr) 84px 72px;gap:12px;align-items:center;border-top:1px solid var(--line);padding:6px 0}
+.row span:first-child{overflow-wrap:anywhere}.num{font-variant-numeric:tabular-nums;text-align:end}.soft{color:var(--soft)}
+ol{list-style:none;padding:0;margin:0}li{display:flex;gap:12px;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding:4px 0}#say{min-height:1.5em;color:var(--hot)}
+@media(max-width:600px){.row{grid-template-columns:minmax(0,1fr) 84px 72px}.row input{grid-column:1/-1;grid-row:2}}
+</style></head><body><main>
+<h1>Offscreen</h1>
+<div class="bar"><label>Project <select id="projects"></select></label><label>Open a project file <input id="open" type="file" accept=".json"></label></div>
+<p id="say" role="status"></p>
+<section id="desk" hidden>
+<div class="bar"><button id="play">Play</button><input id="seek" type="range" min="0" step="0.01" aria-label="Position"><output id="time" class="num"></output></div>
+<div class="bar" style="margin-top:12px"><button id="render">Render and listen</button><a id="midi" download>Export MIDI</a><label>Import MIDI <input id="import" type="file" accept=".mid,.midi"></label><audio id="result" controls hidden></audio></div>
+<h2>Levels</h2><div id="levels"></div>
+<h2>History</h2><ol id="history"></ol>
+</section></main>
+<script type="module">
+const $ = id => document.getElementById(id), say = t => { $('say').textContent = t }
+const get = async (path, options) => { const r = await fetch(path, options), j = await r.json(); if (!r.ok) throw new Error(j.error); return j }
+const attempt = f => async (...a) => { try { say(''); await f(...a) } catch (e) { say(e.message) } }
+let socket, project, id, edits = [], counter = 0, playing = false, dragging = false, context, next = 0, queue = []
+
+const send = m => socket?.readyState === 1 && socket.send(JSON.stringify(m))
+const clock = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`
+const show = s => { if (!dragging) $('seek').value = s; $('time').value = `${clock(s)} of ${clock(project.length_seconds)}` }
+const silence = () => { for (const q of queue) q.node.stop(); queue = []; next = 0 }
+const state = on => { playing = on; $('play').textContent = on ? 'Pause' : 'Play' }
+
+function hear(data) {
+  const view = new DataView(data)
+  if (view.getUint32(0, true) !== counter || !playing) return
+  const n = (data.byteLength - 12) / 4, buffer = context.createBuffer(2, n, 48000), l = buffer.getChannelData(0), r = buffer.getChannelData(1)
+  for (let i = 0; i < n; ++i) { l[i] = view.getInt16(12 + 4 * i, true) / 32768; r[i] = view.getInt16(14 + 4 * i, true) / 32768 }
+  const node = new AudioBufferSourceNode(context, { buffer })
+  node.connect(context.destination)
+  next = Math.max(next, context.currentTime + 0.05)
+  node.start(next)
+  queue.push({ node, at: next, position: view.getFloat64(4, true) })
+  next += n / 48000
+}
+setInterval(() => {
+  if (!playing || !context) return
+  while (queue.length > 1 && queue[1].at <= context.currentTime) queue.shift()
+  if (queue[0]) show(queue[0].position + Math.max(0, context.currentTime - queue[0].at))
+}, 50)
+
+const setting = (o, key) => (typeof o[key] === 'object' ? o[key].value : o[key]) ?? 0
+function draw() {
+  $('seek').max = project.length_seconds
+  const rows = []
+  const walk = (list, path) => { for (const t of list ?? []) { rows.push([path + t.id, t]); if (rows.length < 200) walk(t.children, `${path}${t.id}/`) } }
+  walk(project.tracks, ''); rows.push(['master', project.master ?? {}])
+  $('levels').replaceChildren(...rows.map(([at, t]) => {
+    const row = document.createElement('div'), name = document.createElement('span'), knob = document.createElement('input'), value = document.createElement('span'), meter = document.createElement('span')
+    row.className = 'row'; name.textContent = at; value.className = 'num'; meter.className = 'num soft'; meter.dataset.meter = at
+    Object.assign(knob, { type: 'range', min: -60, max: 12, step: 0.5, value: setting(t, 'level_db'), ariaLabel: `Level of ${at}` })
+    const label = () => { value.textContent = `${Number(knob.value).toFixed(1)} dB` }
+    label()
+    knob.addEventListener('input', () => { label(); send({ do: 'try', at: `${at}/level_db`, value: Number(knob.value) }) })
+    knob.addEventListener('change', () => Number(knob.value) !== setting(t, 'level_db') && send({ do: 'edit', label: `Level of ${at}: ${knob.value} dB`, ops: [{ op: 'set', at: `${at}/level_db`, value: Number(knob.value) }] }))
+    row.append(name, knob, value, meter)
+    return row
+  }))
+  const undone = new Set(edits.flatMap(e => e.undoes ?? []))
+  $('history').replaceChildren(...edits.slice(-50).reverse().map(e => {
+    const li = document.createElement('li'), text = document.createElement('span'), undo = document.createElement('button')
+    text.textContent = `${e.n}. ${e.label} (${e.by})`; undo.textContent = 'Undo'; undo.disabled = undone.has(e.n)
+    undo.addEventListener('click', () => send({ do: 'undo', edit: e.n }))
+    li.append(text, undo)
+    return li
+  }))
+}
+
+function join(name) {
+  socket?.close(); silence(); state(false); id = name
+  const mine = socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/live?project=${encodeURIComponent(name)}`)
+  mine.binaryType = 'arraybuffer'
+  mine.onclose = () => { if (mine === socket) { silence(); state(false); say('The connection was lost. Choose the project again.') } }
+  mine.onmessage = async ({ data }) => {
+    if (mine !== socket) return
+    if (typeof data !== 'string') return hear(data)
+    const m = JSON.parse(data)
+    if (m.type === 'project') { project = m.project; edits = m.edits; $('desk').hidden = false; $('midi').href = `/api/projects/${id}/midi`; draw(); show(0) }
+    if (m.type === 'edit') { say(''); ({ project, edits } = await get(`/api/projects/${id}`)); draw() }
+    if (m.type === 'mistake') say(m.message)
+    if (m.type === 'flush') { counter = m.counter; silence(); show(m.position) }
+    if (m.type === 'ended') setTimeout(() => { if (m.counter === counter) state(false) }, 600)
+    if (m.type === 'meters') for (const [at, db] of Object.entries(m.peaks)) { const e = document.querySelector(`[data-meter="${CSS.escape(at)}"]`); if (e) e.textContent = db <= -100 ? '' : `${db.toFixed(0)} dB` }
+  }
+}
+
+$('play').addEventListener('click', attempt(async () => {
+  context ??= new AudioContext({ sampleRate: 48000 })
+  await context.resume()
+  if (playing) { silence(); send({ do: 'pause' }); send({ do: 'seek', seconds: Number($('seek').value) }) } else send({ do: 'play' })
+  state(!playing)
+}))
+$('seek').addEventListener('input', () => { dragging = true })
+$('seek').addEventListener('change', () => { dragging = false; send({ do: 'seek', seconds: Number($('seek').value) }) })
+$('projects').addEventListener('change', () => join($('projects').value))
+$('render').addEventListener('click', attempt(async () => {
+  say('Rendering…')
+  $('result').src = (await get(`/api/projects/${id}/render`, { method: 'POST', body: '{}' })).file
+  $('result').hidden = false; say('')
+}))
+$('import').addEventListener('change', attempt(async e => {
+  const file = e.target.files[0]
+  say((await get(`/api/projects/${id}/midi?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })).remarks)
+  e.target.value = ''
+}))
+$('open').addEventListener('change', attempt(async e => {
+  const file = e.target.files[0], name = file.name.replace(/\.json$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  e.target.value = ''
+  await get('/api/projects', { method: 'POST', body: JSON.stringify({ id: name, project: JSON.parse(await file.text()) }) })
+  await list(name)
+}))
+async function list(chosen) {
+  const all = await get('/api/projects')
+  $('projects').replaceChildren(...all.map(p => new Option(p.name, p.id)))
+  if (!all.length) return say('There are no projects yet. Open a project file to start.')
+  $('projects').value = chosen ?? all[0].id
+  join($('projects').value)
+}
+attempt(list)()
+</script></body></html>

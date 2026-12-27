@@ -1,0 +1,32 @@
+name: server
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: cmake -S engine -B build && cmake --build build -j --target offscreen
+      - run: npm ci && npm run check && npm test
+        working-directory: server
+        env:
+          OFFSCREEN_ENGINE: ../build/offscreen
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t offscreen .
+      - run: |
+          docker run -d --name studio -p 4300:4300 -e OFFSCREEN_URL=http://localhost:4300 -e OFFSCREEN_PASSWORD=only-for-this-test offscreen
+          curl --fail --silent --retry 20 --retry-delay 1 --retry-all-errors http://localhost:4300/health || { docker logs studio; exit 1; }

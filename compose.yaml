@@ -1,0 +1,21 @@
+# Runs Offscreen behind HTTPS. Put these two lines in a file called ".env" next to this one:
+#   OFFSCREEN_DOMAIN=studio.example.com     a name that points at this server
+#   OFFSCREEN_PASSWORD=...                  12 characters or more
+services:
+  offscreen:
+    build: .
+    restart: unless-stopped
+    init: true
+    environment:
+      OFFSCREEN_URL: https://${OFFSCREEN_DOMAIN:?}
+      OFFSCREEN_PASSWORD: ${OFFSCREEN_PASSWORD:?}
+    volumes: [projects:/projects]
+  https:  # gets the certificate on its own, and needs ports 80 and 443
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${OFFSCREEN_DOMAIN:?} --to offscreen:4300
+    ports: ["80:80", "443:443"]
+    volumes: [certificates:/data]
+volumes:
+  projects:
+  certificates:
