@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include "engine.h"
+#include "live.h"
 #include "midi.h"
 #include "wav.h"
 
@@ -26,7 +27,8 @@ constexpr const char* kHelp =
   "    --into <project.json>                         or add it to a project, as a group\n"
   "    --at <seconds>                                where the group starts\n"
   "    --own-tempo                                   sound as in the file, whatever the tempo of the project\n"
-  "offscreen export-midi <project.json> <new.mid>    write the notes of every synth that is not muted\n";
+  "offscreen export-midi <project.json> <new.mid>    write the notes of every synth that is not muted\n"
+  "offscreen live [--threads <number>]               play and edit for another program, see live.h\n";
 
 Json load(const std::string& path) {
   std::ifstream in(path);
@@ -164,6 +166,10 @@ int main(int argc, char** argv) {
     auto command = args[0];
     args.erase(args.begin());
     if (command == "render") return render(args);
+    if (command == "live") {
+      if (!args.empty() && (args.size() != 2 || args[0] != "--threads")) throw Error("live only takes --threads");
+      return live(std::cin, std::cout, args.empty() ? 0 : std::stoi(args[1]));
+    }
     if (command == "import-midi") return importMidi(args);
     if (command == "export-midi") return exportMidi(args);
     if (command == "catalogue") { std::cout << Engine::catalogue().dump(2) << "\n"; return 0; }

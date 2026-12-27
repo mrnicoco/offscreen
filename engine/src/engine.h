@@ -81,6 +81,7 @@ class Engine {
   void set(const std::string& path, float value);
   std::vector<SettingInfo> settings() const;
   float peak(const std::string& path) const;
+  std::map<std::string, float> peaks() const;  // of every layer, track, group and bus, now
 
   // Each track, group and bus as it enters the master. Together they add up to the input of the master.
   std::vector<std::string> stems() const;
