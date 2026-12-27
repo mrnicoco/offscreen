@@ -1,14 +1,12 @@
 // Builds the sound of a project file: layers inside tracks inside groups, sends to buses, and the master.
 #pragma once
 #include <map>
-#include <nlohmann/json.hpp>
 #include "effects.h"
+#include "reading.h"
 #include "sources.h"
 #include "workers.h"
 
 namespace offscreen {
-
-using Json = nlohmann::ordered_json;
 
 struct Node;
 
@@ -26,11 +24,14 @@ struct Send : Part {
 struct Node : Part {
   static constexpr int kBlock = 32;  // most ticks calculated in one go
 
-  std::string path;
+  std::string path, name;
+  int order = 0;                    // its place in the project file
   int64_t start = 0;                // in ticks from the start of the project
   Setting level, pan;
   bool muted = false;
+  Shape shape;                      // of a clip
   std::unique_ptr<Source> source;
+  std::vector<double> hits;         // when it is hit, if it belongs to a drum pad
   std::vector<std::unique_ptr<Effect>> inserts;
   std::vector<Send*> inputs;
   std::vector<Node*> listensTo;     // tracks that control one of its settings
@@ -55,6 +56,14 @@ struct Node : Part {
   void run(int64_t now, int ticks, std::vector<std::vector<float>>* parts);
 };
 
+// The notes of one layer, in seconds from the start of the project.
+struct Melody {
+  std::string path, name;
+  int channel = 0, program = -1;
+  std::vector<Note> notes;
+  std::vector<Control> controls;
+};
+
 struct SettingInfo { std::string path; float value; Spec spec; };
 
 class Engine {
@@ -76,6 +85,8 @@ class Engine {
   // Each track, group and bus as it enters the master. Together they add up to the input of the master.
   std::vector<std::string> stems() const;
   void captureStems(std::vector<std::vector<float>>* perStem) { captured_ = perStem; }
+
+  std::vector<Melody> melodies() const;        // of every synth that is not muted, in the order of the project
 
   static Json catalogue();  // every source, effect and modulator with its settings and their ranges
 

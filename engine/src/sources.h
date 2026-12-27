@@ -10,6 +10,8 @@ struct Source : Part {
   virtual bool run(double t, float* l, float* r) = 0;
   // The same as `count` ticks from `tick` on, without sound. Filters start empty, so some real ticks must follow.
   virtual void skip(int64_t tick, int64_t count) = 0;
+  virtual void restart() { Setting::restartAll(*this); }
+  virtual bool over() const { return true; }  // whether a silent source stays silent
 };
 
 enum class Wave { sine, triangle, saw, square, noise };
@@ -49,6 +51,7 @@ struct Shaped : Source {
     to_ = envelopeAt(t + kTickSeconds, attack.now(), hold.now(), decay.now());
     return from_ > 1e-6f || to_ > 1e-6f;
   }
+  void restart() override { Source::restart(), from_ = to_ = 0; }
   float gain(int i) const { return from_ + (to_ - from_) * (float(i + 1) / kTick); }
   void skipShape(int64_t tick, int64_t count) {
     for (auto* s : { &attack, &hold, &decay }) s->skip(tick, count);
@@ -88,6 +91,7 @@ struct Tone : Shaped {
     }
     phase_ -= std::floor(phase_);
   }
+  void restart() override { Shaped::restart(), phase_ = 0; }
 
  private:
   double phase_ = 0;
@@ -113,6 +117,7 @@ struct Noise : Shaped {
     return true;
   }
   void skip(int64_t tick, int64_t count) override { width.skip(tick, count), skipShape(tick, count); }
+  void restart() override { Shaped::restart(), std::fill_n(&state_[0][0], 6, 0.f); }
 
  private:
   static float colour(float x, float* s) {  // -3 dB per octave (Paul Kellet's filter)
@@ -124,7 +129,125 @@ struct Noise : Shaped {
   float state_[2][3] {};
 };
 
-struct Note { double start, length; float pitch, velocity; };
+struct Note {
+  double start, length;
+  float pitch, velocity;
+  double written = 0;  // the length before the pedal holds the note
+  int placement = -1;  // the one that it comes from, or -1
+};
+
+// The gain and fades of a piece of the timeline, in seconds from the start of its layer.
+struct Shape {
+  double start = -1e18, end = 1e18, fadeIn = 0, fadeOut = 0;
+  float gain = 1;
+  float at(double t) const {
+    double g = 1;
+    if (fadeIn > 0) g = std::min(g, std::max(0.0, (t - start) / fadeIn));
+    if (fadeOut > 0) g = std::min(g, std::max(0.0, (end - t) / fadeOut));
+    return gain * float(g);
+  }
+};
+struct Placed {
+  Shape shape;
+  std::vector<std::string> layers;  // the drum pads that play, or all of them if it is empty
+};
+
+// What a player moves while playing, such as the pitch wheel or the pedal.
+struct Control {
+  std::string id;
+  std::vector<std::pair<double, float>> points;  // seconds from the start of the layer, and the value from there on
+
+  double release(double end, double last) const {  // when a note that ends at `end` stops, if this is the pedal
+    float value = 0;
+    for (auto& [time, v] : points) {
+      if (time > end && value < 0.5f) return end;
+      if (time > end && v < 0.5f) return time;
+      value = v;
+    }
+    return value < 0.5f ? end : std::max(end, last);
+  }
+};
+
+// What a track plays, whatever makes the sound.
+struct Score {
+  virtual ~Score() = default;
+  std::vector<Note> notes;            // sorted by start
+  std::vector<double> noteStarts;
+  std::vector<Control> controls;
+  std::vector<Placed> placements;
+  int channel = 0, program = -1;      // only for MIDI files
+
+  const Control* control(const std::string& id) const {
+    for (auto& c : controls) if (c.id == id) return &c;
+    return nullptr;
+  }
+};
+
+// The notes of a drum track. The layers inside it make the sound.
+struct Drums : Source, Score {
+  void visit(const Visit&) override {}
+  bool run(double, float*, float*) override { return false; }
+  void skip(int64_t, int64_t) override {}
+};
+
+struct Hit {
+  int64_t start, stop;  // in ticks from the start of the layer
+  float velocity;
+  Shape shape;
+};
+
+// Plays a source again at every hit. Hits overlap, and after 16 of them the oldest one stops.
+struct Hits : Source {
+  static constexpr size_t kVoices = 16;
+  static constexpr int kFade = 15;  // 5 ms
+  struct Voice {
+    std::unique_ptr<Source> source;
+    size_t next = 0;                // the next hit of this voice
+    int64_t start = 0;              // of the hit that it plays
+    const Hit* hit = nullptr;
+  };
+  std::vector<Hit> hits;            // sorted by start
+  std::vector<std::unique_ptr<Voice>> voices;
+
+  void visit(const Visit& f) override { if (!voices.empty()) voices[0]->source->visit(f); }
+  bool run(double t, float* l, float* r) override {
+    int64_t tick = std::llround(t / kTickSeconds);
+    bool sound = false;
+    for (auto& v : voices) {
+      while (v->next < hits.size() && hits[v->next].start <= tick) begin(*v);
+      if (!v->hit) continue;
+      float a[kTick] {}, b[kTick] {};
+      bool on = v->source->run(double(tick - v->start) * kTickSeconds, a, b);
+      float from = gain(*v, tick), to = gain(*v, tick + 1);
+      for (int i = 0; i < kTick; ++i) {
+        float g = from + (to - from) * (float(i + 1) / kTick);
+        l[i] += a[i] * g, r[i] += b[i] * g;
+      }
+      if (to == 0 || (!on && v->source->over())) v->hit = nullptr;
+      sound |= on;
+    }
+    return sound;
+  }
+  void skip(int64_t tick, int64_t count) override {
+    int64_t end = tick + count;
+    for (auto& v : voices) {
+      const Hit* last = nullptr;
+      for (; v->next < hits.size() && hits[v->next].start < end; v->next += voices.size()) last = &hits[v->next];
+      if (!last || last->stop + kFade <= end) continue;
+      v->source->restart();
+      v->hit = last, v->start = last->start;
+      v->source->skip(0, end - last->start);
+    }
+  }
+
+ private:
+  void begin(Voice& v) {
+    v.source->restart();
+    v.hit = &hits[v.next], v.start = v.hit->start;
+    v.next += voices.size();
+  }
+  static float gain(const Voice& v, int64_t tick) { return v.hit->velocity * v.hit->shape.at(double(tick) * kTickSeconds) * std::clamp(1 - float(tick - v.hit->stop) / kFade, 0.f, 1.f); }
+};
 
 struct Oscillator : Part {
   std::string id;
@@ -137,10 +260,8 @@ struct Oscillator : Part {
   }
 };
 
-struct Synth : Source {
+struct Synth : Source, Score {
   static constexpr int kMaxOscillators = 4, kMaxUnison = 9;
-  std::vector<Note> notes;            // sorted by start
-  std::vector<double> noteStarts;
   std::vector<std::unique_ptr<Oscillator>> oscillators;
   int unison = 1;
   uint64_t seed = 1;
@@ -162,11 +283,35 @@ struct Synth : Source {
     f("filter_attack_s", filterAttack, { 0.005f, 0, 60, "s" });
     f("filter_decay_s", filterDecay, { 0.5f, 0, 60, "s" });
   }
+  // Prepares the controls that this synth reacts to. The others are kept for plugins and for MIDI files.
+  void perform() {
+    bend_.start({ 0, -72, 72, "" }, 0), volume_.start({ 0, -120, 0, "dB", true }, 0), expression_.start({ 0, -120, 0, "dB", true }, 0), pan_.start({ 0, -1, 1, "" }, 0);
+    auto loudness = [](float x) { return 2 * gainToDb(x); };  // the usual response of a MIDI volume
+    for (auto& c : controls) {
+      if (c.id == "bend") follow(bend_, c, 0, [](float x) { return x; });
+      if (c.id == "cc7") follow(volume_, c, c.points[0].second, loudness);
+      if (c.id == "cc11") follow(expression_, c, 1, loudness);
+      if (c.id == "cc10") follow(pan_, c, c.points[0].second, [](float x) { return std::clamp((x * 127 - 64) / 63, -1.f, 1.f); });
+    }
+  }
+  void restart() override {
+    visitAll([](Setting& s) { s.restart(); });
+    voices_.clear(), next_ = 0;
+  }
+  bool over() const override { return next_ == notes.size(); }
   bool run(double t, float* l, float* r) override {
     tickSettings(t);
     begin(t);
     if (voices_.empty()) return false;
-    for (auto& v : voices_) play(v, t, l, r);
+    if (volume_.fixed() && expression_.fixed() && pan_.fixed()) for (auto& v : voices_) play(v, t, l, r);
+    else {
+      float a[kTick] {}, b[kTick] {};
+      for (auto& v : voices_) play(v, t, a, b);
+      for (int i = 0; i < kTick; ++i) {
+        float g = volume_.at(i) * expression_.at(i), p = pan_.at(i);
+        l[i] += a[i] * g * std::min(1.f, 1 - p), r[i] += b[i] * g * std::min(1.f, 1 + p);
+      }
+    }
     forget();
     return true;
   }
@@ -176,7 +321,7 @@ struct Synth : Source {
     for (size_t i = next_; i < notes.size() && startTick(notes[i]) < end; ++i)
       if (lasts(notes[i], target)) { first = std::max(tick, startTick(notes[i])); break; }
     bool direct = glide.fixed() && glide.base() == 0;
-    for (auto* s : { &pitch, &detune, &attack, &decay, &sustain, &release }) direct &= s->fixed();
+    for (auto* s : { &pitch, &bend_, &detune, &attack, &decay, &sustain, &release }) direct &= s->fixed();
     for (auto& o : oscillators) direct &= o->semitones.fixed();
     if (direct) {
       visitAll([&](Setting& s) { s.skip(tick, count); });
@@ -205,13 +350,23 @@ struct Synth : Source {
     Svf filter[2];
   };
 
+  // A control jumps from value to value, so each jump becomes a glide of 10 ms, without clicks.
+  template <class F> static void follow(Setting& s, const Control& c, float value, F convert) {
+    for (size_t i = 0; i < c.points.size(); ++i) {
+      auto& [time, to] = c.points[i];
+      double room = i + 1 < c.points.size() ? c.points[i + 1].first - time : 1;
+      s.curve.push_back({ CurvePoint::line, time, convert(value) });
+      s.curve.push_back({ CurvePoint::hold, time + std::min(0.01, room), convert(to) });
+      value = to;
+    }
+  }
   void tickSettings(double t) {
     visitAll([&](Setting& s) { s.tick(t); });
   }
   template <class F> void visitAll(F f) {
     for (auto& o : oscillators) f(o->level), f(o->semitones), f(o->fm);
     for (auto* s : { &pitch, &detune, &spread, &attack, &decay, &sustain, &release, &glide, &cutoff, &resonance,
-                     &filterEnv, &filterAttack, &filterDecay }) f(*s);
+                     &filterEnv, &filterAttack, &filterDecay, &bend_, &volume_, &expression_, &pan_ }) f(*s);
   }
   static int64_t startTick(const Note& n) { return int64_t(std::floor(n.start / kTickSeconds - 0.5)) + 1; }
   bool lasts(const Note& n, double target) const { return n.start + n.length + 2 * std::max(release.now(), release.base()) >= target; }
@@ -258,7 +413,7 @@ struct Synth : Source {
   }
   float place(int u) const { return unison > 1 ? 2.f * u / (unison - 1) - 1 : 0; }
   double stepOf(const Voice& v, const Oscillator& osc, int u) const {
-    double hz = 440 * std::exp2((v.pitch + pitch.now() + osc.semitones.now() + place(u) * detune.now() / 100 - 69) / 12);
+    double hz = 440 * std::exp2((v.pitch + pitch.now() + bend_.now() + osc.semitones.now() + place(u) * detune.now() / 100 - 69) / 12);
     return std::min(0.45, hz / kRate);
   }
   float filterAt(const Voice& v, double t) const {
@@ -321,8 +476,13 @@ struct Synth : Source {
         v.phase[o][u] = p, v.step[o][u] = to;
       }
     }
+    float env = v.env;
+    if (v.note.placement >= 0) {
+      auto& shape = placements[size_t(v.note.placement)].shape;
+      from *= shape.at(t), env *= shape.at(t + kTickSeconds);
+    }
     for (int i = 0; i < kTick; ++i) {
-      float x = float(i + 1) / kTick, gain = (from + (v.env - from) * x) * v.note.velocity;
+      float x = float(i + 1) / kTick, gain = (from + (env - from) * x) * v.note.velocity;
       if (filtering) {
         float gi = g0 + (g - g0) * x;
         l[i] = v.filter[0].run(l[i], gi, k).low, r[i] = v.filter[1].run(r[i], gi, k).low;
@@ -335,6 +495,7 @@ struct Synth : Source {
 
   std::vector<Voice> voices_;
   size_t next_ = 0;
+  Setting bend_, volume_, expression_, pan_;
 };
 
 struct Recording {
@@ -431,6 +592,7 @@ struct Player : Source {
     else for (int64_t i = first; i < end; ++i) speed.tick(double(i) * kTickSeconds), position_ += speed.sum() * ratio;
     gain_ = gain(double(end) * kTickSeconds);
   }
+  void restart() override { Source::restart(), position_ = -1, gain_ = 1; }
 
  private:
   void tickSettings(double t) { for (auto* s : { &speed, &offset, &length, &fadeIn, &fadeOut }) s->tick(t); }

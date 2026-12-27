@@ -1,0 +1,37 @@
+{
+  "offscreen": 1,
+  "name": "One beat and one bass line, used several times",
+  "length_seconds": 18,
+  "tempo": [{"beat": 0, "bpm": 112}],
+  "signatures": [{"beat": 0, "beats": 4, "unit": 4}],
+  "patterns": [
+    {"id": "beat", "name": "Beat", "beats": 4, "notes": [
+      {"beat": 0, "beats": 0.25, "pitch": 36, "velocity": 0.9}, {"beat": 1, "beats": 0.25, "pitch": 38, "velocity": 0.8},
+      {"beat": 1.75, "beats": 0.25, "pitch": 36, "velocity": 0.6}, {"beat": 2.5, "beats": 0.25, "pitch": 36, "velocity": 0.8}, {"beat": 3, "beats": 0.25, "pitch": 38, "velocity": 0.85},
+      {"beat": 0, "beats": 0.25, "pitch": 42, "velocity": 0.7}, {"beat": 0.5, "beats": 0.25, "pitch": 42, "velocity": 0.4}, {"beat": 1, "beats": 0.25, "pitch": 42, "velocity": 0.7},
+      {"beat": 1.5, "beats": 0.25, "pitch": 42, "velocity": 0.4}, {"beat": 2, "beats": 0.25, "pitch": 42, "velocity": 0.7}, {"beat": 2.5, "beats": 0.25, "pitch": 42, "velocity": 0.4},
+      {"beat": 3, "beats": 0.25, "pitch": 42, "velocity": 0.7}, {"beat": 3.5, "beats": 0.25, "pitch": 46, "velocity": 0.6}]},
+    {"id": "bass", "name": "Bass line", "beats": 8, "notes": [
+      {"beat": 0, "beats": 1.5, "pitch": "D2"}, {"beat": 1.75, "beats": 0.5, "pitch": "D2", "velocity": 0.6}, {"beat": 2.5, "beats": 1.25, "pitch": "F2"},
+      {"beat": 4, "beats": 1.5, "pitch": "A#1"}, {"beat": 5.75, "beats": 0.5, "pitch": "A#1", "velocity": 0.6}, {"beat": 6.5, "beats": 1.25, "pitch": "C2"}],
+     "controls": [{"id": "bend", "points": [[6.5, 0], [7.25, 1], [7.5, 2], [8, 0]]}]}
+  ],
+  "master": {"inserts": [{"type": "limiter", "ceiling_db": -1.5}]},
+  "tracks": [
+    {"id": "drums", "source": {"type": "drums", "placements": [
+        {"id": "a", "pattern": "beat", "beat": 0, "beats": 4, "layers": ["hat-closed", "hat-open"], "fade_in_s": 1.5},
+        {"id": "b", "pattern": "beat", "beat": 4, "beats": 24}, {"id": "c", "pattern": "beat", "beat": 28, "beats": 2, "gain_db": -3}]},
+     "sends": [{"to": "room", "level_db": -16}],
+     "children": [
+      {"id": "kick", "name": "Kick", "key": 36, "level_db": -3.0, "children": [{"id": "skin", "source": {"type": "tone", "hz": {"value": 48.0, "curve": [[0, 120.0, "smooth"], [0.07, 0]]}, "attack_s": 0.001, "decay_s": 0.5}}, {"id": "click", "level_db": -18, "source": {"type": "noise", "attack_s": 0.001, "decay_s": 0.02}}]},
+      {"id": "snare", "name": "Snare", "key": 38, "level_db": -6.0, "children": [{"id": "skin", "level_db": -4, "source": {"type": "tone", "hz": {"value": 185.0, "curve": [[0, 90.0, "smooth"], [0.04, 0]]}, "attack_s": 0.001, "decay_s": 0.16}}, {"id": "wires", "level_db": -5, "source": {"type": "noise", "attack_s": 0.001, "decay_s": 0.22}, "inserts": [{"type": "highpass", "cutoff_hz": 1600.0}]}]},
+      {"id": "hat-closed", "name": "Closed hat", "key": 42, "level_db": -14.0, "source": {"type": "noise", "attack_s": 0.001, "decay_s": 0.07}, "inserts": [{"type": "highpass", "cutoff_hz": 7500.0}], "choke": "hats"},
+      {"id": "hat-open", "name": "Open hat", "key": 46, "level_db": -14.0, "source": {"type": "noise", "attack_s": 0.001, "decay_s": 0.6}, "inserts": [{"type": "highpass", "cutoff_hz": 7500.0}], "choke": "hats"}]},
+    {"id": "bass", "level_db": -12, "source": {"type": "synth", "cutoff_hz": 500, "filter_octaves": 2, "filter_decay_s": 0.2,
+      "placements": [{"id": "a", "pattern": "bass", "beat": 4, "beats": 16}, {"id": "b", "pattern": "bass", "beat": 20, "transpose": 5}]}},
+    {"id": "answer", "level_db": -20, "source": {"type": "synth", "unison": 3, "cutoff_hz": 2500, "attack_s": 0.02,
+      "placements": [{"id": "a", "pattern": "bass", "beat": 12, "beats": 8, "transpose": 24, "fade_in_s": 2}, {"id": "b", "pattern": "bass", "beat": 20, "transpose": 29}]},
+     "sends": [{"to": "room", "level_db": -8}]},
+    {"id": "room", "kind": "bus", "inserts": [{"type": "reverb", "decay_s": 1.4}]}
+  ]
+}

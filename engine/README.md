@@ -33,11 +33,43 @@ build/offscreen render engine/examples/orbit-ring.json ring.wav --stems stems
 - **Curves** are lists of `[seconds, offset]`. A third item, `"hold"` or `"smooth"`, says how to reach the next point.
 - **Modulators** are `lfo`, `envelope` (once, or on `every_note`) and `follow`, which tracks how loud another track is.
 - **Times inside a layer** count from the start of that layer, so moving it moves its notes, curves and LFOs too.
-- **Clips** place the same sound at several moments. They share all settings, and each clip can choose which layers play.
-- **Notes** are placed in seconds (`start`, `length`) or in beats (`beat`, `beats`).
+- **Clips** place the same sound at several moments. They share all settings, and each clip can choose which layers play. A clip can also have an `offset` into the sound, a `length`, a `gain_db` and fades.
 - **Addresses** are the ids from the outside in: `boom/body/compressor/threshold_db/wobble/rate_hz`. An item without an id is called by its type, and a send by `to-` and its target.
 
 Mistakes are refused with the address of the problem and the values that are allowed.
+
+## Notes, patterns and drums
+
+A beat is a quarter note. `examples/patterns.json` shows all of this together.
+
+```json
+{
+  "signatures": [{ "beat": 0, "beats": 4, "unit": 4 }],
+  "patterns": [{ "id": "beat", "beats": 4, "notes": [{ "beat": 0, "beats": 0.25, "pitch": 36, "velocity": 0.9 }],
+                 "controls": [{ "id": "cc1", "points": [[0, 0.2], [2, 0.8]] }] }],
+  "tracks": [{ "id": "drums",
+    "source": { "type": "drums", "placements": [{ "id": "verse", "pattern": "beat", "beat": 8, "beats": 16 }] },
+    "children": [{ "id": "kick", "key": 36, "source": { "type": "tone", "hz": 48, "decay_s": 0.5 } }] }]
+}
+```
+
+- **Patterns** belong to the project. A synth or a drum track places them, and an edit of the pattern changes all placements.
+- **Placements** have a `beat` and a length in `beats`. If the length is longer than the pattern, the pattern repeats. They can also hold `offset` (in beats), `transpose`, `velocity` (a multiplier), `gain_db`, `fade_in_s`, `fade_out_s`, `mute`, and `layers` to choose drum pads.
+- **Notes** can also sit directly in a source, in beats or in seconds (`start`, `length`).
+- **Drum pads** are ordinary layers with a `key`, the pitch that hits them. A pad plays its sound to the end. A hit cuts the other pads of the same `choke` group, and a `gated` pad stops with its note. Up to 16 hits of a pad overlap. `offscreen catalogue` includes a kit to start from.
+- **Controls** are what a player moves: `bend` in semitones, `pressure` and `cc0` to `cc119` from 0 to 1. The synth reacts to the bend, volume (7), pan (10), expression (11) and the pedal (64). The others are kept for plugins and MIDI files.
+
+## MIDI files
+
+```sh
+build/offscreen import-midi song.mid song.json                                # a new project
+build/offscreen import-midi cue.mid film.json --into film.json --at 42.5      # or a group in a project
+build/offscreen export-midi film.json film.mid
+```
+
+An import makes one track and one pattern for each track and channel, with the tempo, time signatures and controls. Channel 10 becomes a drum track. Added to a project, the notes follow its tempo, unless `--own-tempo` keeps the timing of the file. Lyrics, markers and SysEx messages are not kept, and neither are changes of instrument inside a track.
+
+An export writes the notes that are not muted, with the repeats written out. MIDI holds no sound, so effects, fades and the settings of a synth stay behind.
 
 ## Order inside a layer
 
@@ -55,4 +87,4 @@ An LFO whose own speed moves can't jump, and neither can a note whose pitch it b
 
 ## Not there yet
 
-Plugin tracks, reading formats other than WAV and surround sound.
+Plugin tracks, reading formats other than WAV and surround sound. Drum tracks ignore controls.
