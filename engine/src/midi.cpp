@@ -16,6 +16,11 @@ double rounded(double x, double steps) { return std::round(x * steps) / steps; }
 double shortBeat(double beat) { return rounded(beat, 1e6); }
 double fraction(int value) { return rounded(value / 127.0, 1e4); }
 
+double bpmFrom(uint32_t us) {  // a file only holds whole microseconds per beat, so 140 comes back as 140.00014
+  double bpm = rounded(6e7 / us, 100);
+  return std::llround(6e7 / bpm) == us ? bpm : rounded(6e7 / us, 1e6);
+}
+
 struct Reader {
   const uint8_t *at, *end;
   uint8_t byte() {
@@ -193,7 +198,7 @@ MidiFile readMidi(const std::string& path) {
         auto size = text.end - text.at;
         if (type == 0x2F) break;
         if (type == 3 && name.empty()) name = readable(text);
-        if (type == 0x51 && size == 3 && !filmTime) if (auto us = text.number(3)) tempo[beat] = rounded(6e7 / us, 1e4);
+        if (type == 0x51 && size == 3 && !filmTime) if (auto us = text.number(3)) tempo[beat] = bpmFrom(us);
         if (type == 0x58 && size >= 2) {
           int beats = text.byte(), unit = text.byte();
           if (beats > 0 && unit <= 6) signatures[beat] = { { "beat", beat }, { "beats", beats }, { "unit", 1 << unit } };
