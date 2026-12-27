@@ -1,0 +1,468 @@
+{
+  "offscreen": 1,
+  "name": "Orbit sketch: the ring breaks",
+  "about": "A sketch to try the engine on a real scene. The rings speed up, one breaks, two seconds of silence, a deep wave rises, the new ring locks. Not the theme of the film.",
+  "fps": 24,
+  "length_seconds": 24,
+  "tempo": [{"beat": 0, "bpm": 120}],
+  "master": {
+    "level_db": 0,
+    "inserts": [
+      {"id": "glue", "type": "compressor", "threshold_db": -16, "ratio": 2, "attack_ms": 25, "release_ms": 180},
+      {"id": "ceiling", "type": "limiter", "input_db": 1.5, "ceiling_db": -1.5}
+    ]
+  },
+  "tracks": [
+    {
+      "id": "music",
+      "kind": "group",
+      "level_db": 0,
+      "children": [
+        {
+          "id": "strings",
+          "name": "Strings, in 3-3-2",
+          "level_db": {
+            "value": -10,
+            "modulators": [{"id": "room-for-drums", "type": "follow", "track": "drums", "depth": -5, "attack_ms": 10, "release_ms": 160}]
+          },
+          "source": {
+            "type": "synth",
+            "unison": 5,
+            "detune_cents": 14,
+            "spread": 0.8,
+            "attack_s": 0.012,
+            "decay_s": 0.35,
+            "sustain": 0.45,
+            "release_s": 0.12,
+            "cutoff_hz": {"value": 900, "curve": [[0, 0], [8, 6000], [8.01, 0], [14, 4200], [20, 7000]]},
+            "filter_octaves": 1.6,
+            "filter_decay_s": 0.25,
+            "oscillators": [{"id": "bow", "wave": "saw"}, {"id": "body", "wave": "saw", "semitones": -12, "level_db": -5}],
+            "notes": [
+              {"beat": 0.0, "beats": 0.42, "pitch": "D3", "velocity": 0.5},
+              {"beat": 1.5, "beats": 0.42, "pitch": "D3", "velocity": 0.54},
+              {"beat": 3.0, "beats": 0.42, "pitch": "D3", "velocity": 0.58},
+              {"beat": 4.0, "beats": 0.42, "pitch": "D3", "velocity": 0.61},
+              {"beat": 4.5, "beats": 0.42, "pitch": "A3", "velocity": 0.38},
+              {"beat": 5.5, "beats": 0.42, "pitch": "D3", "velocity": 0.65},
+              {"beat": 6.5, "beats": 0.42, "pitch": "E4", "velocity": 0.41},
+              {"beat": 7.0, "beats": 0.42, "pitch": "D3", "velocity": 0.7},
+              {"beat": 7.5, "beats": 0.42, "pitch": "A3", "velocity": 0.43},
+              {"beat": 8.0, "beats": 0.42, "pitch": "Bb2", "velocity": 0.72},
+              {"beat": 8.5, "beats": 0.42, "pitch": "F3", "velocity": 0.44},
+              {"beat": 9.0, "beats": 0.42, "pitch": "D4", "velocity": 0.45},
+              {"beat": 9.5, "beats": 0.42, "pitch": "Bb2", "velocity": 0.77},
+              {"beat": 10.0, "beats": 0.42, "pitch": "F3", "velocity": 0.47},
+              {"beat": 10.5, "beats": 0.42, "pitch": "D4", "velocity": 0.48},
+              {"beat": 11.0, "beats": 0.42, "pitch": "Bb2", "velocity": 0.81},
+              {"beat": 11.5, "beats": 0.42, "pitch": "F3", "velocity": 0.49},
+              {"beat": 12.0, "beats": 0.42, "pitch": "C3", "velocity": 0.84},
+              {"beat": 12.5, "beats": 0.42, "pitch": "G3", "velocity": 0.51},
+              {"beat": 13.0, "beats": 0.42, "pitch": "E4", "velocity": 0.52},
+              {"beat": 13.5, "beats": 0.42, "pitch": "C3", "velocity": 0.88},
+              {"beat": 14.0, "beats": 0.42, "pitch": "G3", "velocity": 0.54},
+              {"beat": 14.5, "beats": 0.42, "pitch": "E4", "velocity": 0.54},
+              {"beat": 15.0, "beats": 0.42, "pitch": "C3", "velocity": 0.92},
+              {"beat": 15.5, "beats": 0.42, "pitch": "G3", "velocity": 0.56},
+              {"beat": 12.25, "beats": 0.2, "pitch": "D4", "velocity": 0.35},
+              {"beat": 12.75, "beats": 0.2, "pitch": "D5", "velocity": 0.41},
+              {"beat": 13.25, "beats": 0.2, "pitch": "D4", "velocity": 0.47},
+              {"beat": 13.75, "beats": 0.2, "pitch": "D5", "velocity": 0.53},
+              {"beat": 14.25, "beats": 0.2, "pitch": "D4", "velocity": 0.59},
+              {"beat": 14.75, "beats": 0.2, "pitch": "D5", "velocity": 0.65},
+              {"beat": 15.25, "beats": 0.2, "pitch": "D4", "velocity": 0.71},
+              {"beat": 15.75, "beats": 0.2, "pitch": "D5", "velocity": 0.77},
+              {"beat": 28.0, "beats": 0.42, "pitch": "D3", "velocity": 0.85},
+              {"beat": 28.5, "beats": 0.42, "pitch": "A3", "velocity": 0.51},
+              {"beat": 29.0, "beats": 0.42, "pitch": "D4", "velocity": 0.52},
+              {"beat": 29.5, "beats": 0.42, "pitch": "D3", "velocity": 0.87},
+              {"beat": 30.0, "beats": 0.42, "pitch": "A3", "velocity": 0.53},
+              {"beat": 30.5, "beats": 0.42, "pitch": "D4", "velocity": 0.53},
+              {"beat": 31.0, "beats": 0.42, "pitch": "D3", "velocity": 0.89},
+              {"beat": 31.5, "beats": 0.42, "pitch": "A3", "velocity": 0.54},
+              {"beat": 32.0, "beats": 0.42, "pitch": "Bb2", "velocity": 0.9},
+              {"beat": 32.5, "beats": 0.42, "pitch": "F3", "velocity": 0.54},
+              {"beat": 33.0, "beats": 0.42, "pitch": "D4", "velocity": 0.55},
+              {"beat": 33.5, "beats": 0.42, "pitch": "Bb2", "velocity": 0.92},
+              {"beat": 34.0, "beats": 0.42, "pitch": "F3", "velocity": 0.56},
+              {"beat": 34.5, "beats": 0.42, "pitch": "D4", "velocity": 0.56},
+              {"beat": 35.0, "beats": 0.42, "pitch": "Bb2", "velocity": 0.94},
+              {"beat": 35.5, "beats": 0.42, "pitch": "F3", "velocity": 0.57},
+              {"beat": 36.0, "beats": 0.42, "pitch": "C3", "velocity": 0.95},
+              {"beat": 36.5, "beats": 0.42, "pitch": "G3", "velocity": 0.57},
+              {"beat": 37.0, "beats": 0.42, "pitch": "E4", "velocity": 0.58},
+              {"beat": 37.5, "beats": 0.42, "pitch": "C3", "velocity": 0.97},
+              {"beat": 38.0, "beats": 0.42, "pitch": "G3", "velocity": 0.58},
+              {"beat": 38.5, "beats": 0.42, "pitch": "E4", "velocity": 0.59},
+              {"beat": 39.0, "beats": 0.42, "pitch": "C3", "velocity": 0.99},
+              {"beat": 39.5, "beats": 0.42, "pitch": "G3", "velocity": 0.6}
+            ]
+          },
+          "sends": [{"to": "hall", "level_db": -9}]
+        },
+        {
+          "id": "climb",
+          "name": "Endless climb",
+          "kind": "track",
+          "level_db": {"value": -26, "curve": [[0, -14], [7.8, 8]]},
+          "clips": [{"id": "rings", "start": 0}],
+          "children": [
+            {
+              "id": "voice-1",
+              "source": {
+                "type": "tone",
+                "wave": "triangle",
+                "hz": {
+                  "value": 36.708,
+                  "curve": [
+                    [0.0, 0.0],
+                    [0.5, 1.625],
+                    [1.0, 3.322],
+                    [1.5, 5.095],
+                    [2.0, 6.945],
+                    [2.5, 8.878],
+                    [3.0, 10.896],
+                    [3.5, 13.004],
+                    [4.0, 15.205],
+                    [4.5, 17.503],
+                    [5.0, 19.903],
+                    [5.5, 22.41],
+                    [6.0, 25.027],
+                    [6.5, 27.761],
+                    [7.0, 30.615],
+                    [7.5, 33.595],
+                    [8.0, 36.708]
+                  ]
+                },
+                "attack_s": 1.5,
+                "hold_s": 6.5,
+                "decay_s": 0.05
+              },
+              "level_db": {
+                "value": -2,
+                "curve": [[0, -27.54], [1, -25.05], [2, -22.68], [3, -20.42], [4, -18.28], [5, -16.27], [6, -14.36], [7, -12.58], [8, -10.92]]
+              }
+            },
+            {
+              "id": "voice-2",
+              "source": {
+                "type": "tone",
+                "wave": "triangle",
+                "hz": {
+                  "value": 73.416,
+                  "curve": [
+                    [0.0, 0.0],
+                    [0.5, 3.25],
+                    [1.0, 6.645],
+                    [1.5, 10.189],
+                    [2.0, 13.891],
+                    [2.5, 17.756],
+                    [3.0, 21.793],
+                    [3.5, 26.008],
+                    [4.0, 30.41],
+                    [4.5, 35.007],
+                    [5.0, 39.807],
+                    [5.5, 44.82],
+                    [6.0, 50.055],
+                    [6.5, 55.521],
+                    [7.0, 61.23],
+                    [7.5, 67.191],
+                    [8.0, 73.416]
+                  ]
+                },
+                "attack_s": 1.5,
+                "hold_s": 6.5,
+                "decay_s": 0.05
+              },
+              "level_db": {"value": -2, "curve": [[0, -10.92], [1, -9.37], [2, -7.94], [3, -6.63], [4, -5.44], [5, -4.37], [6, -3.41], [7, -2.57], [8, -1.85]]}
+            },
+            {
+              "id": "voice-3",
+              "source": {
+                "type": "tone",
+                "wave": "triangle",
+                "hz": {
+                  "value": 146.832,
+                  "curve": [
+                    [0.0, 0.0],
+                    [0.5, 6.501],
+                    [1.0, 13.289],
+                    [1.5, 20.379],
+                    [2.0, 27.782],
+                    [2.5, 35.512],
+                    [3.0, 43.586],
+                    [3.5, 52.016],
+                    [4.0, 60.82],
+                    [4.5, 70.013],
+                    [5.0, 79.614],
+                    [5.5, 89.64],
+                    [6.0, 100.109],
+                    [6.5, 111.042],
+                    [7.0, 122.459],
+                    [7.5, 134.382],
+                    [8.0, 146.832]
+                  ]
+                },
+                "attack_s": 1.5,
+                "hold_s": 6.5,
+                "decay_s": 0.05
+              },
+              "level_db": {"value": -2, "curve": [[0, -1.85], [1, -1.25], [2, -0.77], [3, -0.4], [4, -0.15], [5, -0.02], [6, -0.01], [7, -0.12], [8, -0.34]]}
+            },
+            {
+              "id": "voice-4",
+              "source": {
+                "type": "tone",
+                "wave": "triangle",
+                "hz": {
+                  "value": 293.664,
+                  "curve": [
+                    [0.0, 0.0],
+                    [0.5, 13.002],
+                    [1.0, 26.579],
+                    [1.5, 40.757],
+                    [2.0, 55.563],
+                    [2.5, 71.025],
+                    [3.0, 87.171],
+                    [3.5, 104.032],
+                    [4.0, 121.64],
+                    [4.5, 140.027],
+                    [5.0, 159.228],
+                    [5.5, 179.279],
+                    [6.0, 200.218],
+                    [6.5, 222.084],
+                    [7.0, 244.918],
+                    [7.5, 268.763],
+                    [8.0, 293.664]
+                  ]
+                },
+                "attack_s": 1.5,
+                "hold_s": 6.5,
+                "decay_s": 0.05
+              },
+              "level_db": {"value": -2, "curve": [[0, -0.34], [1, -0.68], [2, -1.14], [3, -1.72], [4, -2.42], [5, -3.23], [6, -4.16], [7, -5.22], [8, -6.38]]}
+            },
+            {
+              "id": "voice-5",
+              "source": {
+                "type": "tone",
+                "wave": "triangle",
+                "hz": {
+                  "value": 587.328,
+                  "curve": [
+                    [0.0, 0.0],
+                    [0.5, 26.003],
+                    [1.0, 53.158],
+                    [1.5, 81.514],
+                    [2.0, 111.127],
+                    [2.5, 142.05],
+                    [3.0, 174.342],
+                    [3.5, 208.064],
+                    [4.0, 243.279],
+                    [4.5, 280.053],
+                    [5.0, 318.456],
+                    [5.5, 358.558],
+                    [6.0, 400.436],
+                    [6.5, 444.168],
+                    [7.0, 489.836],
+                    [7.5, 537.526],
+                    [8.0, 587.328]
+                  ]
+                },
+                "attack_s": 1.5,
+                "hold_s": 6.5,
+                "decay_s": 0.05
+              },
+              "level_db": {"value": -2, "curve": [[0, -6.38], [1, -7.67], [2, -9.08], [3, -10.6], [4, -12.24], [5, -14.0], [6, -15.88], [7, -17.87], [8, -19.98]]}
+            },
+            {
+              "id": "voice-6",
+              "source": {
+                "type": "tone",
+                "wave": "triangle",
+                "hz": {
+                  "value": 1174.656,
+                  "curve": [
+                    [0.0, 0.0],
+                    [0.5, 52.006],
+                    [1.0, 106.315],
+                    [1.5, 163.029],
+                    [2.0, 222.253],
+                    [2.5, 284.1],
+                    [3.0, 348.684],
+                    [3.5, 416.128],
+                    [4.0, 486.558],
+                    [4.5, 560.107],
+                    [5.0, 636.911],
+                    [5.5, 717.116],
+                    [6.0, 800.872],
+                    [6.5, 888.336],
+                    [7.0, 979.673],
+                    [7.5, 1075.053],
+                    [8.0, 1174.656]
+                  ]
+                },
+                "attack_s": 1.5,
+                "hold_s": 6.5,
+                "decay_s": 0.05
+              },
+              "level_db": {
+                "value": -2,
+                "curve": [[0, -19.98], [1, -22.22], [2, -24.56], [3, -27.03], [4, -29.62], [5, -32.32], [6, -35.14], [7, -38.08], [8, -41.14]]
+              }
+            }
+          ],
+          "sends": [{"to": "hall", "level_db": -10}]
+        },
+        {
+          "id": "brass",
+          "name": "Brass",
+          "level_db": -8,
+          "source": {
+            "type": "synth",
+            "unison": 3,
+            "detune_cents": 9,
+            "attack_s": 0.05,
+            "decay_s": 0.8,
+            "sustain": 0.75,
+            "release_s": 0.35,
+            "cutoff_hz": 700,
+            "filter_octaves": 2.8,
+            "filter_attack_s": 0.09,
+            "filter_decay_s": 1.4,
+            "notes": [
+              {"beat": 28, "beats": 0.4, "pitch": "D3", "velocity": 0.8},
+              {"beat": 28, "beats": 0.4, "pitch": "A3", "velocity": 0.7},
+              {"beat": 28.75, "beats": 0.4, "pitch": "D3", "velocity": 0.8},
+              {"beat": 28.75, "beats": 0.4, "pitch": "A3", "velocity": 0.7},
+              {"beat": 29.5, "beats": 2.3, "pitch": "D4", "velocity": 1},
+              {"beat": 29.5, "beats": 2.3, "pitch": "A3", "velocity": 0.8},
+              {"beat": 29.5, "beats": 2.3, "pitch": "D3", "velocity": 0.8},
+              {"beat": 32, "beats": 0.4, "pitch": "F3", "velocity": 0.8},
+              {"beat": 32, "beats": 0.4, "pitch": "Bb3", "velocity": 0.7},
+              {"beat": 32.75, "beats": 0.4, "pitch": "F3", "velocity": 0.8},
+              {"beat": 32.75, "beats": 0.4, "pitch": "Bb3", "velocity": 0.7},
+              {"beat": 33.5, "beats": 2.3, "pitch": "F4", "velocity": 1},
+              {"beat": 33.5, "beats": 2.3, "pitch": "D4", "velocity": 0.8},
+              {"beat": 33.5, "beats": 2.3, "pitch": "Bb2", "velocity": 0.9},
+              {"beat": 36, "beats": 0.4, "pitch": "G3", "velocity": 0.8},
+              {"beat": 36, "beats": 0.4, "pitch": "C4", "velocity": 0.7},
+              {"beat": 36.75, "beats": 0.4, "pitch": "G3", "velocity": 0.8},
+              {"beat": 36.75, "beats": 0.4, "pitch": "C4", "velocity": 0.7},
+              {"beat": 37.5, "beats": 2.3, "pitch": "G4", "velocity": 1},
+              {"beat": 37.5, "beats": 2.3, "pitch": "E4", "velocity": 0.8},
+              {"beat": 37.5, "beats": 2.3, "pitch": "C3", "velocity": 0.9},
+              {"beat": 40, "beats": 5, "pitch": "D3", "velocity": 0.95},
+              {"beat": 40, "beats": 5, "pitch": "A3", "velocity": 0.9},
+              {"beat": 40, "beats": 5, "pitch": "D4", "velocity": 0.9},
+              {"beat": 40, "beats": 5, "pitch": "E4", "velocity": 0.55},
+              {"beat": 40, "beats": 5, "pitch": "A4", "velocity": 0.8}
+            ]
+          },
+          "sends": [{"to": "hall", "level_db": -6}]
+        }
+      ]
+    },
+    {
+      "id": "drums",
+      "name": "Deep drums",
+      "level_db": 0,
+      "clips": [
+        {"id": "r0", "start": 4},
+        {"id": "r1", "start": 4.75},
+        {"id": "r2", "start": 5.5},
+        {"id": "r3", "start": 6},
+        {"id": "r4", "start": 6.75},
+        {"id": "r5", "start": 7.25},
+        {"id": "r6", "start": 7.5},
+        {"id": "r7", "start": 7.75},
+        {"id": "b0", "start": 14},
+        {"id": "b1", "start": 14.75},
+        {"id": "b2", "start": 15.5},
+        {"id": "b3", "start": 16},
+        {"id": "b4", "start": 16.75},
+        {"id": "b5", "start": 17.5},
+        {"id": "b6", "start": 18},
+        {"id": "b7", "start": 18.75},
+        {"id": "b8", "start": 19.5},
+        {"id": "b9", "start": 20}
+      ],
+      "children": [
+        {
+          "id": "skin",
+          "source": {"type": "tone", "hz": {"value": 62, "curve": [[0, 70], [0.09, 0, "smooth"]]}, "decay_s": 0.75},
+          "level_db": -3,
+          "inserts": [{"id": "warmth", "type": "saturator", "drive_db": 8, "output_db": -5}]
+        },
+        {
+          "id": "stick",
+          "source": {"type": "noise", "colour": "pink", "decay_s": 0.09},
+          "level_db": -8,
+          "inserts": [{"id": "dark", "type": "lowpass", "cutoff_hz": 3500}]
+        }
+      ],
+      "sends": [{"to": "hall", "level_db": -13}]
+    },
+    {
+      "id": "break",
+      "name": "The ring breaks",
+      "start": 8,
+      "level_db": 3,
+      "children": [
+        {
+          "id": "impact",
+          "source": {"type": "tone", "hz": {"value": 36.708, "curve": [[0, 90], [0.25, 0, "smooth"]]}, "decay_s": 1.1},
+          "inserts": [
+            {"id": "grit", "type": "saturator", "drive_db": 14, "output_db": -6},
+            {
+              "id": "compressor",
+              "type": "compressor",
+              "ratio": 6,
+              "threshold_db": {"value": -22, "modulators": [{"id": "wobble", "type": "lfo", "rate_hz": {"value": 11, "curve": [[0, 0], [0.8, -7]]}, "depth": 9}]}
+            }
+          ]
+        },
+        {
+          "id": "dust",
+          "source": {"type": "noise", "colour": "pink", "decay_s": 0.6},
+          "level_db": -12,
+          "inserts": [
+            {
+              "id": "dark",
+              "type": "lowpass",
+              "slope": 24,
+              "cutoff_hz": {"value": 120, "modulators": [{"id": "close", "type": "envelope", "attack_s": 0, "decay_s": 0.5, "depth": 1800}]}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wave",
+      "name": "Deep wave on D",
+      "start": 10.6,
+      "level_db": -12,
+      "children": [
+        {"id": "low", "source": {"type": "tone", "hz": 36.708, "attack_s": 2.6, "hold_s": 0.8, "decay_s": 0.25}, "pan": 0},
+        {
+          "id": "high",
+          "source": {"type": "tone", "wave": "triangle", "hz": 73.416, "attack_s": 3.2, "hold_s": 0.2, "decay_s": 0.25},
+          "level_db": {"value": -9, "modulators": [{"id": "breath", "type": "lfo", "rate_hz": {"value": 0.5, "curve": [[0, 0], [3.4, 5]]}, "depth": 4}]},
+          "pan": {"value": 0, "modulators": [{"id": "drift", "type": "lfo", "rate_hz": 0.3, "depth": 0.5}]}
+        }
+      ],
+      "inserts": [{"id": "open", "type": "lowpass", "cutoff_hz": {"value": 90, "curve": [[0, 0], [3.4, 900]]}}],
+      "sends": [{"to": "hall", "level_db": -16}]
+    },
+    {
+      "id": "hall",
+      "kind": "bus",
+      "name": "Hall",
+      "level_db": {"value": -5, "curve": [[0, 0, "hold"], [8.0, 0], [8.3, -115, "hold"], [10.5, -115], [10.6, 0]]},
+      "inserts": [
+        {"id": "reverb", "type": "reverb", "decay_s": 3.2, "size": 1.4, "predelay_ms": 25, "damping_hz": 5200},
+        {"id": "clean", "type": "equaliser", "bands": [{"id": "mud", "hz": 260, "gain_db": -5, "q": 0.7}]}
+      ]
+    }
+  ]
+}

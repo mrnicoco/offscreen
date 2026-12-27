@@ -1,0 +1,16 @@
+name: engine
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S engine -B build && cmake --build build -j
+      - run: ctest --test-dir build --output-on-failure
+      - run: build/offscreen check engine/examples/orbit-ring.json

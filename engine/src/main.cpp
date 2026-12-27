@@ -1,0 +1,111 @@
+// Command line: check, render and describe Offscreen projects.
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include "engine.h"
+#include "wav.h"
+
+using namespace offscreen;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr const char* kHelp =
+  "offscreen check <project.json>                    find mistakes in a project\n"
+  "offscreen settings <project.json>                 list the address and value of every setting\n"
+  "offscreen catalogue                               list every source, effect and modulator, as JSON\n"
+  "offscreen render <project.json> <out.wav>         calculate the sound\n"
+  "    --from <seconds> --to <seconds>               only a part\n"
+  "    --stems <folder>                              also write each track, group and bus\n"
+  "    --float                                       32-bit float files instead of 24-bit\n";
+
+Json load(const std::string& path) {
+  std::ifstream in(path);
+  if (!in) throw Error("cannot open " + path);
+  return Json::parse(in);
+}
+std::string folderOf(const std::string& path) {
+  auto f = fs::path(path).parent_path().string();
+  return f.empty() ? "." : f;
+}
+
+int render(const std::vector<std::string>& args) {
+  std::string project, output, stems;
+  double from = 0, to = -1;
+  bool asFloat = false;
+  for (size_t i = 0; i < args.size(); ++i) {
+    auto value = [&]() -> const std::string& { if (i + 1 >= args.size()) throw Error(args[i] + " needs a value"); return args[++i]; };
+    if (args[i] == "--from") from = std::stod(value());
+    else if (args[i] == "--to") to = std::stod(value());
+    else if (args[i] == "--stems") stems = value();
+    else if (args[i] == "--float") asFloat = true;
+    else if (args[i].rfind("--", 0) == 0) throw Error("unknown option " + args[i]);
+    else if (project.empty()) project = args[i];
+    else if (output.empty()) output = args[i];
+    else throw Error("unexpected " + args[i]);
+  }
+  if (output.empty()) throw Error("give a project and an output file");
+  auto began = std::chrono::steady_clock::now();
+  Engine engine(load(project), folderOf(project), from);
+  if (to < 0) to = engine.length();
+  if (from < 0 || to <= from) throw Error("there is nothing to render between these times");
+
+  WavWriter out(output, asFloat);
+  std::vector<std::unique_ptr<WavWriter>> files;
+  std::vector<std::vector<float>> parts;
+  if (!stems.empty()) {
+    fs::create_directories(stems);
+    for (auto& name : engine.stems()) files.push_back(std::make_unique<WavWriter>((fs::path(stems) / (name + ".wav")).string(), asFloat));
+    parts.resize(files.size());
+    engine.captureStems(&parts);
+  }
+  constexpr size_t kBlock = 4800;
+  std::vector<float> l(kBlock), r(kBlock);
+  float peak = 0;
+  auto total = size_t(std::llround((to - from) * kRate));
+  for (size_t done = 0; done < total;) {
+    size_t n = std::min(kBlock, total - done);
+    engine.render(l.data(), r.data(), n);
+    for (size_t i = 0; i < n; ++i) peak = std::max({ peak, std::abs(l[i]), std::abs(r[i]) });
+    out.write(l.data(), r.data(), n);
+    for (size_t s = 0; s < files.size(); ++s) {
+      size_t frames = std::min(n, parts[s].size() / 2);
+      std::vector<float> a(frames), b(frames);
+      for (size_t i = 0; i < frames; ++i) a[i] = parts[s][2 * i], b[i] = parts[s][2 * i + 1];
+      files[s]->write(a.data(), b.data(), frames);
+      parts[s].erase(parts[s].begin(), parts[s].begin() + std::ptrdiff_t(2 * frames));
+    }
+    done += n;
+  }
+  out.close();
+  for (auto& f : files) f->close();
+  double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+  std::printf("%s: %.2f s of sound in %.2f s, peak %.1f dB%s\n", output.c_str(), double(total) / kRate, took, gainToDb(peak),
+              peak > 1 && !asFloat ? ". It is too loud and was cut off: lower the mix or add a limiter" : "");
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::vector<std::string> args(argv + 1, argv + argc);
+  try {
+    if (args.empty() || args[0] == "help" || args[0] == "--help") { std::cout << kHelp; return args.empty(); }
+    auto command = args[0];
+    args.erase(args.begin());
+    if (command == "render") return render(args);
+    if (command == "catalogue") { std::cout << Engine::catalogue().dump(2) << "\n"; return 0; }
+    if (command != "check" && command != "settings") throw Error("unknown command " + command + "\n" + kHelp);
+    if (args.size() != 1) throw Error("give one project file");
+    Engine engine(load(args[0]), folderOf(args[0]));
+    auto all = engine.settings();
+    if (command == "settings") for (auto& s : all) std::printf("%s = %g %s\n", s.path.c_str(), s.value, s.spec.unit);
+    else std::printf("%s is fine: %.2f s, %zu settings\n", args[0].c_str(), engine.length(), all.size());
+    return 0;
+  } catch (const std::exception& e) {
+    std::cerr << "offscreen: " << e.what() << "\n";
+    return 1;
+  }
+}
