@@ -41,16 +41,18 @@ Mistakes are refused with the address of the problem and the values that are all
 
 ## Order inside a layer
 
-Source and children, then inserts from top to bottom, then level and pan, then the sends and the parent. A send with `before_fader` leaves before the level. Paths with different delays are lined up automatically.
+Source and children, then inserts from top to bottom, then level and pan, then the sends and the parent. A send with `before_fader` leaves before the level. Paths with different delays are lined up automatically, and so are side chains and `follow`. Tracks that listen to each other in a circle are refused.
 
 ## What it guarantees
 
-- The same build and project give the same samples, whatever the block size.
-- Starting in the middle recalculates enough of the past to match the full render.
+- The same build and project give the same samples, whatever the block size and the number of processor cores.
+- Starting in the middle matches the full render. Settings, notes and recordings jump to the right moment, and only the last seconds before it are calculated, so that echoes and reverbs can fill.
 - `Studio` keeps playing while the project changes. `set` glides one value. `replace` and `seek` crossfade over 10 ms.
 
-`Engine` and `Studio` are not thread safe. Settings are recalculated every 16 samples (0.33 ms), so events start on that grid.
+`Engine` and `Studio` share the work between cores, but accept one caller at a time. Settings are recalculated every 16 samples (0.33 ms), so events start on that grid.
+
+An LFO whose own speed moves can't jump, and neither can a note whose pitch it bends. Their past is stepped through instead: about 1.3 s for 50 such layers, 3 minutes into a film, on 4 cores.
 
 ## Not there yet
 
-Plugin tracks, reading formats other than WAV, surround sound and using several processor cores.
+Plugin tracks, reading formats other than WAV and surround sound.

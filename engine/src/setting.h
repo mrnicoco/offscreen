@@ -47,6 +47,7 @@ struct Part {
 
 struct Modulator : Part {
   virtual float tick(double t) = 0;  // t is in seconds from the start of the layer, negative before it
+  virtual void skip(int64_t tick, int64_t count) = 0;  // the same as `count` ticks from `tick` on, calculated directly
 };
 
 struct CurvePoint {
@@ -65,11 +66,13 @@ class Setting {
     base_ = glide_ = value;
     from_ = to_ = convert(std::clamp(value, s.low, s.high));
   }
-  void set(float value) { base_ = value; }
+  void set(float value) { base_ = value, settled_ = false; }
+  bool fixed() const { return curve.empty() && modulators.empty(); }  // only moves when someone changes it
   float base() const { return base_; }
   const Spec& spec() const { return spec_; }
 
   void tick(double t) {
+    if (settled_) return;
     if (glide_ != base_) {  // 5 ms glide after a live change
       glide_ += (base_ - glide_) * 0.0645f;
       if (std::abs(base_ - glide_) <= 1e-5f * std::max(1.f, std::abs(base_))) glide_ = base_;
@@ -81,10 +84,19 @@ class Setting {
     from_ = fresh_ ? x : to_;
     to_ = x;
     fresh_ = false;
+    settled_ = fixed() && from_ == to_ && glide_ == base_;
+  }
+  void skip(int64_t tick, int64_t count) {
+    if (count > 2) {
+      for (auto& m : modulators) m->skip(tick, count - 2);
+      tick += count - 2, count = 2;
+    }
+    for (int64_t i = 0; i < count; ++i) this->tick(double(tick + i) * kTickSeconds);  // two, for the values at both ends
   }
   float now() const { return to_; }
   float before() const { return from_; }
   bool still() const { return from_ == to_; }
+  double sum() const { return kTick * double(from_) + (kTick + 1) / 2.0 * (double(to_) - from_); }  // of at(0) to at(15)
   float at(int i) const { return from_ + (to_ - from_) * (float(i + 1) / kTick); }
 
  private:
@@ -108,7 +120,7 @@ class Setting {
   Spec spec_ { 0, -1e9f, 1e9f, "" };
   float base_ = 0, glide_ = 0, from_ = 0, to_ = 0, lastDb_ = 1e9f, lastGain_ = 0;
   size_t next_ = 1;
-  bool fresh_ = true;
+  bool fresh_ = true, settled_ = false;
 };
 
 // Attack, hold and exponential decay, from the time since the start. A decay of 0 holds forever.
@@ -132,13 +144,22 @@ struct Lfo : Modulator {
   }
   float tick(double t) override {
     rate.tick(t), depth.tick(t), offset.tick(t);
-    double p = phase_ + offset.now();
-    double turn = std::floor(p);
-    float value = wave(p - turn, cycle_ + int64_t(turn));
-    if (t >= 0) phase_ += rate.now() * kTickSeconds;
-    double whole = std::floor(phase_);
-    phase_ -= whole, cycle_ += int64_t(whole);
-    return value * depth.now();
+    keepRate();
+    double p = turns_ + double(ticks_) * speed_ * kTickSeconds + offset.now();
+    double cycle = std::floor(p);
+    if (t >= 0) ++ticks_;
+    return wave(p - cycle, int64_t(cycle)) * depth.now();
+  }
+  void skip(int64_t tick, int64_t count) override {
+    depth.skip(tick, count), offset.skip(tick, count);
+    int64_t first = std::max<int64_t>(tick, 0), end = tick + count;
+    if (rate.fixed()) {
+      rate.skip(tick, count), keepRate();
+      ticks_ += std::max<int64_t>(0, end - first);
+    } else {
+      rate.skip(tick, std::min(first, end) - tick);
+      for (int64_t i = first; i < end; ++i) rate.tick(double(i) * kTickSeconds), keepRate(), ++ticks_;
+    }
   }
 
  private:
@@ -156,8 +177,13 @@ struct Lfo : Modulator {
     }
     return 0;
   }
-  double phase_ = 0;
-  int64_t cycle_ = 0;
+  void keepRate() {  // counts ticks at one speed, so that any moment can be reached directly
+    if (rate.now() == speed_) return;
+    turns_ += double(ticks_) * speed_ * kTickSeconds;
+    ticks_ = 0, speed_ = rate.now();
+  }
+  double turns_ = 0, speed_ = 0;
+  int64_t ticks_ = 0;
 };
 
 struct EnvelopeModulator : Modulator {
@@ -179,15 +205,28 @@ struct EnvelopeModulator : Modulator {
     }
     return envelopeAt(since, attack.now(), hold.now(), decay.now()) * depth.now();
   }
+  void skip(int64_t tick, int64_t count) override { for (auto* s : { &attack, &hold, &decay, &depth }) s->skip(tick, count); }
 
  private:
   size_t next_ = 0;
 };
 
-// Follows how loud another track is. Reads the previous tick, so the order of the tracks does not matter.
+// How loud a track is after its fader, for every tick of the last moments.
+struct Loudness {
+  std::vector<float> history;  // its size is a power of two
+  int delay = 0;               // ticks by which the track comes out late
+  float& at(int64_t tick) { return history[size_t(tick) & (history.size() - 1)]; }
+};
+// Reads the loudness of another track at the moment that the reader is working on, whatever delays lie between them.
+struct Listener {
+  Loudness* track = nullptr;
+  int64_t start = 0;           // of the layer that listens
+  float at(double t) const { return track ? track->at(std::llround(t / kTickSeconds) + start + track->delay) : 0; }
+};
+
 struct Follower : Modulator {
   Setting floor, full, attack, release, depth;
-  const float* level = nullptr;
+  Listener listener;
 
   void visit(const Visit& f) override {
     f("floor_db", floor, { -40, -120, 20, "dB" });
@@ -198,11 +237,12 @@ struct Follower : Modulator {
   }
   float tick(double t) override {
     for (auto* s : { &floor, &full, &attack, &release, &depth }) s->tick(t);
-    float target = std::clamp((gainToDb(level ? *level : 0) - floor.now()) / std::max(1.f, full.now() - floor.now()), 0.f, 1.f);
+    float target = std::clamp((gainToDb(listener.at(t)) - floor.now()) / std::max(1.f, full.now() - floor.now()), 0.f, 1.f);
     float ms = target > value_ ? attack.now() : release.now();
     value_ += (target - value_) * float(1 - std::exp(-1000 * kTickSeconds / ms));
     return value_ * depth.now();
   }
+  void skip(int64_t tick, int64_t count) override { for (auto* s : { &floor, &full, &attack, &release, &depth }) s->skip(tick, count); }
 
  private:
   float value_ = 0;

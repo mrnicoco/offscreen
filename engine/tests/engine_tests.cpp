@@ -91,6 +91,27 @@ static void repeatability() {
   check(worst < 0.001, "starting in the middle gives the same sound (biggest difference)", worst);
 }
 
+// Long notes, vibrato, moving LFO speeds and a recording: everything that has to be found again after a jump.
+static void jumping() {
+  auto file = (std::filesystem::temp_directory_path() / "offscreen-jump.wav").string();
+  { std::vector<float> x; for (int i = 0; i < 48000 * 90; ++i) x.push_back(0.3f * float(std::sin(i * 0.05 + 3 * std::sin(i * 0.0001)))); WavWriter w(file, true); w.write(x.data(), x.data(), x.size()); w.close(); }
+  auto p = project(parse(R"([
+    {"id": "drone", "level_db": -20, "source": {"type": "synth", "unison": 5, "attack_s": 3, "sustain": 0.6, "decay_s": 20, "cutoff_hz": {"value": 900, "modulators": [{"type": "lfo", "rate_hz": 0.21, "depth": 400}]},
+      "notes": [{"start": 0.7, "length": 85, "pitch": 38}, {"start": 30, "length": 60, "pitch": 45}, {"start": 58, "length": 1.7, "pitch": 50}]}},
+    {"id": "strings", "level_db": -20, "source": {"type": "synth", "pitch": {"value": 0, "modulators": [{"type": "lfo", "rate_hz": {"value": 5, "curve": [[0, 0], [60, 1.5]]}, "depth": 0.3}]},
+      "oscillators": [{"id": "bend", "wave": "sine"}, {"id": "main", "wave": "triangle", "fm": 1.2}], "notes": [{"start": 4, "length": 80, "pitch": 62}]}},
+    {"id": "slide", "level_db": -20, "source": {"type": "synth", "glide_s": 0.8, "notes": [{"start": 20, "length": 40, "pitch": 50}, {"start": 59.8, "length": 9, "pitch": 57}]}},
+    {"id": "tone", "level_db": -24, "source": {"type": "tone", "hz": {"value": 300, "modulators": [{"type": "lfo", "shape": "drift", "rate_hz": 2, "depth": 60}]}}},
+    {"id": "tape", "level_db": -20, "source": {"type": "file", "speed": {"value": 1, "modulators": [{"type": "lfo", "rate_hz": 0.5, "depth": 0.02}]}}}])"), 90);
+  p["tracks"][4]["source"]["file"] = file;
+  Engine whole(p, ".");
+  auto all = take(whole, 63);
+  double worst = 0;
+  for (double from : { 2.0, 31.0, 60.1 }) worst = std::max(worst, difference(play(p, 1.5, 512, from), all, size_t(std::llround(from * kRate))));
+  check(worst < 0.002, "long notes, vibrato and tape continue in phase after a jump (biggest difference)", worst);
+  std::filesystem::remove(file);
+}
+
 static void timing() {
   auto sfx = parse(R"([{"id": "x", "source": {"type": "noise", "decay_s": 0.5}, "pan": {"value": 0, "modulators": [{"type": "lfo", "rate_hz": 5, "depth": 0.5}]},
     "inserts": [{"type": "lowpass", "cutoff_hz": {"value": 200, "curve": [[0, 4000], [0.4, 0]]}}]}])");
@@ -121,6 +142,39 @@ static void timing() {
   size_t first = 0;
   while (first < n[0].size() && std::abs(n[0][first]) < 1e-4) ++first;
   check(std::abs(double(first) / kRate - 3) < 0.001, "a note after a tempo change starts on time (3 s expected)", double(first) / kRate);
+}
+
+static void listening() {
+  // The loud tone of `key` starts at 1 s and passes through a limiter, which delays it by 5 ms.
+  auto t = parse(R"([{"id": "key", "start": 1, "source": {"type": "tone", "hz": 1000, "attack_s": 0}, "inserts": [{"type": "limiter"}]},
+    {"id": "music", "source": {"type": "tone", "hz": 6000}, "inserts": [{"type": "compressor", "listen_to": "key", "threshold_db": -50, "ratio": 100, "attack_ms": 0.1}]}])");
+  Engine e(project(t), ".");
+  std::vector<std::vector<float>> parts(2);
+  e.captureStems(&parts);
+  take(e, 2);
+  auto moment = [&](int part, bool rises) {
+    for (size_t i = 47000; i < 60000; ++i) {
+      float p = 0;
+      for (size_t k = 0; k < 8; ++k) p = std::max(p, std::abs(parts[size_t(part)][2 * (i + k)]));
+      if (rises ? p > 0.05f : p < 0.5f) return double(i) / 48;
+    }
+    return 0.0;
+  };
+  double late = moment(1, false) - moment(0, true);
+  check(std::abs(late) < 0.7, "a side chain reacts when the other track sounds, limiter or not (ms late)", late);
+}
+
+static void cores() {
+  auto p = fullPiece();
+  for (int i = 0; i < 24; ++i) { auto t = tone(200 + 10 * i, -50, parse(R"([{"type": "compressor", "listen_to": "boom"}, {"type": "limiter"}])")); t["id"] = "extra" + std::to_string(i), t["sends"] = parse(R"([{"to": "hall"}])"); p["tracks"].push_back(t); }
+  auto one = play(p, 9);
+  double worst = 0;
+  for (int threads : { 2, 4, 7 }) {
+    Workers w(threads);
+    Engine all(p, ".", 0, &w);
+    worst = std::max(worst, difference(one, take(all, 9)));
+  }
+  check(worst == 0, "one core or several, the samples are identical (biggest difference)", worst);
 }
 
 static void modulation() {
@@ -261,6 +315,7 @@ static void mistakes() {
     { "an unknown effect", [](Json& p) { p["tracks"][0]["inserts"] = parse(R"([{"type": "flanger"}])"); }, "Choose one of: lowpass" },
     { "a send to nowhere", [](Json& p) { p["tracks"][0]["sends"] = parse(R"([{"to": "hal"}])"); }, "no track called \"hal\"" },
     { "a loop between sends", [](Json& p) { p["tracks"][0]["sends"] = parse(R"([{"to": "tone"}])"); }, "come back to itself" },
+    { "two tracks that listen to each other", [](Json& p) { for (auto* x : { "a", "b" }) { auto t = tone(100, 0, Json::array(), x); t["level_db"] = parse(R"({"value": 0, "modulators": [{"type": "follow", "depth": -6}]})"); t["level_db"]["modulators"][0]["track"] = *x == 'a' ? "b" : "a"; p["tracks"].push_back(t); } }, "come back to itself" },
     { "two tracks with one name", [](Json& p) { p["tracks"].push_back(p["tracks"][0]); }, "two items are called" },
     { "a missing recording", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "file", "file": "no.wav"})"); }, "cannot open the recording" },
     { "text instead of a number", [](Json& p) { p["tracks"][0]["level_db"] = "loud"; }, "expected a number" } };
@@ -273,7 +328,7 @@ static void mistakes() {
     if (message.find(c.expected) != std::string::npos) ++good;
     else std::printf("      %s gave: %s\n", c.what, message.c_str());
   }
-  check(good == 8, "mistakes in a project are explained (of 8)", good);
+  check(good == 9, "mistakes in a project are explained (of 9)", good);
 }
 
 // Sets everything to random values within the allowed range, and moves half of it with fast LFOs.
@@ -310,14 +365,19 @@ static void speed() {
     tracks.push_back(t);
   }
   auto began = std::chrono::steady_clock::now();
+  auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(); };
   play(project(tracks, 10), 10);
-  double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-  std::printf("      100 layers with a compressor, an LFO and a filter: %.1f times faster than real time on one core\n", 10 / took);
+  std::printf("      100 layers with a compressor, an LFO and a filter: %.1f times faster than real time on one core\n", 10 / seconds());
+  Workers w;
+  began = std::chrono::steady_clock::now();
+  Engine all(project(tracks, 10), ".", 0, &w);
+  take(all, 10);
+  std::printf("      and %.1f times on %d\n", 10 / seconds(), w.threads());
 }
 
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-  repeatability(), timing(), modulation(), effects(), recordings(), editing(), mixing(), mistakes(), abuse(), speed();
+  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), mistakes(), abuse(), speed();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

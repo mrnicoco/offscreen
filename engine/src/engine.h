@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include "effects.h"
 #include "sources.h"
+#include "workers.h"
 
 namespace offscreen {
 
@@ -23,6 +24,8 @@ struct Send : Part {
 };
 
 struct Node : Part {
+  static constexpr int kBlock = 32;  // most ticks calculated in one go
+
   std::string path;
   int64_t start = 0;                // in ticks from the start of the project
   Setting level, pan;
@@ -30,16 +33,26 @@ struct Node : Part {
   std::unique_ptr<Source> source;
   std::vector<std::unique_ptr<Effect>> inserts;
   std::vector<Send*> inputs;
+  std::vector<Node*> listensTo;     // tracks that control one of its settings
+  std::vector<Node*> needs;         // everything that must be calculated before it
+  int depth = 0;                    // longest way from a node that needs nothing
   int delayIn = 0, delayOut = 0;    // in ticks
-  float before[2][kTick] {}, out[2][kTick] {};
-  bool awake = false;
+  float before[2][kBlock * kTick] {}, out[2][kBlock * kTick] {};
+  std::array<bool, kBlock> awake {};
   double quiet = 1e9;               // seconds since the last sound came in
-  float loud = 0, loudNext = 0;     // peak after the fader, for followers and side chains
+  float loudest = 0;                // falls slowly, for the meters and the listeners
+  Loudness loud;
+  int lastTick = 0;                 // the last tick of the block before
+  std::atomic<int64_t> done { 0 };  // the last block that is ready to be read
+
   void visit(const Visit& f) override {
     f("level_db", level, { 0, -120, 24, "dB", true });
     f("pan", pan, { 0, -1, 1, "" });
   }
   double tail() const;
+  void skip(int64_t ticks);         // from the start of the project, without sound
+  // `parts` receives what each input adds, in order, if it is not null.
+  void run(int64_t now, int ticks, std::vector<std::vector<float>>* parts);
 };
 
 struct SettingInfo { std::string path; float value; Spec spec; };
@@ -47,7 +60,8 @@ struct SettingInfo { std::string path; float value; Spec spec; };
 class Engine {
  public:
   // `folder` is where the recordings named in the project are found.
-  Engine(const Json& project, const std::string& folder, double startSeconds = 0);
+  // `workers` shares the calculation between cores, and must outlive the engine.
+  Engine(const Json& project, const std::string& folder, double startSeconds = 0, Workers* workers = nullptr);
   ~Engine();
 
   void render(float* left, float* right, size_t frames);
@@ -66,9 +80,10 @@ class Engine {
   static Json catalogue();  // every source, effect and modulator with its settings and their ranges
 
  private:
+  static constexpr int kBlock = Node::kBlock;
   friend class Builder;
-  void tick(float* left, float* right);
-  void skim(double target);
+  void calculate(int ticks);
+  void goTo(double seconds);
   std::vector<std::unique_ptr<Node>> nodes_;   // in the order in which they are calculated
   std::vector<std::unique_ptr<Send>> sends_;
   std::vector<std::unique_ptr<Effect>> spare_; // bypassed, but still editable
@@ -76,8 +91,9 @@ class Engine {
   Node* master_ = nullptr;
   double length_ = 0;
   int64_t now_ = 0, position_ = 0;
-  float ready_[2][kTick] {};
-  int left_ = 0;                               // samples of the current tick not handed out yet
+  int64_t block_ = 0;
+  int ready_ = 0, taken_ = 0;                  // samples of the last block, and how many were handed out
+  Workers* workers_;
   std::vector<std::vector<float>>* captured_ = nullptr;
 };
 
@@ -87,7 +103,7 @@ Json& settingAt(Json& project, const std::string& path);
 // A project that keeps playing while it is edited.
 class Studio {
  public:
-  Studio(const Json& project, std::string folder);
+  Studio(const Json& project, std::string folder, int threads = 0);  // 0 takes all cores
   void render(float* left, float* right, size_t frames);
   void set(const std::string& path, float value);
   void replace(const Json& project);           // any edit at all, joined with a 10 ms crossfade
@@ -100,6 +116,7 @@ class Studio {
   void change(std::unique_ptr<Engine> next);
   Json project_;
   std::string folder_;
+  Workers workers_;
   std::unique_ptr<Engine> current_, leaving_;
   size_t faded_ = 0;
 };

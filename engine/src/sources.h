@@ -8,8 +8,8 @@ namespace offscreen {
 struct Source : Part {
   // Adds one tick of sound. Returns false when it is silent.
   virtual bool run(double t, float* l, float* r) = 0;
-  // Moves through one tick without sound, on the way to a start point `target` seconds into the layer.
-  virtual void skim(double t, double target) = 0;
+  // The same as `count` ticks from `tick` on, without sound. Filters start empty, so some real ticks must follow.
+  virtual void skip(int64_t tick, int64_t count) = 0;
 };
 
 enum class Wave { sine, triangle, saw, square, noise };
@@ -50,6 +50,10 @@ struct Shaped : Source {
     return from_ > 1e-6f || to_ > 1e-6f;
   }
   float gain(int i) const { return from_ + (to_ - from_) * (float(i + 1) / kTick); }
+  void skipShape(int64_t tick, int64_t count) {
+    for (auto* s : { &attack, &hold, &decay }) s->skip(tick, count);
+    if (count > 0) to_ = envelopeAt(double(tick + count) * kTickSeconds, attack.now(), hold.now(), decay.now());
+  }
 
  private:
   float from_ = 0, to_ = 0;
@@ -72,9 +76,17 @@ struct Tone : Shaped {
     }
     return on;
   }
-  void skim(double t, double) override {
-    hz.tick(t), shape(t);
-    if (t >= 0) for (int i = 0; i < kTick; ++i) { phase_ += hz.at(i) / kRate; phase_ -= std::floor(phase_); }
+  void skip(int64_t tick, int64_t count) override {
+    skipShape(tick, count);
+    int64_t first = std::max<int64_t>(tick, 0), end = tick + count;
+    if (hz.fixed()) {
+      hz.skip(tick, count);
+      phase_ += double(hz.now()) / kRate * double(std::max<int64_t>(0, end - first) * kTick);
+    } else {
+      hz.skip(tick, std::min(first, end) - tick);
+      for (int64_t i = first; i < end; ++i) hz.tick(double(i) * kTickSeconds), phase_ += hz.sum() / kRate;
+    }
+    phase_ -= std::floor(phase_);
   }
 
  private:
@@ -100,7 +112,7 @@ struct Noise : Shaped {
     }
     return true;
   }
-  void skim(double t, double) override { width.tick(t), shape(t); }
+  void skip(int64_t tick, int64_t count) override { width.skip(tick, count), skipShape(tick, count); }
 
  private:
   static float colour(float x, float* s) {  // -3 dB per octave (Paul Kellet's filter)
@@ -152,17 +164,34 @@ struct Synth : Source {
   }
   bool run(double t, float* l, float* r) override {
     tickSettings(t);
-    begin(t, -1);
+    begin(t);
     if (voices_.empty()) return false;
     for (auto& v : voices_) play(v, t, l, r);
     forget();
     return true;
   }
-  void skim(double t, double target) override {
-    tickSettings(t);
-    begin(t, target);
-    float unused[2][kTick] {};
-    for (auto& v : voices_) play(v, t, unused[0], unused[1]);
+  void skip(int64_t tick, int64_t count) override {
+    int64_t end = tick + count, first = end;
+    double target = double(end) * kTickSeconds;
+    for (size_t i = next_; i < notes.size() && startTick(notes[i]) < end; ++i)
+      if (lasts(notes[i], target)) { first = std::max(tick, startTick(notes[i])); break; }
+    bool direct = glide.fixed() && glide.base() == 0;
+    for (auto* s : { &pitch, &detune, &attack, &decay, &sustain, &release }) direct &= s->fixed();
+    for (auto& o : oscillators) direct &= o->semitones.fixed();
+    if (direct) {
+      visitAll([&](Setting& s) { s.skip(tick, count); });
+      for (; next_ < notes.size() && startTick(notes[next_]) < end; ++next_)
+        if (lasts(notes[next_], target)) voices_.push_back(voiceAt(startTick(notes[next_]), end));
+    } else {  // the pitch moves, so its whole path counts for the notes that are still heard at the end
+      visitAll([&](Setting& s) { s.skip(tick, first - tick); });
+      for (; next_ < notes.size() && startTick(notes[next_]) < first; ++next_) {}
+      for (int64_t i = first; i < end; ++i) {
+        double t = double(i) * kTickSeconds;
+        tickSettings(t);
+        begin(t, target);
+        for (auto& v : voices_) shape(v, t), drift(v);
+      }
+    }
     forget();
   }
 
@@ -177,33 +206,69 @@ struct Synth : Source {
   };
 
   void tickSettings(double t) {
-    visitOwn([&](Setting& s) { s.tick(t); });
-    for (auto& o : oscillators) o->level.tick(t), o->semitones.tick(t), o->fm.tick(t);
+    visitAll([&](Setting& s) { s.tick(t); });
   }
-  template <class F> void visitOwn(F f) {
+  template <class F> void visitAll(F f) {
+    for (auto& o : oscillators) f(o->level), f(o->semitones), f(o->fm);
     for (auto* s : { &pitch, &detune, &spread, &attack, &decay, &sustain, &release, &glide, &cutoff, &resonance,
                      &filterEnv, &filterAttack, &filterDecay }) f(*s);
   }
-  void begin(double t, double target) {
-    for (; next_ < notes.size() && notes[next_].start < t + kTickSeconds / 2; ++next_) {
-      const Note& n = notes[next_];
-      float previous = next_ ? notes[next_ - 1].pitch : n.pitch;
-      if (n.start + n.length + 2 * release.now() < target) continue;  // over before the start point
-      Voice v;
-      v.note = n;
-      v.pitch = glide.now() > 0 ? previous : n.pitch;
-      v.noise = (uint64_t(next_) + 1) << 32;
-      for (size_t o = 0; o < oscillators.size(); ++o)
-        for (int u = 0; u < unison; ++u)
-          v.phase[o][u] = unison > 1 ? 0.5 + 0.5 * randomAt(seed, next_ * 64 + o * 16 + u) : 0;
-      voices_.push_back(v);
+  static int64_t startTick(const Note& n) { return int64_t(std::floor(n.start / kTickSeconds - 0.5)) + 1; }
+  bool lasts(const Note& n, double target) const { return n.start + n.length + 2 * std::max(release.now(), release.base()) >= target; }
+  void begin(double t, double target = -1) {
+    int64_t tick = std::llround(t / kTickSeconds);
+    for (; next_ < notes.size() && startTick(notes[next_]) <= tick; ++next_)
+      if (lasts(notes[next_], target)) voices_.push_back(voice());
+  }
+  Voice voice() const {  // for the next note
+    Voice v;
+    v.note = notes[next_];
+    v.pitch = glide.now() > 0 && next_ ? notes[next_ - 1].pitch : v.note.pitch;
+    v.noise = (uint64_t(next_) + 1) << 32;
+    for (size_t o = 0; o < oscillators.size(); ++o)
+      for (int u = 0; u < unison; ++u)
+        v.phase[o][u] = unison > 1 ? 0.5 + 0.5 * randomAt(seed, next_ * 64 + o * 16 + u) : 0;
+    return v;
+  }
+  // The voice of the next note as it is at tick `end`, when nothing bends its pitch or its envelope.
+  Voice voiceAt(int64_t start, int64_t end) const {
+    Voice v = voice();
+    int64_t stop = std::max(start, int64_t(std::ceil((v.note.start + v.note.length) / kTickSeconds - 1e-6)));
+    int64_t held = std::min(end, stop) - start, let = end - start - held;
+    int64_t rising = attack.now() > 0 ? int64_t(std::ceil(attack.now() / kTickSeconds - 1e-4)) : 1;
+    if (held < rising) v.env = float(std::min(1.0, double(held) * kTickSeconds / double(attack.now())));
+    else {
+      v.attacking = false;
+      v.env = sustain.now() + (1 - sustain.now()) * float(std::exp(-6.9078 * kTickSeconds * double(held - rising) / decay.now()));
     }
+    v.env *= float(std::exp(-6.9078 * kTickSeconds * double(let) / release.now()));
+    if (let > 0 && v.env < 1e-5f) v.env = -1;
+    for (size_t o = 0; o < oscillators.size(); ++o)
+      for (int u = 0; u < unison; ++u) {
+        double step = v.step[o][u] = stepOf(v, *oscillators[o], u);
+        v.phase[o][u] += step * double((end - start) * kTick), v.phase[o][u] -= std::floor(v.phase[o][u]);
+      }
+    v.noise += noisePerTick() * uint64_t(end - start);
+    v.g = filterAt(v, double(end - 1) * kTickSeconds);
+    v.fresh = end == start;
+    return v;
+  }
+  uint64_t noisePerTick() const {
+    return uint64_t(kTick * unison) * uint64_t(std::count_if(oscillators.begin(), oscillators.end(), [](auto& o) { return o->wave == Wave::noise; }));
+  }
+  float place(int u) const { return unison > 1 ? 2.f * u / (unison - 1) - 1 : 0; }
+  double stepOf(const Voice& v, const Oscillator& osc, int u) const {
+    double hz = 440 * std::exp2((v.pitch + pitch.now() + osc.semitones.now() + place(u) * detune.now() / 100 - 69) / 12);
+    return std::min(0.45, hz / kRate);
+  }
+  float filterAt(const Voice& v, double t) const {
+    float open = filterEnv.now() == 0 ? 0 : filterEnv.now() * envelopeAt(t - v.note.start, filterAttack.now(), 0, filterDecay.now());
+    return Svf::g(cutoff.now() * std::exp2(open));
   }
   void forget() {
     voices_.erase(std::remove_if(voices_.begin(), voices_.end(), [](const Voice& v) { return v.env < 0; }), voices_.end());
   }
-  void play(Voice& v, double t, float* L, float* R) {
-    float from = v.env;
+  bool shape(Voice& v, double t) const {  // moves the envelope and the glide by one tick, and tells if the note is held
     bool held = t < v.note.start + v.note.length;
     if (!held) v.env *= float(std::exp(-6.9078 * kTickSeconds / release.now()));
     else if (v.attacking) {
@@ -213,9 +278,22 @@ struct Synth : Source {
 
     if (glide.now() > 0) v.pitch += (v.note.pitch - v.pitch) * float(1 - std::exp(-4 * kTickSeconds / glide.now()));
     else v.pitch = v.note.pitch;
-
-    float open = filterEnv.now() == 0 ? 0 : filterEnv.now() * envelopeAt(t - v.note.start, filterAttack.now(), 0, filterDecay.now());
-    float g = Svf::g(cutoff.now() * std::exp2(open));
+    return held;
+  }
+  void drift(Voice& v) const {  // moves the oscillators by one tick without sound
+    for (size_t o = 0; o < oscillators.size(); ++o)
+      for (int u = 0; u < unison; ++u) {
+        double to = stepOf(v, *oscillators[o], u), from = v.fresh ? to : v.step[o][u];
+        v.phase[o][u] += kTick * from + (kTick + 1) / 2.0 * (to - from), v.phase[o][u] -= std::floor(v.phase[o][u]);
+        v.step[o][u] = to;
+      }
+    v.noise += noisePerTick(), v.fresh = false;
+    if (v.env >= 0 && v.env < 1e-5f && !v.attacking) v.env = -1;
+  }
+  void play(Voice& v, double t, float* L, float* R) {
+    float from = v.env;
+    bool held = shape(v, t);
+    float g = filterAt(v, t);
     if (v.fresh) v.g = g;
     float g0 = v.g, k = 2 - 2 * resonance.now();
     bool filtering = cutoff.now() < 19999 || filterEnv.now() != 0;
@@ -226,10 +304,8 @@ struct Synth : Source {
       auto& osc = *oscillators[o];
       bool bendsNext = o + 1 < oscillators.size() && (oscillators[o + 1]->fm.now() > 0 || oscillators[o + 1]->fm.before() > 0);
       for (int u = 0; u < unison; ++u) {
-        float place = unison > 1 ? 2.f * u / (unison - 1) - 1 : 0;
-        double hz = 440 * std::exp2((v.pitch + pitch.now() + osc.semitones.now() + place * detune.now() / 100 - 69) / 12);
-        double to = std::min(0.45, hz / kRate), step = v.fresh ? to : v.step[o][u], grow = (to - step) / kTick;
-        float side = place * spread.now(), gl = std::min(1.f, 1 - side) * share, gr = std::min(1.f, 1 + side) * share;
+        double to = stepOf(v, osc, u), step = v.fresh ? to : v.step[o][u], grow = (to - step) / kTick;
+        float side = place(u) * spread.now(), gl = std::min(1.f, 1 - side) * share, gr = std::min(1.f, 1 + side) * share;
         double p = v.phase[o][u];
         for (int i = 0; i < kTick; ++i) {
           step += grow;
@@ -344,12 +420,16 @@ struct Player : Source {
     }
     return on;
   }
-  void skim(double t, double) override {
-    tickSettings(t);
-    if (t < -kTickSeconds / 2) return;
-    if (position_ < 0) position_ = double(offset.now()) * recording->rate, gain_ = gain(t);
-    gain_ = gain(t + kTickSeconds);
-    for (int i = 0; i < kTick; ++i) position_ += speed.at(i) * (double(recording->rate) / kRate);
+  void skip(int64_t tick, int64_t count) override {
+    int64_t first = std::clamp<int64_t>(0, tick, tick + count), end = tick + count;
+    for (auto* s : { &offset, &length, &fadeIn, &fadeOut }) s->skip(tick, count);
+    speed.skip(tick, speed.fixed() ? count : first - tick);
+    if (first == end) return;
+    if (position_ < 0) position_ = double(offset.now()) * recording->rate;
+    double ratio = double(recording->rate) / kRate;
+    if (speed.fixed()) position_ += speed.now() * ratio * double((end - first) * kTick);
+    else for (int64_t i = first; i < end; ++i) speed.tick(double(i) * kTickSeconds), position_ += speed.sum() * ratio;
+    gain_ = gain(double(end) * kTickSeconds);
   }
 
  private:

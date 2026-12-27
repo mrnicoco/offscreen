@@ -16,9 +16,10 @@ if(NOT nlohmann_json_FOUND)
   FetchContent_MakeAvailable(json)
 endif()
 
-add_library(engine STATIC src/engine.cpp src/wav.cpp)
+find_package(Threads REQUIRED)
+add_library(engine STATIC src/builder.cpp src/engine.cpp src/wav.cpp src/workers.cpp)
 target_include_directories(engine PUBLIC src)
-target_link_libraries(engine PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(engine PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 # Keeps the result of every sum independent of how the compiler groups the operations.
 if(MSVC)
   target_compile_options(engine PRIVATE /W4)

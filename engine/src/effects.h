@@ -20,6 +20,7 @@ struct Effect : Part {
 
   void prepare() { visit([this](const char*, Setting& s, Spec) { all_.push_back(&s); }); }  // once, before the first tick
   void tick(double t) { for (auto* s : all_) s->tick(t); }
+  void skip(int64_t tick, int64_t count) { for (auto* s : all_) s->skip(tick, count); }
   void process(double t, float* l, float* r) {
     if (mix.still() && mix.now() == 1) return run(t, l, r);
     float dl[kTick], dr[kTick];
@@ -94,7 +95,7 @@ struct Equaliser : Effect {
 
 struct Compressor : Effect {
   Setting threshold, ratio, knee, attack, release, makeup;
-  const float* key = nullptr;  // level of another track, when that track controls this compressor
+  Listener key;  // another track, when that track controls this compressor
   void settings(const Visit& f) override {
     f("threshold_db", threshold, { -20, -80, 0, "dB" });
     f("ratio", ratio, { 4, 1, 100, ":1" });
@@ -103,9 +104,9 @@ struct Compressor : Effect {
     f("release_ms", release, { 120, 1, 10000, "ms" });
     f("makeup_db", makeup, { 0, -40, 40, "dB" });
   }
-  void run(double, float* l, float* r) override {
+  void run(double t, float* l, float* r) override {
     float peak = 0;
-    if (key) peak = *key;
+    if (key.track) peak = key.at(t);
     else for (int i = 0; i < kTick; ++i) peak = std::max({ peak, std::abs(l[i]), std::abs(r[i]) });
     float over = gainToDb(peak) - threshold.now(), half = knee.now() / 2, slope = 1 / ratio.now() - 1;
     float target = over <= -half ? 0 : over >= half ? slope * over : slope * (over + half) * (over + half) / (4 * half);
