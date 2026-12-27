@@ -13,4 +13,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: cmake -S engine -B build && cmake --build build -j
       - run: ctest --test-dir build --output-on-failure
-      - run: build/offscreen check engine/examples/orbit-ring.json
+      - run: build/offscreen check engine/examples/orbit-ring.json && build/offscreen check engine/examples/patterns.json

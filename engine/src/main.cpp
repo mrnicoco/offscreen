@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include "engine.h"
+#include "midi.h"
 #include "wav.h"
 
 using namespace offscreen;
@@ -20,7 +21,12 @@ constexpr const char* kHelp =
   "    --from <seconds> --to <seconds>               only a part\n"
   "    --stems <folder>                              also write each track, group and bus\n"
   "    --threads <number>                            1 for a single core, all cores by default\n"
-  "    --float                                       32-bit float files instead of 24-bit\n";
+  "    --float                                       32-bit float files instead of 24-bit\n"
+  "offscreen import-midi <file.mid> <new.json>       turn a MIDI file into a project\n"
+  "    --into <project.json>                         or add it to a project, as a group\n"
+  "    --at <seconds>                                where the group starts\n"
+  "    --own-tempo                                   sound as in the file, whatever the tempo of the project\n"
+  "offscreen export-midi <project.json> <new.mid>    write the notes of every synth that is not muted\n";
 
 Json load(const std::string& path) {
   std::ifstream in(path);
@@ -92,6 +98,63 @@ int render(const std::vector<std::string>& args) {
   return 0;
 }
 
+// JSON with everything that fits on one line kept on one line.
+std::string layout(const Json& j, size_t indent = 0) {
+  auto line = j.dump();
+  if (!j.is_structured() || line.size() + indent < 120) return line;
+  std::string out(1, j.is_object() ? '{' : '['), gap(indent + 2, ' ');
+  bool first = true;
+  for (auto& [key, value] : j.items()) {
+    out += (first ? "\n" : ",\n") + gap + (j.is_object() ? Json(key).dump() + ": " : "") + layout(value, indent + 2);
+    first = false;
+  }
+  return out + "\n" + std::string(indent, ' ') + (j.is_object() ? '}' : ']');
+}
+
+int importMidi(const std::vector<std::string>& args) {
+  std::string input, output, into;
+  double at = 0;
+  bool ownTempo = false;
+  for (size_t i = 0; i < args.size(); ++i) {
+    auto value = [&]() -> const std::string& { if (i + 1 >= args.size()) throw Error(args[i] + " needs a value"); return args[++i]; };
+    if (args[i] == "--into") into = value();
+    else if (args[i] == "--at") at = std::stod(value());
+    else if (args[i] == "--own-tempo") ownTempo = true;
+    else if (args[i].rfind("--", 0) == 0) throw Error("unknown option " + args[i]);
+    else if (input.empty()) input = args[i];
+    else if (output.empty()) output = args[i];
+    else throw Error("unexpected " + args[i]);
+  }
+  if (output.empty()) throw Error("give a MIDI file and a project file to write");
+  if (into.empty() && (at != 0 || ownTempo)) throw Error("--at and --own-tempo only work with --into");
+  if (at < 0) throw Error("--at can't be before the start of the project");
+  bool same = !into.empty() && fs::exists(output) && fs::equivalent(output, into);
+  if (fs::exists(output) && !same) throw Error(output + " exists already. Choose another name");
+  auto midi = readMidi(input);
+  auto name = fs::path(input).stem().string();
+  auto project = into.empty() ? newProject(midi, name) : addMidi(load(into), midi, name, at, ownTempo);
+  Engine engine(project, folderOf(output));  // refuses a project that could not be opened again
+  auto draft = output + ".new";
+  std::ofstream out(draft, std::ios::binary);
+  out << layout(project) << "\n";
+  out.close();
+  if (!out) throw Error("cannot write " + draft);
+  fs::rename(draft, output);
+  size_t notes = 0;
+  for (auto& p : midi.patterns) notes += p["notes"].size();
+  std::printf("%s: %zu tracks, %zu notes, %.2f s\n", output.c_str(), midi.tracks.size(), notes, engine.length());
+  for (auto& r : midi.remarks) std::printf("- %s\n", r.c_str());
+  return 0;
+}
+
+int exportMidi(const std::vector<std::string>& args) {
+  if (args.size() != 2) throw Error("give a project and a MIDI file to write");
+  auto remarks = writeMidi(args[1], load(args[0]), folderOf(args[0]));
+  std::printf("%s\n", args[1].c_str());
+  for (auto& r : remarks) std::printf("- %s\n", r.c_str());
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -101,6 +164,8 @@ int main(int argc, char** argv) {
     auto command = args[0];
     args.erase(args.begin());
     if (command == "render") return render(args);
+    if (command == "import-midi") return importMidi(args);
+    if (command == "export-midi") return exportMidi(args);
     if (command == "catalogue") { std::cout << Engine::catalogue().dump(2) << "\n"; return 0; }
     if (command != "check" && command != "settings") throw Error("unknown command " + command + "\n" + kHelp);
     if (args.size() != 1) throw Error("give one project file");

@@ -2,8 +2,11 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <random>
 #include "engine.h"
+#include "kit.h"
+#include "midi.h"
 #include "wav.h"
 
 using namespace offscreen;
@@ -57,7 +60,17 @@ static Json fullPiece() {
   return parse(R"({
     "offscreen": 1, "length_seconds": 12, "tempo": [{"beat": 0, "bpm": 96}, {"beat": 8, "bpm": 120}],
     "master": {"inserts": [{"type": "compressor", "threshold_db": -14, "ratio": 2}, {"type": "limiter"}]},
+    "patterns": [{"id": "beat", "beats": 4, "notes": [{"beat": 0, "pitch": 36}, {"beat": 0.3333333333, "pitch": 42, "velocity": 0.4}, {"beat": 1, "pitch": 38}, {"beat": 1.5, "pitch": 46}, {"beat": 2.25, "pitch": 42}, {"beat": 3, "pitch": 38}]},
+      {"id": "line", "beats": 4, "notes": [{"beat": 0, "beats": 3.5, "pitch": "D2"}, {"beat": 3, "pitch": "A2"}],
+       "controls": [{"id": "bend", "points": [[0, 0], [1, 2], [1.5, 0.5], [3, 0]]}, {"id": "cc11", "points": [[0, 0.6], [2, 1]]}, {"id": "cc64", "points": [[2, 1], [3.9, 0]]}]}],
     "tracks": [
+      {"id": "kit", "level_db": -10, "source": {"type": "drums", "placements": [{"pattern": "beat", "beat": 2, "beats": 10, "fade_in_s": 1}, {"pattern": "beat", "beat": 13, "offset": 1, "gain_db": -6}]},
+       "sends": [{"to": "hall", "level_db": -18}], "children": [
+        {"id": "kick", "key": 36, "source": {"type": "tone", "hz": {"value": 48, "curve": [[0, 100], [0.08, 0]]}, "decay_s": 0.5}},
+        {"id": "snare", "key": 38, "children": [{"id": "skin", "source": {"type": "tone", "hz": 190, "decay_s": 0.2}}, {"id": "wires", "start": 0.004, "level_db": {"value": -8, "modulators": [{"type": "envelope", "every_note": true, "decay_s": 0.2, "depth": 4}]}, "source": {"type": "noise", "decay_s": {"value": 0.2, "modulators": [{"type": "lfo", "rate_hz": 7, "depth": 0.05}]}}}]},
+        {"id": "closed", "key": 42, "choke": "hats", "source": {"type": "noise", "decay_s": 0.06}, "inserts": [{"type": "highpass", "cutoff_hz": 7000}]},
+        {"id": "open", "key": 46, "choke": "hats", "source": {"type": "noise", "decay_s": 1}, "inserts": [{"type": "highpass", "cutoff_hz": 7000}]}]},
+      {"id": "bass", "level_db": -18, "source": {"type": "synth", "placements": [{"pattern": "line", "beat": 0, "beats": 7}, {"pattern": "line", "beat": 9, "offset": 1.5, "transpose": 5, "fade_out_s": 0.5}]}},
       {"id": "music", "kind": "group", "children": [
         {"id": "pad", "level_db": {"value": -14, "modulators": [{"id": "duck", "type": "follow", "track": "boom", "depth": -9}]},
          "source": {"type": "synth", "unison": 5, "attack_s": 0.8, "release_s": 1.5,
@@ -299,13 +312,127 @@ static void mixing() {
   for (size_t i = 0; i < s[0].size(); ++i) { float sum = 0; for (auto& x : parts) sum += x[2 * i]; d = std::max(d, double(std::abs(sum - s[0][i]))); }
   check(d < 1e-6, "the separate tracks add up to the mix (biggest difference)", d);
   auto solo = fullPiece();
-  solo["tracks"][1]["solo"] = true;
+  solo["tracks"][3]["solo"] = true;
   Engine only(solo, ".");
-  std::vector<std::vector<float>> heard(3);
+  std::vector<std::vector<float>> heard(5);
   only.captureStems(&heard);
   take(only, 4);
   auto loudest = [](const std::vector<float>& x) { float m = 0; for (float v : x) m = std::max(m, std::abs(v)); return m; };
-  check(loudest(heard[0]) == 0 && loudest(heard[1]) > 0.1 && loudest(heard[2]) > 0.001, "solo keeps the track and its reverb, and silences the rest (peak of the rest)", loudest(heard[0]));
+  float rest = std::max({ loudest(heard[0]), loudest(heard[1]), loudest(heard[2]) });
+  check(rest == 0 && loudest(heard[3]) > 0.1 && loudest(heard[4]) > 0.001, "solo keeps the track and its reverb, and silences the rest (peak of the rest)", rest);
+}
+
+static Json with(Json p, Json patterns) { p["patterns"] = patterns; return p; }
+
+static void patterns() {
+  auto riff = parse(R"([{"id": "riff", "beats": 2, "notes": [{"beat": 0, "beats": 0.5, "pitch": 60}, {"beat": 0.6666666667, "beats": 5, "pitch": 64}]}])");
+  auto track = [](const char* source) { return Json::array({ { { "id", "x" }, { "level_db", -12 }, { "source", parse(source) } } }); };
+  auto placed = play(with(project(track(R"({"type": "synth", "placements": [{"pattern": "riff", "beat": 1, "beats": 3}, {"pattern": "riff", "beat": 5, "transpose": 2}]})")), riff), 4);
+  auto written = play(project(track(R"({"type": "synth", "notes": [{"beat": 1, "beats": 0.5, "pitch": 60}, {"beat": 1.6666666667, "beats": 1.3333333333, "pitch": 64}, {"beat": 3, "beats": 0.5, "pitch": 60},
+    {"beat": 3.6666666667, "beats": 0.3333333333, "pitch": 64}, {"beat": 5, "beats": 0.5, "pitch": 62}, {"beat": 5.6666666667, "beats": 1.3333333333, "pitch": 66}]})")), 4);
+  check(difference(placed, written) < 1e-6 && peak(placed) > 0.1, "a pattern in several places plays the same as its notes written out (difference)", difference(placed, written));
+
+  auto beat = parse(R"([{"id": "beat", "beats": 4, "notes": [{"beat": 0, "pitch": 36}, {"beat": 1.3, "pitch": 38}, {"beat": 2.5, "pitch": 36}]}])");
+  auto kit = [&](const char* placements) {
+    auto t = track(R"({"type": "drums"})");
+    t[0]["source"]["placements"] = parse(placements);
+    t[0]["children"] = Json::array({ starterPad(36), starterPad(38) });
+    return play(with(project(t), beat), 4);
+  };
+  double d = difference(kit(R"([{"pattern": "beat", "beats": 7}])"), kit(R"([{"pattern": "beat", "beats": 1.4}, {"pattern": "beat", "beat": 1.4, "beats": 5.6, "offset": 1.4}])"));
+  check(d < 1e-6, "cutting a drum clip in two changes nothing in the sound (biggest difference)", d);
+  auto half = kit(R"([{"pattern": "beat", "layers": ["snare"]}])");
+  check(peak(half, 0, 0.6) == 0 && peak(half, 0.65, 0.8) > 0.05, "a clip can leave out a pad (peak where the kick was)", peak(half, 0, 0.6));
+  auto faded = kit(R"([{"pattern": "beat", "gain_db": -6.0206}])"), full = kit(R"([{"pattern": "beat"}])");
+  check(std::abs(peak(full, 0, 0.4) / peak(faded, 0, 0.4) - 2) < 0.001, "the gain of a clip counts (ratio, 2 expected)", peak(full, 0, 0.4) / peak(faded, 0, 0.4));
+
+  auto effect = [](const char* clips) { return play(project(Json::array({ { { "id", "x" }, { "clips", parse(clips) }, { "source", parse(R"({"type": "tone", "hz": {"value": 200, "curve": [[0, 0], [2, 600]]}, "decay_s": 3})") } } })), 4); };
+  auto whole = effect(R"([{"id": "a", "start": 0.5}])"), late = effect(R"([{"id": "a", "start": 0, "offset": 0.7}])");
+  Sound rest { std::vector<float>(whole[0].begin() + 57600 + 480, whole[0].end()), std::vector<float>(whole[1].begin() + 57600 + 480, whole[1].end()) };
+  d = difference(rest, late, 480);
+  check(d < 1e-4, "an effect cut at 0.7 s goes on from there, even at the start of the film (difference)", d);
+  auto brief = effect(R"([{"id": "a", "start": 0.5, "length": 1, "fade_out_s": 0.2}])");
+  check(peak(brief, 1.51) == 0 && std::abs(peak(brief, 1.39, 1.41) / peak(whole, 1.39, 1.41) - 0.52) < 0.04, "a clip fades out and ends at its length (gain halfway, about 0.5)", peak(brief, 1.39, 1.41) / peak(whole, 1.39, 1.41));
+}
+
+static void drums() {
+  auto t = parse(R"([{"id": "kit", "source": {"type": "drums", "notes": [{"start": 0.2, "pitch": 46}, {"start": 0.5, "pitch": 42}, {"start": 1, "pitch": 36}, {"start": 1.5, "pitch": 36, "velocity": 0.4}, {"start": 3, "length": 0.2, "pitch": 50}]},
+    "children": [{"id": "open", "key": 46, "choke": "h", "source": {"type": "noise", "decay_s": 5}}, {"id": "closed", "key": 42, "choke": "h", "source": {"type": "noise", "decay_s": 0.01}},
+      {"id": "kick", "key": "C2", "source": {"type": "tone", "hz": {"value": 50, "modulators": [{"type": "envelope", "attack_s": 0, "decay_s": 0.1, "depth": 100}]}, "decay_s": 0.15}},
+      {"id": "hum", "key": 50, "gated": true, "source": {"type": "tone", "hz": 300}}]}])");
+  auto s = play(project(t), 4);
+  check(peak(s, 0.45, 0.5) > 0.2 && peak(s, 0.6, 0.99) < 1e-3, "a closed hat cuts the open one (peak after the cut)", peak(s, 0.6, 0.99));
+  double d = 0;
+  for (size_t i = 0; i < 20000; ++i) d = std::max(d, double(std::abs(s[0][48000 + i] * 0.5f - s[0][72000 + i])));
+  check(d < 1e-6, "every hit sounds the same, scaled by its velocity (biggest difference)", d);
+  check(peak(s, 3.1, 3.19) > 0.5 && peak(s, 3.21) == 0, "a gated pad stops with its note (peak after it)", peak(s, 3.21));
+
+  Studio studio(project(t), ".", 1);
+  studio.set("kit/hum/source/hz", 0);
+  auto quiet = Sound { std::vector<float>(192000), std::vector<float>(192000) };
+  studio.render(quiet[0].data(), quiet[1].data(), 192000);
+  check(peak(quiet, 3.05, 3.15) < 0.01, "a live change reaches all the hits of a pad (peak)", peak(quiet, 3.05, 3.15));
+}
+
+static void players() {
+  auto synth = [](const char* extra) {
+    auto t = parse(R"([{"id": "x", "source": {"type": "synth", "oscillators": [{"id": "o", "wave": "sine"}], "sustain": 1, "attack_s": 0, "release_s": 0.02, "notes": [{"beat": 1, "beats": 1, "pitch": 69}]}}])");
+    t[0]["source"]["controls"] = parse(extra);
+    return play(project(t), 4);
+  };
+  auto pitch = [](const Sound& s, double from) {
+    int turns = 0;
+    for (size_t i = size_t(from * kRate); i < size_t((from + 0.2) * kRate); ++i) turns += s[0][i] < 0 && s[0][i + 1] >= 0;
+    return turns / 0.2;
+  };
+  double hz = pitch(synth(R"([{"id": "bend", "points": [[0, 12]]}])"), 0.7);
+  check(std::abs(hz - 880) <= 5, "the pitch wheel bends a note (Hz, 880 expected)", hz);
+  auto held = synth(R"([{"id": "cc64", "points": [[1.5, 1], [4, 0]]}])");
+  check(peak(held, 1.8, 1.95) > 0.5 && peak(held, 2.1) < 1e-3, "the pedal holds a note until it goes up (peak while held)", peak(held, 1.8, 1.95));
+  auto soft = synth(R"([{"id": "cc11", "points": [[0, 0.5]]}])");
+  check(std::abs(gainToDb(float(peak(soft, 0.7, 0.9) / 0.8)) + 12.04) < 0.1, "expression at half is 12 dB softer (dB)", gainToDb(float(peak(soft, 0.7, 0.9) / 0.8)));
+}
+
+static void midi() {
+  auto folder = std::filesystem::temp_directory_path();
+  auto file = (folder / "offscreen-test.mid").string();
+  auto piece = fullPiece();
+  piece["signatures"] = parse(R"([{"beat": 0, "beats": 6, "unit": 8}])");
+  writeMidi(file, piece, ".");
+  auto back = readMidi(file);
+  auto fresh = newProject(back, "copy");
+  auto before = Engine(piece, ".").melodies(), after = Engine(fresh, ".").melodies();
+  double worst = before.size() == after.size() ? 0 : 1e9;
+  for (size_t i = 0; worst < 1e9 && i < before.size(); ++i) {
+    if (before[i].notes.size() != after[i].notes.size()) { worst = 1e9; break; }
+    for (size_t k = 0; k < before[i].notes.size(); ++k) {
+      auto &a = before[i].notes[k], &b = after[i].notes[k];
+      worst = std::max({ worst, std::abs(a.start - b.start), std::abs(a.written - b.written), a.pitch == b.pitch ? 0 : 1e9 });
+    }
+  }
+  check(worst < 0.0005, "notes survive a trip through a MIDI file (biggest shift in seconds)", worst);
+  check(back.signatures == piece["signatures"] && back.tempo.size() == 2, "and so do the tempo changes and the time signature (tempo points)", double(back.tempo.size()));
+
+  auto slow = parse(R"({"offscreen": 1, "length_seconds": 5, "tempo": [{"beat": 0, "bpm": 71}, {"beat": 5, "bpm": 133}], "tracks": [], "patterns": [{"id": "kit", "beats": 1}]})");
+  auto added = Engine(addMidi(slow, back, "copy", 1.3, true), ".").melodies();
+  worst = 0;
+  for (size_t i = 0; i < added.size(); ++i)
+    for (size_t k = 0; k < added[i].notes.size(); ++k) worst = std::max(worst, std::abs(added[i].notes[k].start - after[i].notes[k].start - 1.3));
+  check(added.size() == after.size() && worst < 0.0005, "a file added with its own tempo keeps its timing (biggest shift in seconds)", worst);
+
+  std::ifstream in(file, std::ios::binary);
+  std::string good((std::istreambuf_iterator<char>(in)), {});
+  std::mt19937 random(7);
+  int read = 0, refused = 0;
+  for (int i = 0; i < 3000; ++i) {
+    auto bad = good;
+    if (i % 3 == 0) bad.resize(random() % bad.size());
+    else for (unsigned k = 0; k <= random() % 4; ++k) bad[i % 3 == 1 ? random() % 60 : random() % bad.size()] = char(random());
+    { std::ofstream(file, std::ios::binary) << bad; }
+    try { readMidi(file), ++read; } catch (const Error&) { ++refused; }
+  }
+  std::filesystem::remove(file);
+  check(read + refused == 3000 && refused > 500, "damaged MIDI files are read or refused, never a crash (refused, of 3000)", refused);
 }
 
 static void mistakes() {
@@ -318,7 +445,15 @@ static void mistakes() {
     { "two tracks that listen to each other", [](Json& p) { for (auto* x : { "a", "b" }) { auto t = tone(100, 0, Json::array(), x); t["level_db"] = parse(R"({"value": 0, "modulators": [{"type": "follow", "depth": -6}]})"); t["level_db"]["modulators"][0]["track"] = *x == 'a' ? "b" : "a"; p["tracks"].push_back(t); } }, "come back to itself" },
     { "two tracks with one name", [](Json& p) { p["tracks"].push_back(p["tracks"][0]); }, "two items are called" },
     { "a missing recording", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "file", "file": "no.wav"})"); }, "cannot open the recording" },
-    { "text instead of a number", [](Json& p) { p["tracks"][0]["level_db"] = "loud"; }, "expected a number" } };
+    { "text instead of a number", [](Json& p) { p["tracks"][0]["level_db"] = "loud"; }, "expected a number" },
+    { "a pattern that does not exist", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "synth", "placements": [{"pattern": "a"}]})"); }, "no pattern called \"a\"" },
+    { "a pattern without a length", [](Json& p) { p["patterns"] = parse(R"([{"id": "a"}])"); }, "\"beats\", its length" },
+    { "a pattern that repeats without end", [](Json& p) { p["patterns"] = parse(R"([{"id": "a", "beats": 1e-9}])"), p["tracks"][0]["source"] = parse(R"({"type": "synth", "placements": [{"pattern": "a", "beats": 4}]})"); }, "too many times" },
+    { "a pad outside a drum track", [](Json& p) { p["tracks"][0]["key"] = 36; }, "makes a drum pad" },
+    { "a clip that chooses an unknown pad", [](Json& p) { p["patterns"] = parse(R"([{"id": "a", "beats": 1}])"), p["tracks"][0]["source"] = parse(R"({"type": "drums", "placements": [{"pattern": "a", "layers": ["b"]}]})"), p["tracks"][0]["children"] = Json::array({ starterPad(36) }); }, "chooses the pad \"b\"" },
+    { "an unknown controller", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "synth", "controls": [{"id": "cc120", "points": [[0, 1]]}]})"); }, "\"cc0\" to \"cc119\"" },
+    { "a time signature of 4/5", [](Json& p) { p["signatures"] = parse(R"([{"beat": 0, "beats": 4, "unit": 5}])"); }, "For 7/8" },
+    { "a fade out without an end", [](Json& p) { p["tracks"][0]["clips"] = parse(R"([{"id": "a", "fade_out_s": 1}])"); }, "needs a \"length\"" } };
   int good = 0;
   for (auto& c : cases) {
     auto p = project(Json::array({ tone(100) }));
@@ -328,7 +463,7 @@ static void mistakes() {
     if (message.find(c.expected) != std::string::npos) ++good;
     else std::printf("      %s gave: %s\n", c.what, message.c_str());
   }
-  check(good == 9, "mistakes in a project are explained (of 9)", good);
+  check(good == int(std::size(cases)), "mistakes in a project are explained (of 17)", good);
 }
 
 // Sets everything to random values within the allowed range, and moves half of it with fast LFOs.
@@ -377,7 +512,7 @@ static void speed() {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), mistakes(), abuse(), speed();
+  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), mistakes(), abuse(), speed();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

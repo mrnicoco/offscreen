@@ -11,11 +11,15 @@ double Node::tail() const {
 }
 
 void Node::skip(int64_t ticks) {
+  auto move = [&](auto& x, int64_t from) {  // a clip can start before the project, and then its first part is skipped too
+    int64_t first = std::min<int64_t>(from, 0);
+    x.skip(first, from + ticks - first);
+  };
   int64_t from = -delayIn - start;
-  if (source) source->skip(from, ticks);
-  for (auto& i : inserts) i->skip(from, ticks), from -= i->latency() / kTick;
-  level.skip(from, ticks), pan.skip(from, ticks);
-  for (auto* s : inputs) if (!s->route) s->level.skip(-s->from->delayOut - s->from->start, ticks);
+  if (source) move(*source, from);
+  for (auto& i : inserts) move(*i, from), from -= i->latency() / kTick;
+  move(level, from), move(pan, from);
+  for (auto* s : inputs) if (!s->route) move(s->level, -s->from->delayOut - s->from->start);
 }
 
 void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts) {
@@ -64,8 +68,10 @@ void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts) {
     level.tick(double(local) * kTickSeconds), pan.tick(double(local) * kTickSeconds);
     float peak = 0;
     if (isAwake) {
+      double t = double(local) * kTickSeconds;
+      float from = shape.at(t), to = shape.at(t + kTickSeconds);
       for (int i = 0; i < kTick; ++i) {
-        float g = level.at(i), p = pan.at(i);
+        float g = level.at(i) * (from + (to - from) * (float(i + 1) / kTick)), p = pan.at(i);
         before[0][offset + i] = l[i], before[1][offset + i] = r[i];
         out[0][offset + i] = l[i] * g * std::min(1.f, 1 - p), out[1][offset + i] = r[i] * g * std::min(1.f, 1 + p);
         peak = std::max({ peak, std::abs(out[0][offset + i]), std::abs(out[1][offset + i]) });
@@ -96,7 +102,7 @@ void Engine::goTo(double seconds) {
   }
   auto goal = int64_t(seconds / kTickSeconds);
   now_ = std::max<int64_t>(0, goal - int64_t((longest + 0.5) / kTickSeconds));
-  if (now_ > 0) {
+  if (now_ > 0 || std::any_of(nodes_.begin(), nodes_.end(), [](auto& n) { return n->start < 0; })) {
     auto skip = [&](int i) { nodes_[size_t(i)]->skip(now_); };
     if (workers_) workers_->each(int(nodes_.size()), skip);
     else for (int i = 0; i < int(nodes_.size()); ++i) skip(i);
@@ -156,6 +162,40 @@ float Engine::peak(const std::string& path) const {
 std::vector<std::string> Engine::stems() const {
   std::vector<std::string> out;
   for (auto* s : master_->inputs) out.push_back(s->from->path);
+  return out;
+}
+
+std::vector<Melody> Engine::melodies() const {
+  std::map<const Node*, const Node*> parents;
+  for (auto& s : sends_) if (s->route) parents[s->from] = s->to;
+  std::map<int, const Node*> ordered;
+  for (auto& n : nodes_) ordered[n->order] = n.get();
+  std::vector<Melody> out;
+  std::map<std::string, size_t> known;  // the clips of a layer go to the same melody
+  for (auto& [order, node] : ordered) {
+    auto* score = dynamic_cast<const Score*>(node->source.get());
+    bool muted = false;
+    for (auto* n = node; n; n = parents.count(n) ? parents[n] : nullptr) muted |= n->muted;
+    if (!score || score->notes.empty() || muted) continue;
+    auto [place, isNew] = known.emplace(node->path, out.size());
+    if (isNew) out.push_back({ node->path, node->name, score->channel, score->program, {}, {} });
+    auto& m = out[place->second];
+    double start = double(node->start) * kTickSeconds;
+    for (auto n : score->notes) {
+      if (n.placement >= 0) n.velocity *= score->placements[size_t(n.placement)].shape.gain;
+      n.start += start, m.notes.push_back(n);
+    }
+    for (auto& c : score->controls) {
+      auto to = std::find_if(m.controls.begin(), m.controls.end(), [&](auto& x) { return x.id == c.id; });
+      if (to == m.controls.end()) to = m.controls.insert(to, { c.id, {} });
+      else if (c.points[0].first > 0) to->points.push_back({ start, c.id == "cc11" ? 1.f : c.id == "bend" || c.id == "cc64" ? 0.f : c.points[0].second });
+      for (auto& [time, value] : c.points) to->points.push_back({ start + time, value });
+    }
+  }
+  for (auto& m : out) {
+    std::stable_sort(m.notes.begin(), m.notes.end(), [](auto& a, auto& b) { return a.start < b.start; });
+    for (auto& c : m.controls) std::stable_sort(c.points.begin(), c.points.end(), [](auto& a, auto& b) { return a.first < b.first; });
+  }
   return out;
 }
 

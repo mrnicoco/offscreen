@@ -46,6 +46,7 @@ struct Part {
 };
 
 struct Modulator : Part {
+  virtual void restart() = 0;  // back to the start of the layer. The settings are restarted by their owner
   virtual float tick(double t) = 0;  // t is in seconds from the start of the layer, negative before it
   virtual void skip(int64_t tick, int64_t count) = 0;  // the same as `count` ticks from `tick` on, calculated directly
 };
@@ -67,6 +68,11 @@ class Setting {
     from_ = to_ = convert(std::clamp(value, s.low, s.high));
   }
   void set(float value) { base_ = value, settled_ = false; }
+  void restart() {
+    glide_ = base_, next_ = 1, fresh_ = true, settled_ = false;
+    for (auto& m : modulators) restartAll(*m), m->restart();
+  }
+  static void restartAll(Part& p) { p.visit([](const char*, Setting& s, Spec) { s.restart(); }); }
   bool fixed() const { return curve.empty() && modulators.empty(); }  // only moves when someone changes it
   float base() const { return base_; }
   const Spec& spec() const { return spec_; }
@@ -142,6 +148,7 @@ struct Lfo : Modulator {
     f("depth", depth, { 0, -1e6f, 1e6f, "" });
     f("phase", offset, { 0, -1, 1, "turns" });
   }
+  void restart() override { turns_ = 0, ticks_ = 0; }
   float tick(double t) override {
     rate.tick(t), depth.tick(t), offset.tick(t);
     keepRate();
@@ -196,6 +203,7 @@ struct EnvelopeModulator : Modulator {
     f("decay_s", decay, { 1, 0, 600, "s" });
     f("depth", depth, { 0, -1e6f, 1e6f, "" });
   }
+  void restart() override { next_ = 0; }
   float tick(double t) override {
     attack.tick(t), hold.tick(t), decay.tick(t), depth.tick(t);
     double since = t;
@@ -221,7 +229,8 @@ struct Loudness {
 struct Listener {
   Loudness* track = nullptr;
   int64_t start = 0;           // of the layer that listens
-  float at(double t) const { return track ? track->at(std::llround(t / kTickSeconds) + start + track->delay) : 0; }
+  const int64_t* hit = nullptr;  // for the sound of a drum pad, whose time starts at each hit
+  float at(double t) const { return track ? track->at(std::llround(t / kTickSeconds) + start + (hit ? *hit : 0) + track->delay) : 0; }
 };
 
 struct Follower : Modulator {
@@ -235,6 +244,7 @@ struct Follower : Modulator {
     f("release_ms", release, { 300, 0.1f, 20000, "ms" });
     f("depth", depth, { 0, -1e6f, 1e6f, "" });
   }
+  void restart() override { value_ = 0; }
   float tick(double t) override {
     for (auto* s : { &floor, &full, &attack, &release, &depth }) s->tick(t);
     float target = std::clamp((gainToDb(listener.at(t)) - floor.now()) / std::max(1.f, full.now() - floor.now()), 0.f, 1.f);
