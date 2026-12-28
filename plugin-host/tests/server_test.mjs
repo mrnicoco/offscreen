@@ -110,14 +110,19 @@ try {
   assert.ok(Math.abs(wav.readFloatLE(44 + 8 * 24000) - 0.5) < 1e-4)
 
   // The window of the test plugin turns the level to 0.25.
+  say({ do: 'job', layer, project: 'film', key, job: job(), places: ['strings/source/synth'] })
   say({ do: 'window', layer, index: 0, open: true })
-  assert.equal((await next('window')).open, true)
+  m = await next('window')
+  assert.deepEqual([m.open, m.at], [true, 'strings/source/synth'])
   m = await next('changed')
-  assert.deepEqual([m.moved, m.holding, m.project], [{ 48: 0.25 }, false, 'film'])
+  assert.deepEqual([m.moved, m.holding, m.project, m.at], [{ 48: 0.25 }, false, 'film', 'strings/source/synth'])
   const preset = files.get(`/api/projects/film/${m.state}`)
   assert.equal(m.state, `plugins/${sha(preset, 'hex')}.vstpreset`)
   say({ do: 'render', layer, ref: 8, from: 480000, to: 489600 })  // the change is heard before the project has it
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
+  say({ do: 'job', layer, project: 'film', key, job: job(), again: true })  // the change was not taken, so the plugin goes back
+  say({ do: 'render', layer, ref: 12, from: 480000, to: 489600 })
+  assert.ok(Math.abs(sample(await next('piece'), 0) - 0.5) < 1e-4)
   say({ do: 'job', layer, project: 'film', key: 'c'.repeat(32), job: job({}, m.state) })
   say({ do: 'render', layer, ref: 9, from: 480000, to: 489600 })
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
@@ -128,8 +133,10 @@ try {
   say({ do: 'render', layer: 'other', ref: 10, from: 480000, to: 489600 })
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
   say({ do: 'job', layer: 'bad', project: 'film', key: 'b'.repeat(32), job: job({ 7: [[0, 1]] }) })
-  say({ do: 'bake', layer: 'bad' })
+  asked = performance.now()
+  say({ do: 'bake', layer: 'bad', after: 1 })
   await next('problem')  // it tries once more
+  assert.ok(performance.now() - asked > 1000)
   m = await next('problem')
   assert.deepEqual([m.layer, m.crashed], ['bad', true])
   say({ do: 'job', layer: 'bad', project: 'film', key: 'e'.repeat(32), job: { ...job(), chain: [{ plugin: 'F'.repeat(32) }] } })

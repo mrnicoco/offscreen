@@ -45,6 +45,8 @@ struct Host::Layer {
   Json job;
   std::string key;                                // of the job, and of the bake that comes out of it
   std::string failed;                             // the last key that made a plugin crash
+  std::vector<std::string> places;                // what the server calls the plugins of the chain
+  std::string place(size_t i) const { return i < places.size() ? places[i] : ""; }
   std::vector<std::string> files;                 // that the job needs, as the project calls them
   std::unique_ptr<Child> child;
   std::thread reader;
@@ -57,6 +59,7 @@ struct Host::Layer {
   bool busy = false;                              // the process works on a part of the first wish
   int64_t until = 0;
   std::string bake;                               // the key to calculate, or empty
+  Clock::time_point bakeAt {};                    // not before this
   fs::path draft;                                 // where it goes
   std::fstream file;
   int64_t baked = 0;                              // how much is there, from the start
@@ -120,7 +123,7 @@ void Host::look() {
     news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || again_; });
   }
 }
-void Host::sayPlugins(const char* type) { say({ { "type", type }, { "plugins", library_.list() } }); }
+void Host::sayPlugins(const char* type) { say({ { "type", type }, { "computer", computerName() }, { "plugins", library_.list() } }); }
 
 void Host::stayConnected() {
   for (int tries = 0; !stop_;) {
@@ -237,7 +240,8 @@ void Host::obey(const Json& j) {
   if (what == "job") {
     auto key = j.at("key").get<std::string>();
     if (!isKey(key)) throw Error("this is not the key of a job");
-    if (key == l.key && j.at("project") == l.project) return;  // it is known, and whatever runs for it goes on
+    l.places = j.value("places", std::vector<std::string>());
+    if (key == l.key && j.at("project") == l.project && !j.value("again", false)) return;  // it is known, and whatever runs for it goes on
     l.key = key;
     l.project = j.at("project"), l.job = j.at("job"), ++l.id;
     l.wishes.clear(), l.given = l.loaded = l.stale = l.busy = false, l.files.clear(), l.bake.clear(), l.file.close(), l.baked = 0;
@@ -250,6 +254,7 @@ void Host::obey(const Json& j) {
     if (l.stale) return;                          // the server hears of the change, and sends another job
     if (fs::exists(pathFrom(bakePath(l.key)))) return deliver(name, l.project, l.key);
     if (l.bake == l.key) return;
+    l.bakeAt = Clock::now() + std::chrono::milliseconds(int64_t(1000 * std::clamp(j.value("after", 0.0), 0.0, 60.0)));
     l.file.close(), l.baked = 0, l.bake = l.key;
     l.draft = pathFrom(bakePath(l.key) + "." + std::to_string(++lives_) + ".part");
     l.file.open(l.draft, std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
@@ -369,7 +374,7 @@ void Host::pump(const std::string& name, Layer& l) {
     link_.send(binary({ { { "type", "piece" }, { "layer", name }, { "ref", w.ref }, { "from", w.from }, { "frames", frames }, { "end", false } }, std::move(sound) }), false);
     w.from += frames;
   }
-  if (!l.bake.empty()) ask(l.baked, l.baked + kRate, true);
+  if (!l.bake.empty() && Clock::now() >= l.bakeAt) ask(l.baked, l.baked + kRate, true);
 }
 
 void Host::answered(const std::string& name, int life, Message m) {
@@ -383,7 +388,7 @@ void Host::answered(const std::string& name, int life, Message m) {
   if (type == "window") {
     auto index = j.at("index").get<size_t>();
     if (j.at("open")) l.windows.insert(index); else l.windows.erase(index);
-    return say({ { "type", "window" }, { "layer", name }, { "index", index }, { "open", j["open"] } });
+    return say({ { "type", "window" }, { "layer", name }, { "index", index }, { "at", l.place(index) }, { "open", j["open"] } });
   }
   if (!current) return;                           // about a job that was replaced
   if (type == "loaded") l.loaded = true;
@@ -417,7 +422,7 @@ void Host::answered(const std::string& name, int life, Message m) {
     if (w.from >= w.to || j["end"]) l.wishes.pop_front();
   } else if (type == "changed") {
     l.wishes.clear(), l.busy = false, l.stale = true, l.bake.clear();
-    Json news { { "type", "changed" }, { "layer", name }, { "project", l.project }, { "index", j["index"] }, { "moved", j["moved"] }, { "holding", j["holding"] } };
+    Json news { { "type", "changed" }, { "layer", name }, { "project", l.project }, { "index", j["index"] }, { "at", l.place(j["index"]) }, { "moved", j["moved"] }, { "holding", j["holding"] } };
     if (j["holding"]) return say(news);
     auto mark = hex(sha256(m.bytes)), path = folder_ + "/cache/" + mark + ".vstpreset";
     write(path, m.bytes);
@@ -444,14 +449,14 @@ void Host::ended(const std::string& name, int life) {
 void Host::drop(Layer& l) {
   if (l.child) l.child->kill();
   if (l.reader.joinable()) l.reader.join();
-  l.child = nullptr, l.life = 0, l.given = l.loaded = l.busy = false, l.wishes.clear(), l.bake.clear(), l.file.close();
+  l.child = nullptr, l.life = 0, l.given = l.loaded = l.busy = l.stale = false, l.wishes.clear(), l.bake.clear(), l.file.close();
 }
 
 void Host::problem(const std::string& name, const std::string& message, bool crashed) {
   say({ { "type", "problem" }, { "layer", name }, { "message", message }, { "crashed", crashed } });
   if (auto it = layers_.find(name); it != layers_.end()) {
     it->second->wishes.clear(), it->second->bake.clear();
-    if (crashed) for (auto i : std::exchange(it->second->windows, {})) say({ { "type", "window" }, { "layer", name }, { "index", i }, { "open", false } });
+    if (crashed) for (auto i : std::exchange(it->second->windows, {})) say({ { "type", "window" }, { "layer", name }, { "index", i }, { "at", it->second->place(i) }, { "open", false } });
   }
 }
 
