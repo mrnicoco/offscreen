@@ -22,7 +22,7 @@ let folder: string, server: Awaited<ReturnType<typeof serve>>
 
 before(async () => {
   folder = await mkdtemp(join(tmpdir(), 'offscreen-'))
-  server = await serve({ engine, data: join(folder, 'served'), host: '127.0.0.1', port: 0, password })
+  server = await serve({ engine, data: join(folder, 'served'), host: '127.0.0.1', port: 0, password, silence: 500 })
   await server.projects.create('beat', await example('patterns'))
 })
 after(async () => { await server.close(); await rm(folder, { recursive: true }) })
@@ -272,13 +272,13 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   const key = await connect(), at = (path: string) => `${server.url.replace('http', 'ws')}${path}`, cookie = await login()
   const refused = new WebSocket(at('/plugins'), { headers: { authorization: 'Bearer wrong' } })
   assert.match(String(await new Promise(done => refused.once('error', done))), /401/)
-  type Heard = { said: any[]; next(type: string, fits?: (m: any) => unknown): Promise<any>; send(m: object): void; piece(b: Buffer): void; close(): void }
+  type Heard = { said: any[]; next(type: string, fits?: (m: any) => unknown): Promise<any>; send(m: object): void; piece(b: Buffer): void; ping(): void; close(): void }
   const open = async (path: string, headers: Record<string, string>): Promise<Heard> => {
     const socket = new WebSocket(at(path), { headers }), said: any[] = []
-    socket.on('message', (d, isBinary) => { if (!isBinary) said.push(JSON.parse(String(d))) })
+    socket.on('message', (d, isBinary) => { if (!isBinary && String(d) !== 'pong') said.push(JSON.parse(String(d))) })
     await new Promise((done, fail) => { socket.once('open', done); socket.once('error', fail) })
     return {
-      said, send: m => socket.send(JSON.stringify(m)), piece: b => socket.send(b), close: () => socket.close(),
+      said, send: m => socket.send(JSON.stringify(m)), piece: b => socket.send(b), ping: () => socket.send('ping'), close: () => socket.close(),
       async next(name, fits = () => true) {  // takes it out, with everything before it
         for (let i = 0; i < 500; ++i) {
           const n = said.findIndex(m => (m.type ?? m.do) === name && fits(m))
@@ -358,6 +358,21 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   assert.deepEqual(await pc.next('close'), { do: 'close', layer })
   pc.send({ ...changed, holding: false, state })  // its window was still open
   assert.match((await page.next('trouble')).message, /not taken/)
+  // A computer that sleeps says no goodbye. It counts again once it is awake, and hears what it missed.
+  pc.ping()
+  await tick(700)
+  page.send({ do: 'plugins' })
+  assert.deepEqual(await page.next('plugins'), { type: 'plugins', online: false })
+  await project.edit('Claude', 'Bass notes', [{ op: 'set', at: 'bass/source/notes', value: [{ start: 0, length: 1, pitch: 40 }] }])
+  pc.ping()
+  const alive = setInterval(() => pc.ping(), 100)
+  await tick(50)
+  page.send({ do: 'plugins' })
+  await pc.next('list')
+  pc.send({ type: 'ready', computer: 'STUDIO', plugins })
+  assert.equal((await pc.next('job', m => m.layer === 'window:bass/source')).job.notes.length, 1)
+  assert.equal((await page.next('plugins', m => m.computer)).online, true)
+  clearInterval(alive)
   pc.close()
   assert.equal((await page.next('plugins')).online, false)
   page.close()

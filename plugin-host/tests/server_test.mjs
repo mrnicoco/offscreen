@@ -48,6 +48,7 @@ const take = m => { const i = waiting.findIndex(w => w.type === m.type); if (i >
 new WebSocketServer({ server: http, path: '/plugins', verifyClient: ({ req }) => req.headers.authorization === 'Bearer good' }).on('connection', s => {
   socket = s
   s.on('message', (d, isBinary) => {
+    if (!isBinary && String(d) === 'ping') return s.send('pong')
     if (!isBinary) return take(JSON.parse(d))
     const n = d.readUInt32LE(0)
     take({ ...JSON.parse(d.subarray(4, 4 + n)), sound: d.subarray(4 + n) })

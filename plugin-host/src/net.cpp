@@ -267,7 +267,7 @@ void Link::run(const std::string& server, const std::string& token, const std::f
   std::string arriving;
   std::unique_ptr<Out> leaving;
   size_t gone = 0;
-  auto lastHeard = Clock::now(), lastPing = lastHeard;
+  auto lastHeard = Clock::now(), lastPing = lastHeard - std::chrono::minutes(1);  // the first one goes at once
   std::vector<char> part(1 << 16);
   auto lost = [&](CURLcode c) { return Error("the connection ended: " + std::string(curl_easy_strerror(c))); };
 
@@ -303,7 +303,8 @@ void Link::run(const std::string& server, const std::string& token, const std::f
     if (now - lastHeard > std::chrono::seconds(60)) throw Error("the server stopped answering");
     if (now - lastPing > std::chrono::seconds(20) && !leaving) {
       size_t sent = 0;
-      curl_ws_send(e.handle, "", 0, &sent, 0, CURLWS_PING), lastPing = now;
+      curl_ws_send(e.handle, "", 0, &sent, 0, CURLWS_PING);
+      curl_ws_send(e.handle, "ping", 4, &sent, 0, CURLWS_TEXT), lastPing = now;  // a server on Cloudflare only sees this one
     }
     curl_waitfd wait { socket, short(CURL_WAIT_POLLIN | (full ? CURL_WAIT_POLLOUT : 0)), 0 };
     curl_multi_poll(multi_, &wait, 1, 1000, nullptr);

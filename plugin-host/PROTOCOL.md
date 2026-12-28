@@ -1,6 +1,6 @@
 # Between the plugin program and the server
 
-The program opens one WebSocket to `<server>/plugins`, with `Authorization: Bearer <token>`. The token comes from the login that connectors use (OAuth 2.1 with PKCE, returning to `http://127.0.0.1:<port>/connected`). Pings are those of WebSocket itself, every 20 seconds. Files go over HTTPS with the same token.
+The program opens one WebSocket to `<server>/plugins`, with `Authorization: Bearer <token>`. The token comes from the login that connectors use (OAuth 2.1 with PKCE, returning to `http://127.0.0.1:<port>/connected`). Every 20 seconds, and once at the beginning, the program sends a WebSocket ping and the plain text `ping`, which the server answers with the text `pong`. A computer that was silent for a minute counts as gone, for example because it sleeps. Files go over HTTPS with the same token.
 
 A **layer** is any text that names one place where plugins play. The server chooses it, and it must differ between projects. Each layer has a process of its own, with its plugins loaded. Times are in samples at 48 kHz, from the start of the job.
 

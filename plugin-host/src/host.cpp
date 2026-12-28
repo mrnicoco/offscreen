@@ -231,7 +231,7 @@ void Host::think() {
 }
 
 void Host::heard(const std::string& data, bool isText) {
-  if (!isText) return;
+  if (!isText || data == "pong") return;
   auto j = Json::parse(data);
   try { obey(j); }
   catch (const std::exception& e) {

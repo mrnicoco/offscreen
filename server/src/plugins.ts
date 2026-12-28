@@ -50,6 +50,7 @@ const news = z.discriminatedUnion('type', [
 ])
 const pieceHead = z.object({ type: z.literal('piece'), layer, ref, from: z.number(), frames: z.number(), end: z.boolean() })
 
+export const silence = 60_000  // milliseconds without a "ping", after which a computer sleeps or lost its network
 const offline = 'the computer with the plugins is not connected'
 const quiet = 3  // seconds without a change, before a layer that has an older bake gets a new one
 
@@ -73,6 +74,7 @@ export class Plugins {
   #lines: Lines
   #scan: { done: number; of: number; name: string } | undefined  // how far the search for plugins is
   #known: { computer: string; searching: boolean; plugins: Obj[] } | undefined
+  #missed = false  // whether the computer was silent for a while, and jobs did not reach it
   #writing: Promise<unknown> = Promise.resolve()
   #layers = new Map<string, Set<string>>()  // those that the computer was told about, for each project
 
@@ -94,6 +96,7 @@ export class Plugins {
 
   // Tells a page that was just opened, or that asks.
   greet(page: Line) {
+    if (this.#known && !this.#lines.computer()) { this.#missed = true; this.gone() }  // it fell silent without a goodbye
     this.#tell([page], this.#state())
     if (!this.#known) this.#ask({ do: 'list' })
   }
@@ -148,7 +151,7 @@ export class Plugins {
         this.#known = { computer: m.computer, searching: m.type !== 'ready', plugins: m.plugins }
         if (m.type !== 'plugins') this.#scan = undefined
         this.#tell(this.#lines.pages(), this.#state())
-        if (m.type === 'hello') await this.#all()
+        if (m.type === 'hello' || (m.type === 'ready' && this.#missed)) { this.#missed = false; await this.#all() }
         return
       case 'scanning':
         this.#scan = { done: m.done, of: m.of, name: m.name }
