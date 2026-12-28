@@ -62,7 +62,7 @@ function draw() {
     Object.assign(knob, { type: 'range', min: -60, max: 12, step: 0.5, value: setting(t, 'level_db'), ariaLabel: `Level of ${at}` })
     const label = () => { value.textContent = `${Number(knob.value).toFixed(1)} dB` }
     label()
-    knob.addEventListener('input', () => { label(); send({ do: 'try', at: `${at}/level_db`, value: Number(knob.value) }) })
+    knob.addEventListener('input', () => { label(); send({ do: 'try', ops: [{ op: 'set', at: `${at}/level_db`, value: Number(knob.value) }] }) })
     knob.addEventListener('change', () => Number(knob.value) !== setting(t, 'level_db') && send({ do: 'edit', label: `Level of ${at}: ${knob.value} dB`, ops: [{ op: 'set', at: `${at}/level_db`, value: Number(knob.value) }] }))
     row.append(name, knob, value, meter)
     return row

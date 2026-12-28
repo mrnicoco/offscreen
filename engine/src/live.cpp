@@ -6,6 +6,7 @@
 #include "files.h"
 #include "midi.h"
 #include "pick.h"
+#include "plugin.h"
 
 namespace offscreen {
 namespace {
@@ -21,10 +22,10 @@ std::string interleaved(const std::vector<float>& l, const std::vector<float>& r
 }
 
 // The layers with plugins. Those that need a bake come with their job.
-void addBakes(Json& reply, const Engine& engine) {
+void addBakes(Json& reply, const Engine& engine, bool allJobs) {
   for (auto& b : engine.bakes()) {
     Json j { { "path", b.path }, { "key", b.key }, { "state", b.state } };
-    if (b.state != "ready") j["job"] = b.job;
+    if (allJobs || b.state != "ready") j["job"] = b.job;
     reply["bakes"].push_back(j);
   }
 }
@@ -61,13 +62,23 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
   auto folder = j.value("folder", folder_);
   if (what == "check") {
     Engine engine(j.at("project"), folder);
-    reply["length"] = engine.length(), reply["settings"] = engine.settings().size(), addBakes(reply, engine);
+    reply["length"] = engine.length(), reply["settings"] = engine.settings().size(), addBakes(reply, engine, j.value("jobs", false));
     return reply;
   }
   if (what == "catalogue") return Engine::catalogue();
   if (what == "give") {
     if (j.contains("frames")) giveLength(j.at("name"), j["frames"], j.at("rate"));
     else giveFile(j.at("name"), data);
+    return reply;
+  }
+  if (what == "piece") {
+    auto preview = previewAt(folder + "/" + j.at("layer").get<std::string>());
+    if (!j.contains("frames")) { preview->drop(); return reply; }
+    auto frames = size_t(std::clamp<int64_t>(j["frames"], 0, 60 * kRate));
+    if (!data.empty() && data.size() != frames * 8) throw Error("a piece is 32-bit float stereo, so 8 bytes for each frame");
+    std::vector<float> sound(data.size() / 4);
+    std::memcpy(sound.data(), data.data(), data.size());
+    preview->put(j.at("from"), data.empty() ? nullptr : sound.data(), frames);
     return reply;
   }
   if (what == "forget") { forgetFile(j.at("name")); return reply; }
@@ -132,7 +143,12 @@ int live(std::istream& in, std::ostream& out, int threads) {
   for (std::string line; std::getline(in, line);) {
     Json reply;
     std::string data;
-    try { reply = session.ask(Json::parse(line), "", data); }
+    try {
+      auto command = Json::parse(line);
+      std::string given(std::min<size_t>(command.value("bytes", size_t(0)), size_t(1) << 30), 0);
+      if (!in.read(given.data(), std::streamsize(given.size()))) return 1;
+      reply = session.ask(command, given, data);
+    }
     catch (const std::exception& e) { reply = { { "error", e.what() } }, data.clear(); }
     auto text = reply.dump(-1, ' ', false, Json::error_handler_t::replace);
     number(out, uint32_t(text.size())), out << text;

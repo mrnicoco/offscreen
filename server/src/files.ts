@@ -1,5 +1,6 @@
 // Finds out which files a project uses, and how long a WAV file is without reading its sound.
 import { isObj, type Json, Mistake } from './address.ts'
+import type { Bake } from './store.ts'
 
 export function usedFiles(x: Json, found = new Set<string>()): Set<string> {
   if (Array.isArray(x)) for (const y of x) usedFiles(y, found)
@@ -24,9 +25,15 @@ export function wavLength(name: string, head: Uint8Array, size: number): { frame
   throw new Mistake(`${name} holds no sound, or too much text before it`)
 }
 
-export function wavHead(frames: number): Uint8Array {  // 48 kHz stereo in 24 bits
-  const b = Buffer.alloc(44), size = frames * 6
-  b.write('RIFF', 0); b.writeUInt32LE(36 + size, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22)
-  b.writeUInt32LE(48000, 24); b.writeUInt32LE(288000, 28); b.writeUInt16LE(6, 32); b.writeUInt16LE(24, 34); b.write('data', 36); b.writeUInt32LE(size, 40)
+export function jobAt(bakes: Bake[] | undefined, path: string): Bake {
+  const found = bakes?.find(b => b.path === path)
+  if (!found) throw new Mistake(`there are no plugins at "${path}"`)
+  return found
+}
+
+export function wavHead(frames: number, float = false): Uint8Array {  // 48 kHz stereo, in 24 bits or 32-bit float
+  const b = Buffer.alloc(44), bytes = float ? 8 : 6, size = frames * bytes
+  b.write('RIFF', 0); b.writeUInt32LE(36 + size, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(float ? 3 : 1, 20); b.writeUInt16LE(2, 22)
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * bytes, 28); b.writeUInt16LE(bytes, 32); b.writeUInt16LE(bytes * 4, 34); b.write('data', 36); b.writeUInt32LE(size, 40)
   return b
 }

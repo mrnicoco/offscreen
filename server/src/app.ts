@@ -72,10 +72,20 @@ export async function createApp({ url, password, store, sound, readme, page }: S
     if (parts[0] === 'api' && parts[1] === 'projects' && parts[2]) {
       const project = await projects.get(parts[2]), verb = `${req.method} ${parts[3] ?? ''}`
       if (verb === 'GET ') return send(200, { id: project.id, project: project.data, edits: project.edits.slice(-200).map(({ back, ops, ...e }) => e) })
-      if (verb === 'GET midi') return new Response(await sound.exportMidi(project.id, project.data) as Uint8Array<ArrayBuffer>,
-        { headers: { 'content-type': 'audio/midi', 'content-disposition': `attachment; filename="${project.id}.mid"` } })
+      if (verb === 'GET midi') {
+        const track = q.get('track') || undefined, pattern = q.get('pattern') || undefined, name = [project.id, ...(track ?? pattern ?? '').split('/')].filter(p => /^[\w-]+$/.test(p)).join('-')
+        return new Response(await sound.exportMidi(project.id, project.data, { ...(track && { track }), ...(pattern && { pattern }) }) as Uint8Array<ArrayBuffer>,
+          { headers: { 'content-type': 'audio/midi', 'content-disposition': `attachment; filename="${name}.mid"` } })
+      }
+      if (verb === 'GET sound' || verb === 'GET waveform') {
+        if (!sound.strike || !sound.waveform) throw new Mistake('here the engine of the page calculates this')
+        const at = q.get('at') ?? '', number = (key: string, other: number) => (q.has(key) ? Number(q.get(key)) : other), pitch = q.has('pitch') ? { pitch: Number(q.get('pitch')) } : {}
+        if (verb === 'GET waveform') return send(200, await sound.waveform(project.id, project.data, at))
+        return new Response(await sound.strike(project.id, project.data, { at, ...pitch, velocity: number('velocity', 0.8), seconds: number('seconds', 2) }) as Uint8Array<ArrayBuffer>, { headers: { 'content-type': 'audio/wav' } })
+      }
       if (verb === 'POST midi') {
-        const { edit, remarks } = await projects.importMidi(project, 'You', (q.get('name') || 'MIDI file').slice(0, 100), await body(req, 20e6), Math.max(0, Number(q.get('at')) || 0), q.get('own_tempo') === '1')
+        const { edit, remarks } = await projects.importMidi(project, 'You', (q.get('name') || 'MIDI file').slice(0, 100), await body(req, 20e6), 
+          { seconds: Math.max(0, Number(q.get('at')) || 0), ownTempo: q.get('own_tempo') === '1', ...(q.get('track') ? { track: q.get('track')! } : {}) })
         return send(200, { edit: edit.n, remarks })
       }
       if (verb === 'POST render') {
@@ -139,6 +149,8 @@ export async function createApp({ url, password, store, sound, readme, page }: S
       if (!known(req) || !req.headers.has('origin') || !ownPage(req) || !access.person(req)) return send(403, { error: 'log in first' })
       return projects.get(new URL(req.url).searchParams.get('project') ?? '').catch(() => send(404, { error: 'there is no such project' }))
     },
+    // Whether this is the program that plays plugins, with its key. A page of another site can't pretend to be it.
+    computer(req: Request): boolean { return known(req) && !req.headers.has('origin') && access.connector(req) !== undefined },
     close() { projects.close() },
   }
 }

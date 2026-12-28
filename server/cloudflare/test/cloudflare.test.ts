@@ -16,7 +16,7 @@ type Obj = { [key: string]: any }
 
 async function start() {
   const port = new URL(url).port
-  worker = spawn(process.execPath, [join(root, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--port', port, '--persist-to', folder, '--var', `OFFSCREEN_PASSWORD:${password}`, '--log-level', 'error', '--show-interactive-dev-session', 'false'],
+  worker = spawn(process.execPath, [join(root, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--port', port, '--persist-to', folder, '--var', `OFFSCREEN_PASSWORD:${password}`, '--var', 'OFFSCREEN_STORAGE:60000000', '--log-level', 'error', '--show-interactive-dev-session', 'false'],
     { cwd: root, detached: true, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } })
   for (let i = 0; i < 600; ++i) {
     if (await fetch(`${url}/health`).then(r => r.ok, () => false)) return
@@ -118,6 +118,26 @@ test('recordings and films are kept, in parts too, and the engine plays them', a
   assert.equal((await put(2 * half, film.length)).status, 201)
   const part = await ask('/files/tone/film/scene.mp4', { headers: { range: `bytes=${half - 5}-${half + 4}` } })
   assert.ok(Buffer.from(await part.arrayBuffer()).equals(film.subarray(half - 5, half + 5)))
+})
+
+test('old bakes make room, but not the ones that play', async () => {
+  const source = { type: 'plugin', plugins: [{ id: 'synth', plugin: '0123456789ABCDEF0123456789ABCDEF' }], notes: [{ beat: 0, beats: 1, pitch: 60 }] }
+  assert.equal((await create('baked', { offscreen: 1, name: 'Baked', length_seconds: 4, tracks: [{ id: 'strings', source }] })).status, 201)
+  const bakes = () => new Promise<Obj[]>(done => {
+    const socket = new WebSocket(`${url.replace('http', 'ws')}/live?project=baked`, { headers: { cookie, origin: url } })
+    socket.on('message', d => { const m = JSON.parse(String(d)); if (m.type === 'bakes') { done(m.bakes); socket.close() } })
+  })
+  const [{ key, state }] = await bakes(), other = '0b'.repeat(16), sound = tone(200)
+  assert.equal(state, 'missing')
+  const put = (name: string, body: Uint8Array<ArrayBuffer>) => json(`/api/projects/baked/${name}`, { method: 'PUT', body })
+  assert.equal((await put(`baked/${key}.wav`, sound)).status, 201)
+  await stop(); await start()  // the project is looked at again
+  assert.equal((await bakes())[0].state, 'ready')
+  assert.equal((await put(`baked/${other}.wav`, sound)).status, 201)
+  assert.equal((await put('film/next.mp4', sound)).status, 201)  // 60 MB is all there is in this test
+  assert.equal((await ask(`/files/baked/baked/${other}.wav`, { headers: { range: 'bytes=0-9' } })).status, 404)
+  assert.equal((await ask(`/files/baked/baked/${key}.wav`, { headers: { range: 'bytes=0-9' } })).status, 206)
+  assert.match((await put('film/more.mp4', sound)).error, /the storage is full/)
 })
 
 async function token(): Promise<string> {

@@ -99,14 +99,18 @@ export function studio(projects: Projects, by: string, url: string, format: stri
   tool('import_midi', 'Import a MIDI file', 'Adds a MIDI file: one track and one pattern for each of its tracks. An empty project also takes its tempo.', z.object({
     project: id, name: z.string().max(100), data: z.base64().describe('The file, in base64'), at_seconds: z.number().min(0).default(0),
     own_tempo: z.boolean().default(false).describe('Keep the timing of the file instead of following the tempo of the project'),
+    track: z.string().optional().describe('Puts the notes on this synth, drum or plugin track, instead of making new tracks'),
   }), 'change', async a => {
-    const { edit, remarks } = await projects.importMidi(await projects.get(a.project), by, a.name, Buffer.from(a.data, 'base64'), a.at_seconds, a.own_tempo)
+    const { edit, remarks } = await projects.importMidi(await projects.get(a.project), by, a.name, Buffer.from(a.data, 'base64'), { seconds: a.at_seconds, ownTempo: a.own_tempo, ...(a.track ? { track: a.track } : {}) })
     return `Done. ${short(edit)}\n${remarks}`
   })
 
-  tool('export_midi', 'Export a MIDI file', 'Writes the notes that are not muted to a MIDI file.', z.object({ project: id }), 'read', async a => {
-    const project = await projects.get(a.project), data = Buffer.from(await projects.sound.exportMidi(project.id, project.data)).toString('base64')
-    return { content: [{ type: 'text', text: `The person can download it at ${url}/api/projects/${project.id}/midi` }, { type: 'resource', resource: { uri: `offscreen://${project.id}/notes.mid`, mimeType: 'audio/midi', blob: data } }] } as never
+  tool('export_midi', 'Export a MIDI file', 'Writes the notes that are not muted to a MIDI file: all of them, one track or one pattern.', z.object({
+    project: id, track: z.string().optional().describe('The address of a track'), pattern: z.string().optional().describe('The id of a pattern'),
+  }), 'read', async a => {
+    const project = await projects.get(a.project), part = { ...(a.track && { track: a.track }), ...(a.pattern && { pattern: a.pattern }) }
+    const data = Buffer.from(await projects.sound.exportMidi(project.id, project.data, part)).toString('base64'), asked = String(new URLSearchParams(part))
+    return { content: [{ type: 'text', text: `The person can download it at ${url}/api/projects/${project.id}/midi${asked && `?${asked}`}` }, { type: 'resource', resource: { uri: `offscreen://${project.id}/notes.mid`, mimeType: 'audio/midi', blob: data } }] } as never
   })
 
   tool('render', 'Render and measure', 'Calculates a WAV file of the film or of a part, and measures its loudness, peak and silences. The person can open the link to listen.', z.object({

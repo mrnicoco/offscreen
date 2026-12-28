@@ -55,4 +55,10 @@ test('files come from the page, and mistakes are explained', async () => {
   assert.equal(Buffer.from(midi.data).toString('latin1', 0, 4), 'MThd')
   const back = engine.ask({ do: 'import-midi', project: { offscreen: 1, length_seconds: 1, tracks: [] }, name: 'Back' }, midi.data)
   assert.ok(back.reply.ops.some((o: any) => o.to === 'patterns'))
+
+  const plugin = { offscreen: 1, length_seconds: 2, tracks: [{ id: 'keys', source: { type: 'plugin', plugins: [{ id: 'piano', plugin: '0123456789ABCDEF0123456789ABCDEF' }], notes: [{ start: 0, length: 1, pitch: 60 }] } }] }
+  const [bake] = engine.ask({ do: 'check', project: plugin, folder: 'q' }).reply.bakes
+  assert.equal(bake.state, 'missing')
+  engine.ask({ do: 'give', name: `q/baked/${bake.key}.wav`, frames: 48000, rate: 48000 })
+  assert.equal(engine.ask({ do: 'check', project: plugin, folder: 'q' }).reply.bakes[0].state, 'ready')
 })

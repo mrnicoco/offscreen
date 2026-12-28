@@ -26,11 +26,20 @@ export interface Store {
 
 export type RenderOptions = { from?: number; to?: number; stems?: boolean }
 
+// A layer that plays plugins of another computer. Its sound is the file "baked/<key>.wav". While that is missing, the sound
+// from before plays ("old"), or nothing ("missing"), and `job` tells the other computer what to play (see engine/README.md).
+export type Bake = { path: string; key: string; state: 'ready' | 'old' | 'missing'; job?: Obj }
+export type MidiPart = { track?: string; pattern?: string }
+
 export interface Sound {
-  check(id: string, project: Obj): Promise<void>               // throws a Mistake that explains what is wrong
+  check(id: string, project: Obj): Promise<Bake[]>             // throws a Mistake that explains what is wrong
+  job(id: string, project: Obj, path: string): Promise<Bake>   // of a plugin layer, with its job, also if its bake is ready
   catalogue(): Promise<Obj>
   importMidi(id: string, project: Obj, name: string, midi: Uint8Array, options: { seconds: number; ownTempo: boolean; track?: string }): Promise<{ ops: Op[]; remarks: string }>
-  exportMidi(id: string, project: Obj): Promise<Uint8Array>
+  exportMidi(id: string, project: Obj, part?: MidiPart): Promise<Uint8Array>
   render(id: string, project: Obj, name: string, options: RenderOptions): Promise<{ stems: string[]; measured: Measure }>  // into "renders/<name>.wav"
+  // One drum pad, key or layer as a WAV file, and the peaks of a layer from 0 to 1. Without them, the page calculates these itself.
+  strike?(id: string, project: Obj, what: { at: string; pitch?: number; velocity: number; seconds: number }): Promise<Uint8Array>
+  waveform?(id: string, project: Obj, at: string): Promise<{ rate: number; peaks: number[] }>
   close(): void
 }

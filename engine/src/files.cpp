@@ -32,8 +32,13 @@ std::optional<std::string> readFile(const std::string& path) {
 
 bool hasFile(const std::string& path) {
   std::lock_guard guard(lock);
+  if (given.count(path)) return true;
+#ifdef __EMSCRIPTEN__
+  return false;  // there is no disk
+#else
   std::error_code none;
-  return given.count(path) || std::filesystem::exists(path, none);
+  return std::filesystem::exists(path, none);
+#endif
 }
 
 std::shared_ptr<const Recording> recordingAt(const std::string& path) {

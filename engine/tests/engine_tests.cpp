@@ -458,6 +458,16 @@ static void remote() {
 }
 
 static void loops() {
+  // Two drum hits in a loop of a second, for four turns.
+  auto drums = project(parse(R"([{"id": "kit", "source": {"type": "drums", "notes": [{"start": 0.2, "length": 0.1, "pitch": 36}, {"start": 1.25, "length": 0.1, "pitch": 36}, {"start": 1.75, "length": 0.1, "pitch": 36}]},
+      "children": [{"id": "kick", "key": 36, "source": {"type": "tone", "hz": 200, "decay_s": 0.1}}]}])"), 9);
+  Engine kit(drums, ".", 0);
+  kit.loop(1, 2);
+  auto hits = take(kit, 5);
+  double unlike = 0;
+  for (size_t i = size_t(1.1 * kRate); i < size_t(2 * kRate); ++i) for (size_t turn : { 1u, 2u, 3u }) unlike = std::max(unlike, double(std::abs(hits[0][i] - hits[0][i + turn * kRate])));
+  check(peak(hits) > 0.5 && unlike < 1e-4, "drum pads play again in every turn of a loop (difference)", unlike);
+
   // A click on every beat at 120 bpm, through a reverb and a limiter that delays the sound.
   auto p = project(parse(R"([{"id": "hat", "source": {"type": "synth", "release_s": 0.01, "placements": [{"pattern": "beat", "beats": 64}]}},
       {"id": "wet", "children": [{"id": "hum", "source": {"type": "tone", "hz": 97}, "level_db": -30}], "inserts": [{"type": "limiter"}]}])"), 30, parse(R"({"inserts": [{"type": "limiter"}]})"));
@@ -593,6 +603,26 @@ static void plugins() {
   double d = difference(sound, heard);
   check(d < 1e-6 && ready.bakes()[0].state == "ready", "a bake plays at the place of its layer (difference)", d);
   check(old.bakes()[0].state == "old" && peak(before) > 0.1, "until a new bake arrives, the last one plays (peak)", peak(before));
+
+  auto fresh = play(project(Json::array({ tone(550) })), 2);
+  std::vector<float> piece(kRate);  // half a second, from 0.5 s on
+  for (size_t i = 0; i < size_t(kRate / 2); ++i) for (size_t ch = 0; ch < 2; ++ch) piece[2 * i + ch] = fresh[ch][kRate / 2 + i];
+  Session session(1);
+  std::string none, bytes(reinterpret_cast<const char*>(piece.data()), piece.size() * 4);
+  session.ask({ { "do", "load" }, { "project", p }, { "folder", folder } }, "", none);
+  session.ask({ { "do", "piece" }, { "layer", "keys/source" }, { "from", kRate / 2 }, { "frames", kRate / 2 } }, bytes, none);
+  std::string pieces;
+  session.ask({ { "do", "render" }, { "frames", 4 * kRate } }, "", pieces);
+  double inside = 0, outside = 0, jump = 0;
+  for (size_t i = 0; i + 1 < size_t(2 * kRate); ++i) {
+    float now[4];
+    std::memcpy(now, &pieces[8 * (i + kRate)], 16);
+    if (i > kRate / 2 + 300 && i < size_t(kRate - 300)) inside = std::max(inside, double(std::abs(now[0] - fresh[0][i])));
+    else if (i < kRate / 2 || i > size_t(kRate)) outside = std::max(outside, double(std::abs(now[0] - sound[0][i])));
+    jump = std::max(jump, double(std::abs(now[2] - now[0])));
+  }
+  check(inside < 1e-6 && outside < 1e-6 && jump < 0.1, "a piece is heard instead of the bake, without a click (difference)", std::max(inside, outside));
+  session.ask({ { "do", "piece" }, { "layer", "keys/source" } }, "", none);
 
   Studio studio(p, folder, 1);
   studio.set("keys/source/piano/parameters/7", 0.9f);
