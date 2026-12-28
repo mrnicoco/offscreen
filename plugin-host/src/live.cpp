@@ -267,7 +267,10 @@ void Live::take(uint8_t status, uint8_t a, uint8_t b) {
       }
       return control(a, b / 127.0);
     case 13: return control(kAfterTouch, a / 127.0);
-    case 14: return control(kPitchBend, (a | b << 7) / 16383.0);
+    case 14: {                                    // its middle is at rest
+      int x = (a | b << 7) - 8192;
+      return control(kPitchBend, 0.5 + x / (x < 0 ? 16384.0 : 16382.0));
+    }
     default: return;
   }
 }
@@ -301,7 +304,7 @@ void Live::block() {
   std::byte packet[kHeader + 8 * kLiveBlock];
   packet[0] = std::byte(rests ? kResting : silent ? kSilence : kSound), packet[1] = packet[2] = packet[3] = std::byte(0);
   put(packet + 4, number_++);
-  if (rests && number_ % 64) return;              // the page only needs to know now and then
+  if (rests && silent_ >= kRest + 8 * kLiveBlock && number_ % 64) return;  // the page needs to know at once, and then now and then
   if (!silent) for (size_t i = 0; i < kLiveBlock; ++i) put(packet + kHeader + 8 * i, left[i]), put(packet + kHeader + 8 * i + 4, right[i]);
   line->send(packet, silent ? kHeader : sizeof packet);
 }

@@ -55,6 +55,7 @@ FetchContent_Declare(mbedtls URL https://github.com/Mbed-TLS/mbedtls/releases/do
   URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b)
 # Not in the cache, where curl would read USE_MBEDTLS too.
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)  # they are for CMake before 3.15, which would ignore CMAKE_MSVC_RUNTIME_LIBRARY
 foreach(off ENABLE_PROGRAMS ENABLE_TESTING MBEDTLS_FATAL_WARNINGS)
   set(${off} OFF)
 endforeach()
