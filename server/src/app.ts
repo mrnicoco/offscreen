@@ -17,8 +17,13 @@ export type Setup = {
 
 const isLocal = (host: string) => ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(host)
 const types: Record<string, string> = { wav: 'audio/wav', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' }
-// What the browser may put into a project, and what the engine or another program writes.
-const uploads: Record<string, RegExp> = { recordings: /\.wav$/i, film: /\.(mp4|mov|webm)$/i }
+// What a page or the plugin program may put into a project.
+const uploads: Record<string, { name: RegExp; wrong: string }> = {
+  recordings: { name: /\.wav$/i, wrong: 'the engine only reads WAV files' },
+  film: { name: /\.(mp4|mov|webm)$/i, wrong: 'the film must be an MP4, MOV or WebM file' },
+  baked: { name: /^[0-9a-f]{32}\.wav$/, wrong: 'a bake is called after its key' },
+  plugins: { name: /^[0-9a-f]{64}\.vstpreset$/, wrong: 'the settings of a plugin are called after their SHA-256' },
+}
 const readable = new Set(['recordings', 'film', 'renders', 'baked', 'plugins'])
 
 export async function createApp({ url, password, store, sound, readme, page }: Setup) {
@@ -48,7 +53,8 @@ export async function createApp({ url, password, store, sound, readme, page }: S
       if (password === undefined && !ownPage(req)) return send(403, { error: 'unknown origin' })
       return mcp.fetch(req, { authInfo })
     }
-    if (!access.person(req)) return path === '/' ? access.loginPage() : send(401, { error: 'log in first' })
+    const files = path.startsWith('/files/') || /^\/api\/projects\/[^/]+\/(recordings|film|baked|plugins)\/[^/]+$/.test(path)
+    if (!access.person(req) && !(files && access.connector(req))) return path === '/' ? access.loginPage() : send(401, { error: 'log in first' })
     if (req.method !== 'GET' && !ownPage(req)) return send(403, { error: 'unknown origin' })
 
     const parts = path.split('/').slice(1).map(p => { try { return decodeURIComponent(p) } catch { throw new Mistake('this address is not valid') } })
@@ -86,7 +92,8 @@ export async function createApp({ url, password, store, sound, readme, page }: S
     const path = fileName(folder, name), found = await store.arrived(project.id, path)
     if (req.method === 'GET') return found ? send(200, { file: path, ...found }) : send(404, { error: 'there is no such file' })
     if (req.method !== 'PUT') return send(405, { error: 'use GET or PUT' })
-    if (!uploads[folder].test(name)) throw new Mistake(folder === 'film' ? 'the film must be an MP4, MOV or WebM file' : 'the engine only reads WAV files')
+    if (!uploads[folder].name.test(name)) throw new Mistake(uploads[folder].wrong)
+    if (found?.whole && (folder === 'baked' || folder === 'plugins')) return send(200, { file: path, ...found })  // the name tells what is inside, so it is the same
     if (found?.whole) throw new Mistake(`there is already a file called "${name}"`)
     const parted = q.has('size'), from = parted ? Number(q.get('from') ?? 0) : 0, length = req.headers.has('content-length') ? Number(req.headers.get('content-length')) : undefined, size = parted ? Number(q.get('size')) : undefined
     if (!Number.isSafeInteger(from) || from < 0 || (size !== undefined && (!Number.isSafeInteger(size) || size <= 0))) throw new Mistake('"from" and "size" are numbers of bytes')

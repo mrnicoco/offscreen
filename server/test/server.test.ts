@@ -223,6 +223,16 @@ test('files arrive whole or in parts, and are read from anywhere', async () => {
   assert.equal((await put(`${server.url}/api/projects/beat/film/..%2F..%2Fx.mp4`, film)).status, 400)
 })
 
+test('the plugin program sends files with its key, and may repeat them', async () => {
+  const headers = { authorization: `Bearer ${await connect()}` }, sound = new Uint8Array(randomBytes(1000)), at = `/api/projects/beat/baked/${'0a'.repeat(16)}.wav`
+  const put = async (path: string) => (await fetch(server.url + path, { method: 'PUT', headers, body: sound })).status
+  assert.deepEqual([await put(at), await put(at)], [201, 200])
+  assert.equal(await put(`/api/projects/beat/plugins/${'0a'.repeat(32)}.vstpreset`), 201)
+  assert.equal(await put('/api/projects/beat/baked/index.json'), 400)
+  assert.equal((await (await fetch(`${server.url}/files/beat/baked/${'0a'.repeat(16)}.wav`, { headers })).arrayBuffer()).byteLength, 1000)
+  assert.equal((await fetch(`${server.url}/api/projects`, { headers })).status, 401)  // the rest goes through MCP
+})
+
 test('loudness follows the standard', () => {  // EBU Tech 3341: a 1 kHz tone at -23 dB on both sides is -23 LUFS
   const tone = (seconds: number, silence: number) => {
     const m = new Meter(), g = 10 ** (-23 / 20)
