@@ -83,8 +83,9 @@ void Settings::save(const std::string& folder) const {
   write(folder + "/settings.json", text({ { "server", server }, { "client", keys.client }, { "key", sealed(keys.refresh) } }));
 }
 
-Host::Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching)
-    : folder_(std::move(folder)), status_(std::move(status)), searching_(std::move(searching)), library_(folder_), settings_(Settings::load(folder_)) {
+Host::Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching,
+    std::function<void(const std::string&, bool)> awake)
+    : folder_(std::move(folder)), status_(std::move(status)), searching_(std::move(searching)), library_(folder_), settings_(Settings::load(folder_)), awake_(folder_, std::move(awake)) {
   fs::create_directories(pathFrom(folder_ + "/cache"));
   std::error_code e;
   for (auto& f : fs::directory_iterator(pathFrom(folder_ + "/cache"), e))  // the server keeps the originals
@@ -123,7 +124,7 @@ void Host::look() {
       looked_ = false, searching_("Looking for plugins", 0);
       library_.scan(stop_, [this](const Progress& p) {
         { std::lock_guard guard(lock_); progress_ = p; }
-        sayProgress();
+        sayProgress(), awake_.used();
         if (!p.name.empty()) log("Checking plugin " + std::to_string(p.done + 1) + " of " + std::to_string(p.of) + ": " + p.name);
         if (!p.name.empty()) searching_("Checking plugin " + std::to_string(p.done + 1) + " of " + std::to_string(p.of) + ": " + p.name, double(p.done) / double(p.of));
       }, [this] { sayPlugins("plugins"); });
@@ -216,6 +217,8 @@ void Host::think() {
     }
     try { if (task) task(); }
     catch (const std::exception& e) { log(std::string("Problem: ") + e.what()), say({ { "type", "problem" }, { "message", e.what() } }); }
+    if (!going_.empty()) awake_.used();
+    awake_.check();
     auto now = Clock::now();
     for (auto& [name, l] : layers_) {
       pump(name, *l);
@@ -231,6 +234,7 @@ void Host::think() {
 }
 
 void Host::heard(const std::string& data, bool isText) {
+  awake_.reached();
   if (!isText || data == "pong") return;
   auto j = Json::parse(data);
   try { obey(j); }
@@ -242,6 +246,8 @@ void Host::heard(const std::string& data, bool isText) {
 
 void Host::obey(const Json& j) {
   auto what = j.at("do").get<std::string>();
+  // A page that only shows a window, and what the server repeats on each connection, must not keep the PC awake for ever.
+  if (what == "render" || what == "window" || what == "describe" || (what == "hand" && !j.value("events", Json::array()).empty())) awake_.used();
   if (what == "scan") return scan();
   if (what == "list") return sayPlugins(looked_ ? "ready" : "plugins"), sayProgress();
   if (what == "describe") {
@@ -427,6 +433,7 @@ void Host::answered(const std::string& name, int life, Message m) {
   auto type = j.at("type").get<std::string>();
   bool current = j.value("id", l.id) == l.id;
   l.since = Clock::now();
+  if (type != "picture") awake_.used();
   if (type == "window") {
     auto index = j.at("index").get<size_t>();
     if (j.at("open")) l.windows.insert(index); else l.windows.erase(index);

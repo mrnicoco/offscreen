@@ -210,6 +210,23 @@ std::string unsealed(const std::string& hex) {
   return through([](DATA_BLOB* a, DATA_BLOB* b) { return CryptUnprotectData(a, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, b); }, s);
 }
 
+Power power() {
+  SYSTEM_POWER_STATUS s {};
+  if (!GetSystemPowerStatus(&s)) return {};
+  bool battery = s.BatteryFlag != 255 && !(s.BatteryFlag & 128);
+  return { s.ACLineStatus != 0, s.SystemStatusFlag == 1, battery, s.BatteryLifePercent <= 100 ? s.BatteryLifePercent : 0 };  // an unknown charge counts as low
+}
+bool keepAwake(bool yes) {
+  static HANDLE request = [] {
+    REASON_CONTEXT why {};
+    why.Version = POWER_REQUEST_CONTEXT_VERSION, why.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+    why.Reason.SimpleReasonString = const_cast<LPWSTR>(L"Plays plugins for the Offscreen Studio");  // "powercfg /requests" shows it
+    return PowerCreateRequest(&why);
+  }();
+  if (request == INVALID_HANDLE_VALUE) return false;
+  return yes ? PowerSetRequest(request, PowerRequestSystemRequired) : PowerClearRequest(request, PowerRequestSystemRequired);
+}
+
 void openInBrowser(const std::string& url) {
   if (GetEnvironmentVariableW(L"OFFSCREEN_PLUGINS_BROWSER", nullptr, 0)) { std::printf("open %s\n", url.c_str()), std::fflush(stdout); return; }  // the tests log in by themselves
   ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
