@@ -17,7 +17,7 @@ Plugins run on the studio PC of the person. When it is connected, list_plugins a
 
 const short = (e: Edit) => `${e.n}. ${e.label} (${e.by}, ${e.at.slice(0, 16).replace('T', ' ')} UTC)${e.undoes ? `, undoes ${e.undoes.join(', ')}` : ''}`
 
-function outline(project: Obj): string {
+export function outline(project: Obj): string {
   const n = (x: Json | undefined) => (isObj(x) ? `${x.value ?? 'default'}${x.curve ? ' + curve' : ''}${x.modulators ? ` + ${(x.modulators as Json[]).map(m => `${idOf(m)}`).join(', ')}` : ''}` : String(x))
   const lines = [`${project.name ?? 'Untitled'}: ${project.length_seconds} s, tempo ${JSON.stringify(project.tempo ?? [{ beat: 0, bpm: 120 }])}`]
   for (const p of (project.patterns ?? []) as Obj[]) lines.push(`pattern patterns/${p.id}: ${p.beats} beats, ${((p.notes ?? []) as Json[]).length} notes`)

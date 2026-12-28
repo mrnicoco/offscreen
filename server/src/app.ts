@@ -6,6 +6,7 @@ import type { Plugins } from './plugins.ts'
 import { fileName, type Project, Projects } from './projects.ts'
 import type { RenderOptions, Sound, Store } from './store.ts'
 import { formatIn, studio } from './tools.ts'
+import { answer as answerVoice, type ClaudeSetup, question } from './voice.ts'
 
 export type Setup = {
   url: string                                            // the public address
@@ -13,6 +14,7 @@ export type Setup = {
   store: Store
   sound: Sound
   plugins: () => Plugins | undefined                     // what is known of the computer with the plugins
+  claude?: ClaudeSetup                                   // to understand free speech in the car
   readme: string                                         // engine/README.md
   page: (path: string) => Promise<Response | undefined>  // the files of the interface
 }
@@ -28,7 +30,7 @@ const uploads: Record<string, { name: RegExp; wrong: string }> = {
 }
 const readable = new Set(['recordings', 'film', 'renders', 'baked', 'plugins'])
 
-export async function createApp({ url, password, store, sound, plugins, readme, page }: Setup) {
+export async function createApp({ url, password, store, sound, plugins, claude, readme, page }: Setup) {
   if (password !== undefined && password.length < 12) throw new Error('OFFSCREEN_PASSWORD needs 12 characters or more')
   const own = new URL(url), projects = new Projects(store, sound), access = new Access(url, store, password), format = formatIn(readme)
   await access.load()
@@ -56,7 +58,7 @@ export async function createApp({ url, password, store, sound, plugins, readme, 
       return mcp.fetch(req, { authInfo })
     }
     const files = path.startsWith('/files/') || /^\/api\/projects\/[^/]+\/(recordings|film|baked|plugins)\/[^/]+$/.test(path)
-    if (!access.person(req) && !(files && access.connector(req))) return path === '/' ? access.loginPage() : send(401, { error: 'log in first' })
+    if (!access.person(req) && !(files && access.connector(req))) return path === '/' || path === '/car' ? access.loginPage('', path) : send(401, { error: 'log in first' })
     if (req.method !== 'GET' && !ownPage(req)) return send(403, { error: 'unknown origin' })
 
     const parts = path.split('/').slice(1).map(p => { try { return decodeURIComponent(p) } catch { throw new Mistake('this address is not valid') } })
@@ -94,9 +96,15 @@ export async function createApp({ url, password, store, sound, plugins, readme, 
         const j = JSON.parse(String(await body(req, 1e4)) || '{}') as RenderOptions, second = (x: unknown) => (x === undefined ? undefined : Number(x))
         return send(200, await projects.render(project, { from: second(j.from), to: second(j.to), stems: j.stems === true, headphones: j.headphones === true }))
       }
+      if (verb === 'POST voice') {
+        if (!claude) return send(501, { error: 'this server has no key for Claude' })
+        const asked = question.safeParse(JSON.parse(String(await body(req, 5e4))))
+        if (!asked.success) throw new Mistake('this question was not understood')
+        return send(200, await answerVoice(claude, project, sound, format, asked.data))
+      }
       if (parts.length === 5 && uploads[parts[3]]) return upload(req, q, project, parts[3], parts[4])
     }
-    return (req.method === 'GET' && (await page(path === '/' ? '/index.html' : path))) || send(404, { error: 'there is nothing here' })
+    return (req.method === 'GET' && (await page(path === '/' ? '/index.html' : path === '/car' ? '/car.html' : path))) || send(404, { error: 'there is nothing here' })
   }
 
   // PUT sends a whole file, or a part of it with ?from=<bytes>&size=<bytes of the whole file>. GET tells how much has arrived.
