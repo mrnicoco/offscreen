@@ -117,6 +117,12 @@ export class Studio {
     const project = share(this.state.project, this.#with(this.#hand))
     if (project !== this.state.project) this.#set({ project })
   }
+  // The project as it would be after some operations.
+  preview(project: Project, ops: Op[]): Project {
+    const draft = structuredClone(project)
+    for (const op of ops) apply(draft as unknown as Obj, op)
+    return draft
+  }
   #with(hand: Op[]): Project {
     const draft = structuredClone(this.#confirmed!)
     // An edit that just came back from the server can still be on the list, so what can't be done twice is skipped.
@@ -188,10 +194,11 @@ export class Studio {
   reduction(at: string) { return this.#player?.reduction(at) ?? 0 }
   waveform(at: string): Promise<Waveform> { return this.#player?.waveform(at) ?? Promise.reject(new Error('no project is open')) }
   strike(at: string, pitch: number, velocity = 0.8, seconds = 2) { return this.#player?.strike(at, pitch, velocity, seconds) ?? (() => {}) }
-  setLoop(loop: Partial<Range & { on: boolean }>) {
+  // While a hand still pulls on the loop, only its picture changes.
+  setLoop(loop: Partial<Range & { on: boolean }>, heard = true) {
     const now = { ...this.state.loop, ...loop }
     this.#set({ loop: now })
-    this.#player?.loop(now.on && now.to > now.from ? { from: now.from, to: now.to } : null)
+    if (heard) this.#player?.loop(now.on && now.to > now.from ? { from: now.from, to: now.to } : null)
   }
   // Hear or silence some layers or clips, for yourself only. The project does not change.
   hear(listen: Listen) { this.#set({ listen }); this.#player?.listen(listen) }

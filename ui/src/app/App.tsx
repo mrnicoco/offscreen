@@ -9,6 +9,7 @@ import { useStudio } from '../core/useStudio.ts'
 import { layers, resolve } from '../sound/address.ts'
 import { flip } from '../sound/edits.ts'
 import type { Obj } from '../sound/types.ts'
+import { Timeline } from '../timeline/Timeline.tsx'
 import { lower } from './panels.tsx'
 import { Projects } from './Projects.tsx'
 import { TopBar } from './TopBar.tsx'
@@ -58,7 +59,7 @@ function Studio() {
     <div className="studio">
       <TopBar find={() => {}} />
       <main>
-        <section className="upper" aria-label="Timeline" />
+        <section className="upper" aria-label="Timeline"><Timeline /></section>
         <div className="divider" role="separator" aria-label="Drag to resize the lower panel" title="Drag to resize. Double-click for the first size."
           onDoubleClick={() => { setHeight(340); keep('lower', 340) }}
           onPointerDown={e => {
