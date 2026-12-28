@@ -1,7 +1,8 @@
 // The open project and everything that is done to it. Changes show at once, and the server confirms them.
 import { apply, untouched } from '../../../server/src/address.ts'
 import { share } from './same.ts'
-import { type Connection, connect, type Listen, type Range, readCatalogue } from './server.ts'
+import type { Listen, Player, Range, Waveform } from './player.ts'
+import { connect, type Link, readCatalogue } from './server.ts'
 import type { Catalogue, Edit, Obj, Op, Project } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
@@ -38,7 +39,8 @@ const start: State = {
 export class Studio {
   state: State = start
   #listeners = new Set<() => void>()
-  #connection: Connection | undefined
+  #link: Link | undefined
+  #player: Player | undefined
   #confirmed: Project | null = null  // the project as the server has it
   #pending: Pending[] = []           // edits on their way
   #hand: Op[] = []                   // what the present gesture changes
@@ -57,8 +59,8 @@ export class Studio {
   // ----- opening -----
 
   open(id: string | null) {
-    this.#connection?.close()
-    this.#connection = undefined
+    this.#link?.close()
+    this.#link = this.#player = undefined
     this.#confirmed = null; this.#pending = []; this.#hand = []
     this.#set({ ...start, catalogue: this.state.catalogue, id, connection: id ? 'opening' : 'none' })
     if (id) this.#join(id)
@@ -67,7 +69,7 @@ export class Studio {
   #join(id: string) {
     const mine = () => this.state.id === id
     if (!this.state.catalogue) readCatalogue().then(catalogue => this.#set({ catalogue }), e => this.tell(e.message))
-    this.#connection = connect(id, {
+    const { link, player } = connect(id, {
       project: (project, edits) => {
         if (!mine()) return
         const first = !this.#confirmed
@@ -75,10 +77,11 @@ export class Studio {
         this.#confirmed = project
         // After a lost connection: the edits that did not arrive are sent again.
         this.#pending = this.#pending.filter(p => p.undoes === undefined && !p.ops.every(op => untouched(project as unknown as Obj, op)))
-        for (const p of this.#pending) this.#connection!.edit(p.ref, p.label, p.ops)
+        for (const p of this.#pending) this.#link!.edit(p.ref, p.label, p.ops)
         const loop = this.state.loop.to > 0 ? this.state.loop : { from: 0, to: project.length_seconds, on: false }
         this.#set({ edits, loop, connection: 'open', ...(first ? { selection: { layer: project.tracks[0]?.id ?? 'master', setting: null, items: [] } } : {}) })
-        if (loop.on) this.#connection!.loop(loop)
+        this.#player!.load(project)
+        if (loop.on) this.#player!.loop(loop)
         this.#show()
       },
       edit: edit => {
@@ -86,12 +89,13 @@ export class Studio {
         const confirmed = structuredClone(this.#confirmed)
         for (const op of edit.ops ?? []) apply(confirmed as unknown as Obj, op)
         this.#confirmed = confirmed
+        this.#player!.load(confirmed)
         const { ops: _, ...known } = edit
         this.#set({ edits: [...this.state.edits, known] })
         this.#show()
       },
       done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
-      mistake: (message, ref) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
+      mistake: (message: string, ref?: number) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       lost: () => {
         if (!mine()) return
@@ -99,6 +103,8 @@ export class Studio {
         setTimeout(() => { if (mine() && this.state.connection === 'lost') this.#join(id) }, Math.min(10_000, 500 * 2 ** this.#retry++))
       },
     })
+    this.#link = link
+    this.#player = player
   }
 
   // The project as the person sees it: what is kept, what is on its way, and what is in hand.
@@ -121,10 +127,10 @@ export class Studio {
   // ----- changing -----
 
   edit(label: string, ops: Op[]) {
-    if (!ops.length || !this.#connection) return
+    if (!ops.length || !this.#link) return
     const ref = ++this.#ref
     this.#pending.push({ ref, label, ops })
-    this.#connection.edit(ref, label.slice(0, 200), ops)
+    this.#link.edit(ref, label.slice(0, 200), ops)
     this.#showNow()
   }
 
@@ -133,7 +139,7 @@ export class Studio {
     const listen = (ops: Op[]) => {  // the ear needs fewer steps than the eye
       clearTimeout(this.#quiet)
       const wait = this.#tried + 40 - performance.now()
-      const go = () => { this.#tried = performance.now(); this.#connection?.try(ops) }
+      const go = () => { this.#tried = performance.now(); this.#player?.try(ops) }
       if (wait <= 0) go(); else this.#quiet = setTimeout(go, wait)
     }
     return {
@@ -147,7 +153,7 @@ export class Studio {
       cancel: () => {
         if (over) return
         over = true; clearTimeout(this.#quiet); this.#hand = []
-        if (last.length) this.#connection?.try([])
+        if (last.length) this.#player?.try([])
         this.#show()
       },
     }
@@ -167,26 +173,28 @@ export class Studio {
   undoEdit(n: number) {
     const ref = ++this.#ref
     this.#pending.push({ ref, label: '', ops: [], undoes: n })
-    this.#connection?.undo(ref, n)
+    this.#link?.undo(ref, n)
   }
-  restore(n: number) { this.#connection?.restore(++this.#ref, n) }
+  restore(n: number) { this.#link?.restore(++this.#ref, n) }
 
   // ----- playing -----
 
-  play() { this.#connection?.play() }
-  pause() { this.#connection?.pause() }
+  play() { this.#player?.play() }
+  pause() { this.#player?.pause() }
   toggle() { if (this.state.playing) this.pause(); else this.play() }
-  seek(seconds: number) { this.#connection?.seek(Math.min(Math.max(0, seconds), this.state.project?.length_seconds ?? 0)); for (const l of this.#listeners) l() }
-  now() { return this.#connection?.now() ?? 0 }
-  peak(at: string) { return this.#connection?.peak(at) ?? -Infinity }
-  strike(at: string, pitch: number, velocity = 0.8, seconds = 2) { return this.#connection?.strike(at, pitch, velocity, seconds) ?? (() => {}) }
+  seek(seconds: number) { this.#player?.seek(Math.min(Math.max(0, seconds), this.state.project?.length_seconds ?? 0)); for (const l of this.#listeners) l() }
+  now() { return this.#player?.now() ?? 0 }
+  peak(at: string) { return this.#player?.peak(at) ?? -Infinity }
+  reduction(at: string) { return this.#player?.reduction(at) ?? 0 }
+  waveform(at: string): Promise<Waveform> { return this.#player?.waveform(at) ?? Promise.reject(new Error('no project is open')) }
+  strike(at: string, pitch: number, velocity = 0.8, seconds = 2) { return this.#player?.strike(at, pitch, velocity, seconds) ?? (() => {}) }
   setLoop(loop: Partial<Range & { on: boolean }>) {
     const now = { ...this.state.loop, ...loop }
     this.#set({ loop: now })
-    this.#connection?.loop(now.on && now.to > now.from ? { from: now.from, to: now.to } : null)
+    this.#player?.loop(now.on && now.to > now.from ? { from: now.from, to: now.to } : null)
   }
   // Hear or silence some layers or clips, for yourself only. The project does not change.
-  hear(listen: Listen) { this.#set({ listen }); this.#connection?.listen(listen) }
+  hear(listen: Listen) { this.#set({ listen }); this.#player?.listen(listen) }
 
   // ----- looking -----
 
