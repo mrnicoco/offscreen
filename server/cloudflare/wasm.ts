@@ -17,6 +17,7 @@ export class Wasm implements Sound {
   #keep: Keep
   #renderers: DurableObjectNamespace<Renderer>
   #engine: Promise<Engine> | undefined
+  #turn: Promise<unknown> = Promise.resolve()  // renders wait for each other, because they may share the memory of one machine
   #lengths = new Map<string, { frames: number; rate: number }>()  // files never change, except the index of the bakes
 
   constructor(keep: Keep, renderers: DurableObjectNamespace<Renderer>) {
@@ -89,12 +90,20 @@ export class Wasm implements Sound {
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
     if (end - begin > longest) throw new Mistake(`Cloudflare can render ${longest / 60} minutes at a time. Give a shorter part with "from" and "to"`)
     await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
-    const renderer = this.#renderers.get(this.#renderers.newUniqueId())
     const files = [...(baked.length ? [{ name: 'baked/index.json', frames: 0 }] : []), ...[...usedFiles(project), ...baked].flatMap(f => { const l = this.#lengths.get(`${id}/${f}`); return l ? [{ name: f, frames: l.frames }] : [] })]
-    const { size, mistake } = await renderer.start({ id, project, name, from: begin, to: end, files, alone: track ?? '', ...(listen ? { listen } : {}) })
-    if (mistake) throw new Mistake(mistake)
-    let done
-    while (!done) done = await renderer.next()
+    const work = { id, project, name, from: begin, to: end, files, alone: track ?? '', ...(listen ? { listen } : {}) }
+    const run = async () => {
+      const renderer = this.#renderers.get(this.#renderers.newUniqueId()), { size, mistake } = await renderer.start(work)
+      if (mistake) throw new Mistake(mistake)
+      let done
+      while (!done) done = await renderer.next()
+      return { size, done }
+    }
+    const stopped = (e: unknown) => { if (e instanceof Mistake) throw e; console.error(e) }
+    const turn = this.#turn.then(() => run().catch(e => { stopped(e); return run() }))  // Cloudflare can stop one when its memory is full. The next begins with an empty one
+      .catch(e => { stopped(e); throw new Mistake(`Cloudflare stopped the render twice: ${e instanceof Error ? e.message : e}. Try a shorter part with "from" and "to"`) })
+    this.#turn = turn.catch(() => {})
+    const { size, done } = await turn
     this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
     return { stems: [], ...done }
   }
