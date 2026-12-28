@@ -2,31 +2,42 @@
 // Leaves the pictures in a folder. Usage: node hand_test.mjs <program> <folder> <name of a plugin>...
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
+const { WebSocketServer } = createRequire(new URL('../../server/package.json', import.meta.url))('ws')
 const [program, folder, ...names] = process.argv.slice(2)
-const library = JSON.parse(await readFile(join(process.env.OFFSCREEN_PLUGINS_DATA ?? join(process.env.LOCALAPPDATA, 'Offscreen Plugins'), 'plugins.json'), 'utf8'))
 const wait = ms => new Promise(done => setTimeout(done, ms))
 await mkdir(folder, { recursive: true })
 
-for (const name of names) {
-  const known = Object.entries(library).flatMap(([path, f]) => (f.plugins ?? []).map(p => ({ path, ...p }))).find(p => p.name === name)
-  assert.ok(known, `${name} is not installed`)
-  const child = spawn(program, ['worker'], { stdio: ['pipe', 'pipe', 'inherit'] }), heard = []
-  child.on('exit', (code, signal) => { if (!over) console.log(`  the process ended with ${code ?? signal}`) })
-  let over = false, all = Buffer.alloc(0), shown = {}, saves = 0
-  const say = j => { const b = Buffer.from(JSON.stringify(j)), head = Buffer.alloc(8); head.writeUInt32LE(b.length); child.stdin.write(Buffer.concat([head, b])) }
-  const hand = h => say({ do: 'hand', index: 0, seen: shown.n ?? 0, ...h })
-  child.stdout.on('data', d => {
-    for (all = Buffer.concat([all, d]); all.length >= 8;) {
-      const n = all.readUInt32LE(0), more = all.readUInt32LE(4)
-      if (all.length < 8 + n + more) return
-      const m = { ...JSON.parse(all.subarray(8, 8 + n)), bytes: all.subarray(8 + n, 8 + n + more) }
-      all = all.subarray(8 + n + more)
-      if (m.type === 'picture') { shown = m; heard.push(m); save(m); hand({}) } else heard.push(m)
-    }
+// A server without a password. It takes every file, and forgets it.
+const http = createServer(async (req, res) => { for await (const _ of req) { /* unread */ } res.writeHead(req.method === 'PUT' ? 201 : 404).end('{}') })
+await new Promise(done => http.listen(0, '127.0.0.1', done))
+let socket, take = () => {}
+new WebSocketServer({ server: http, path: '/plugins' }).on('connection', s => {
+  socket = s
+  s.on('message', (d, isBinary) => {
+    if (!isBinary && String(d) === 'ping') return s.send('pong')
+    const n = isBinary ? 4 + d.readUInt32LE(0) : 0
+    take(isBinary ? { ...JSON.parse(d.subarray(4, n)), bytes: d.subarray(n) } : JSON.parse(d))
   })
+})
+const child = spawn(program, ['connect', `http://127.0.0.1:${http.address().port}`], { stdio: ['ignore', 'inherit', 'inherit'] })
+process.on('exit', () => child.kill())
+child.on('exit', code => { console.log(`the program ended with ${code}`); process.exit(1) })
+
+for (const name of names) {
+  const layer = `film:${name}`, place = { layer, at: `${name}/plugin` }, heard = []
+  let shown = {}, saves = 0
+  const say = j => socket.send(JSON.stringify(j)), hand = h => say({ do: 'hand', ...place, seen: shown.n ?? 0, ...h })
+  take = m => {
+    if (m.layer && m.layer !== layer) return
+    heard.push(m)
+    if (m.type === 'picture') { shown = m; save(m); hand({}) }
+    if (m.type === 'problem') console.log(`  ${m.message}`)
+  }
   function save(m) {  // a page that puts the parts together again
     let from = 0
     const parts = m.parts.map(p => ({ ...p, file: m.bytes.subarray(from, from += p.size).toString('base64') }))
@@ -34,8 +45,12 @@ for (const name of names) {
   }
   const until = async (what, fits, ms = 20_000) => { for (const end = performance.now() + ms; performance.now() < end; await wait(10)) { const m = heard.find(fits); if (m) return m } if (!what) return; try { execFileSync('pwsh', ['-File', join(import.meta.dirname, 'picture.ps1'), join(folder, 'failed.png')]) } catch { /* only a help */ } assert.fail(`${name}: no ${what} came. Heard ${JSON.stringify(heard.map(h => h.type))}`) }
 
-  say({ do: 'job', id: 1, layer: 'hand', job: { seconds: 10, ends: 8, tempo: [[0, 120]], channel: 1, chain: [{ plugin: known.plugin }], notes: [] }, paths: [known.path], states: [''], input: '' })
-  say({ do: 'window', index: 0, open: true })
+  while (!socket) await wait(50)
+  say({ do: 'list' })
+  const known = (await until('list of plugins', m => m.type === 'ready', 60_000)).plugins.find(p => p.name === name)
+  assert.ok(known, `${name} is not installed`)
+  say({ do: 'job', layer, project: 'film', key: 'a'.repeat(32), job: { seconds: 10, ends: 8, tempo: [[0, 120]], channel: 1, chain: [{ plugin: known.plugin }], notes: [] }, places: [place.at] })
+  say({ do: 'window', layer, index: 0, open: true })
   await until('window', m => m.type === 'window', 60_000)
   const asked = performance.now()
   hand({ whole: true })
@@ -80,8 +95,9 @@ for (const name of names) {
   const still = heard.filter(m => m.type === 'picture')
   console.log(`  ${still.length} pictures and ${still.reduce((n, m) => n + m.bytes.length, 0)} bytes in 3 seconds without a hand`)
   hand({ over: true })
-  over = true
-  child.kill()
+  say({ do: 'close', layer })
+  await wait(500)
 }
 console.log('all good')
+child.removeAllListeners('exit')
 process.exit(0)
