@@ -10,14 +10,20 @@ import { useStudio } from '../core/useStudio.ts'
 import { useTempo } from '../core/useTempo.ts'
 import { openWindow } from '../find/find.ts'
 import { Mark, Word } from './Logo.tsx'
+import { turnTo } from '../talk/side.ts'
 import { StudioPc } from './StudioPc.tsx'
 
 export function TopBar() {
+  const screen = useStudio(s => s.screen), headphones = useStudio(s => s.headphones)
   const name = useStudio(s => s.project?.name || s.id), playing = useStudio(s => s.playing), loop = useStudio(s => s.loop.on), lost = useStudio(s => s.connection === 'lost')
   return (
     <header>
       <button className="wordmark" onClick={() => openProject(null)} title="All projects"><Mark size={26} /><Word height={15} /></button>
       <button className="button quiet" style={{ flex: '0 1 auto', fontWeight: 500, minWidth: 60, maxWidth: 200, marginLeft: -10 }} onClick={() => openWindow('project')} title="Name, length and tempo"><span className="cut">{name}</span></button>
+      <div className="group" role="group" aria-label="Screen">
+        <button className="button" aria-pressed={screen === 'edit'} onClick={() => turnTo('edit')} title="The timeline (X)">Edit</button>
+        <button className="button" aria-pressed={screen === 'mix'} onClick={() => turnTo('mix')} title="The places of the sounds (X)">Mix</button>
+      </div>
       <div style={{ display: 'flex', gap: 4 }}>
         <button className="button" onClick={() => studio.seek(0)} aria-label="Back to the start" title="Back to the start (Home)"><Icon name="start" /></button>
         <button className="button primary" style={{ width: 46 }} onClick={() => studio.toggle()} aria-label={playing ? 'Pause' : 'Play'} title={`${playing ? 'Pause' : 'Play'} (Space)`}><Icon name={playing ? 'pause' : 'play'} /></button>
@@ -27,6 +33,7 @@ export function TopBar() {
       <button className="search" onClick={() => openWindow('find')} title="Find, set or do anything by name"><Icon name="search" /><span className="cut grow" style={{ textAlign: 'left' }}>Find or do anything</span><kbd>{written('mod+k')}</kbd></button>
       <div className="grow" />
       {lost && <span className="lost" role="status">No connection. Trying again…</span>}
+      <button className="button" aria-pressed={headphones} aria-label="Headphones" onClick={() => studio.wear(!headphones)} title={headphones ? 'You hear every sound from its place around your head. Click for the stereo mix (H)' : 'You hear the stereo mix. Click to hear the places on headphones (H)'}><Icon name="headphones" /><span className="roomy">Headphones</span></button>
       <StudioPc />
       <div style={{ display: 'flex', gap: 4 }}>
         <button className="button" onClick={() => studio.undo()} aria-label="Undo" title={`Undo your last change (${written('mod+z')})`}><Icon name="undo" /></button>

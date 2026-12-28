@@ -11,11 +11,11 @@ import { useStudio } from '../core/useStudio.ts'
 import { startOf } from '../sound/clock.ts'
 import { addMovement, listenTargets, type Movement } from '../sound/edits.ts'
 import type { Found } from '../sound/address.ts'
-import type { Obj, Op } from '../sound/types.ts'
+import type { Obj, Op, Spec } from '../sound/types.ts'
 import { baseOf, isMoved, mover, reach } from '../sound/evaluate.ts'
 import { layerName } from '../sound/address.ts'
 import { openMenu } from './menu.tsx'
-import { format, parse, toKnob } from './scale.ts'
+import { format, parse, toKnob, wrap } from './scale.ts'
 import { nudge, reset, settle, setTo, turn } from './turn.ts'
 import { useFound } from './useFound.ts'
 
@@ -33,6 +33,7 @@ const arc = (from: number, to: number, r: number) => {
   return to - from < 1e-4 ? '' : `M${at(from)}A${r} ${r} 0 ${to - from > 2 / 3 ? 1 : 0} 1 ${at(to)}`
 }
 const marks = Array.from({ length: 11 }, (_, i) => i / 10)  // the scale of the mark of Offscreen
+const angle = (spec: Spec, x: number) => (spec.round ? 180 - 360 * x : -135 + 270 * x)  // a direction turns like the thing itself: to the left is to the left
 const percent = (x: number) => `${(100 * x).toFixed(2)}%`
 
 function Control({ found, look, label }: { found: Found; look: Look; label: string }) {
@@ -84,10 +85,10 @@ function Control({ found, look, label }: { found: Found; look: Look; label: stri
     const at = mover(found.value, spec, { catalogue })
     let shown = NaN
     return onFrame(() => {
-      const now = studio.now(), x = toKnob(spec, at(now - startOf(project, found.at, now)))
+      const now = studio.now(), v = at(now - startOf(project, found.at, now)), x = toKnob(spec, spec.round ? wrap(v) : v)
       if (Math.abs(x - shown) < 0.001 || !live.current) return
       shown = x
-      if (look === 'knob') live.current.setAttribute('transform', `rotate(${-135 + 270 * x} 21 21)`)
+      if (look === 'knob') live.current.setAttribute('transform', `rotate(${angle(spec, x)} 21 21)`)
       else live.current.style.bottom = percent(x)
     })
   }, [project, found, spec, catalogue, look])
@@ -153,11 +154,11 @@ function Control({ found, look, label }: { found: Found; look: Look; label: stri
       <span className="name cut">{label}</span>
       <div className="dial" {...handle}>
         <svg viewBox="0 0 42 42" aria-hidden="true">
-          {moved && <path className="reach" d={arc(low, high, 18)} />}
-          <g className="marks">{marks.map(m => <path key={m} className={m >= Math.min(middle, position) - 0.02 && m <= Math.max(middle, position) + 0.02 ? 'on' : ''} d="M21 4.8V1.2" transform={`rotate(${-135 + 270 * m} 21 21)`} />)}</g>
+          {moved && !spec.round && <path className="reach" d={arc(low, high, 18)} />}
+          <g className="marks">{marks.map(m => <path key={m} className={spec.round || (m >= Math.min(middle, position) - 0.02 && m <= Math.max(middle, position) + 0.02) ? 'on' : ''} d="M21 4.8V1.2" transform={`rotate(${angle(spec, m)} 21 21)`} />)}</g>
           <circle className="hub" cx="21" cy="21" r="8" />
           <circle className="ring" cx="21" cy="21" r="10.5" />
-          <path className="notch" d="M21 15V6" transform={`rotate(${-135 + 270 * position} 21 21)`} />
+          <path className="notch" d="M21 15V6" transform={`rotate(${angle(spec, position)} 21 21)`} />
           {moved && <circle ref={live} className="live" cx="21" cy="3" r="3" />}
         </svg>
       </div>

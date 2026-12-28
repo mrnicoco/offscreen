@@ -5,6 +5,7 @@
 //   {"do": "loop", "from": 4, "to": 8}                       repeats a part without a gap. Without times it ends
 //   {"do": "try", "ops": [...]}                              heard by this browser only, until an edit or a try without ops
 //   {"do": "listen", "solo": ["boom"], "mute": [...]}        the same for hearing some layers, clips or placements alone
+//   {"do": "headphones", "on": true}                         every track from its place around the head, or the stereo mix
 //   {"do": "edit", "label": "...", "ops": [...]}, {"do": "undo", "edit": 7, "force": false}, {"do": "restore", "edit": 3}
 // and what plugins.ts lists. A "ref" comes back with the answer.
 // It receives JSON ("project", "edit", "bakes", "done", "mistake", "meters", "flush", "ended") and sound: a 32-bit counter
@@ -26,6 +27,7 @@ const wish = z.discriminatedUnion('do', [
   z.object({ do: z.literal('loop'), from: z.number().min(0).default(0), to: z.number().min(0).default(0), ref }),
   z.object({ do: z.literal('try'), ops: z.array(operation).max(10000), ref }),
   z.object({ do: z.literal('listen'), solo: parts, mute: parts, ref }),
+  z.object({ do: z.literal('headphones'), on: z.boolean(), ref }),
   ...changes, ...wishes,
 ])
 
@@ -34,7 +36,7 @@ const rate = 48000, frames = 4800, ahead = 0.5  // seconds of sound kept in the 
 export async function listen(socket: WebSocket, project: Project, program: string, folder: string, plugins: Plugins, pages: Map<Line, string>) {
   const engine = new Engine(program)
   let playing = false, counter = 0, position = 0, sent = 0, began = 0, busy = false, jumps = 0, loop = { from: 0, to: 0 }
-  let tried: Op[] = [], only: Only = {}, loaded: Obj | undefined, wanted = false, following: Promise<void> | undefined
+  let tried: Op[] = [], only: Only = {}, loaded: Obj | undefined, wanted = false, headphones = false, following: Promise<void> | undefined
   const previews = new Map<string, unknown>()  // the last "ref" for each layer that this browser asked to hear
   const drop = (path: string) => { if (previews.delete(path)) engine.ask({ do: 'piece', layer: path }).catch(failed) }
   const line: Line = { send(m) {  // the engine of this browser plays the pieces of a preview
@@ -57,7 +59,7 @@ export async function listen(socket: WebSocket, project: Project, program: strin
         try { if (sets) { for (const s of sets) await engine.ask({ do: 'set', ...s }); loaded = next; continue } }
         catch (e) { if (!(e instanceof Mistake)) throw e }  // a number that is not a setting, such as a start
         loaded = undefined
-        await engine.ask({ do: 'load', project: next, folder })
+        await engine.ask({ do: 'load', project: next, folder, listen: headphones ? 'headphones' : 'stereo' })
         loaded = next
       } catch (e) { failed(e) }
     }
@@ -112,6 +114,7 @@ export async function listen(socket: WebSocket, project: Project, program: strin
           tried = w.ops; void follow(); break
         }
         case 'listen': only = { solo: w.solo, mute: w.mute }; void follow(); break
+        case 'headphones': if (w.on !== headphones) { headphones = w.on; loaded = undefined; void follow() } break
         default:
           if (isWish(w)) {
             if (w.do === 'render') { drop(w.path); previews.set(w.path, w.ref ?? null) }

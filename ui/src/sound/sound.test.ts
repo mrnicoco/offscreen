@@ -161,6 +161,12 @@ test('points are added, moved between their neighbours, drawn and simplified', (
   for (const shape of curve.shapes) { const made = shape.make(1, 3, 0, 1); assert.ok(made.every((p, i) => !i || p[0] >= made[i - 1][0]), shape.name) }
 })
 
+test('tracks have a place around the listener, and what is inside them has none', () => {
+  const found = resolve(film(), catalogue, 'boom/azimuth_deg')
+  assert.equal(found?.spec?.round, true)
+  assert.equal(resolve(film(), catalogue, 'boom/body/azimuth_deg'), undefined)
+  assert.equal(resolve(film(), catalogue, 'master/azimuth_deg'), undefined)
+})
 test('an LFO goes on any setting, also one that the project leaves out, and on the LFO itself', () => {
   let project = film()
   const at = 'boom/air/pan'

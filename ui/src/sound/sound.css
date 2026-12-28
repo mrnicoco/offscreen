@@ -127,3 +127,6 @@
 .strip .level > .fader { width: 62px; }
 .strip[data-on] .value, .strip[data-on] .inserts .button:not(.quiet) { background: var(--hover); }
 .strip .level .meter { margin: 4px 0 22px; border-radius: 4px; }
+.mixer[data-narrow] .strip { width: 128px; grid-template-columns: minmax(0, 1fr) 66px; }
+.mixer[data-narrow] .strip .value > .name { display: none; }
+.mixer[data-narrow] .strip > .foot { min-width: 0; }

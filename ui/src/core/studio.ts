@@ -1,5 +1,6 @@
 // The open project and everything that is done to it. Changes show at once, and the server confirms them.
 import { apply, untouched } from '../../../server/src/address.ts'
+import { keep, kept } from './keep.ts'
 import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
 import { startOf } from '../sound/clock.ts'
@@ -10,7 +11,8 @@ import type { Catalogue, Edit, Obj, Op, Parameter, Plugin, Project, Update } fro
 // and `items` are clips and placements, such as "boom/clips/first" or "drums/source/placements/verse".
 export type Selection = { layer: string; setting: string | null; items: string[] }
 
-export type Tab = 'sound' | 'notes' | 'mixer'
+export type Tab = 'sound' | 'notes' | 'mixer' | 'movement'
+export type Screen = 'edit' | 'mix'
 export type State = {
   id: string | null
   project: Project | null
@@ -20,6 +22,8 @@ export type State = {
   playing: boolean
   loop: Range & { on: boolean }
   listen: Listen
+  headphones: boolean  // hear every sound from its place around the head, instead of the stereo mix
+  screen: Screen    // the timeline, or the places of the sounds
   tab: Tab          // the panel below the timeline
   lanes: string[]   // the settings whose automation is open on the timeline
   bakes: Bake[]     // the layers that play plugins, and whether their recordings are up to date
@@ -47,7 +51,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', version: null, update: null, shows: false, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
+  loop: { from: 0, to: 0, on: false }, listen: {}, headphones: kept('headphones', false), screen: 'edit', tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', version: null, update: null, shows: false, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
 }
 
 export class Studio {
@@ -80,7 +84,7 @@ export class Studio {
     this.#link?.close()
     this.#link = this.#player = undefined
     this.#confirmed = null; this.#pending = []; this.#hand = []; this.#previews.clear(); this.#described.clear()
-    this.#set({ ...start, catalogue: this.state.catalogue, id, connection: id ? 'opening' : 'none' })
+    this.#set({ ...start, catalogue: this.state.catalogue, headphones: this.state.headphones, screen: this.state.screen, tab: this.state.tab, id, connection: id ? 'opening' : 'none' })
     if (id) this.#join(id)
   }
 
@@ -88,7 +92,7 @@ export class Studio {
     const mine = () => this.state.id === id
     if (!this.state.catalogue) readCatalogue().then(catalogue => this.#set({ catalogue: { ...catalogue, parameters: this.#parameters } }), e => this.tell(e.message))
     this.#link = connect(id, {
-      player: player => { this.#player = player },
+      player: player => { this.#player = player; player.headphones?.(this.state.headphones) },
       project: (project, edits) => {
         if (!mine()) return
         const first = !this.#confirmed
@@ -244,6 +248,8 @@ export class Studio {
   // Hear or silence some layers or clips, for yourself only. The project does not change.
   hear(listen: Listen) { this.#set({ listen }); this.#player?.listen(listen) }
 
+  wear(headphones: boolean) { this.#set({ headphones }); keep('headphones', headphones); this.#player?.headphones?.(headphones) }
+
   // ----- the plugins of the studio PC -----
 
   // While a recording is not there yet, the studio PC plays the layer from the playhead on.
@@ -281,6 +287,7 @@ export class Studio {
 
   select(change: Partial<Selection>) { this.#set({ selection: { ...this.state.selection, ...change } }) }
   show(tab: Tab) { this.#set({ tab }) }
+  turnTo(screen: Screen) { this.#set({ screen }) }
   // Opens the automation of a setting on the timeline.
   automate(at: string) {
     this.#set({ lanes: this.state.lanes.includes(at) ? this.state.lanes : [...this.state.lanes, at] })

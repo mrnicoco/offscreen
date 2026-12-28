@@ -67,6 +67,7 @@ export function streamed(id: string, send: (message: object) => void, events: Pl
       seek(seconds) { silence(); position = seconds; send({ do: 'seek', seconds }) },
       loop: range => send({ do: 'loop', ...range }),
       listen: only => send({ do: 'listen', ...only }),
+      headphones: on => send({ do: 'headphones', on }),
       strike(at, pitch, velocity, seconds) {
         const audio = speaker(), out = new GainNode(audio), asked = new URLSearchParams({ at, pitch: String(pitch), velocity: velocity.toFixed(1), seconds: String(seconds) }).toString()
         void audio.resume()
