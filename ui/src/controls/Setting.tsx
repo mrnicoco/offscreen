@@ -32,6 +32,7 @@ const arc = (from: number, to: number, r: number) => {
   const at = (x: number) => { const a = (-225 + 270 * x) * Math.PI / 180; return `${(21 + r * Math.cos(a)).toFixed(2)} ${(21 + r * Math.sin(a)).toFixed(2)}` }
   return to - from < 1e-4 ? '' : `M${at(from)}A${r} ${r} 0 ${to - from > 2 / 3 ? 1 : 0} 1 ${at(to)}`
 }
+const marks = Array.from({ length: 11 }, (_, i) => i / 10)  // the scale of the mark of Offscreen
 const percent = (x: number) => `${(100 * x).toFixed(2)}%`
 
 function Control({ found, look, label }: { found: Found; look: Look; label: string }) {
@@ -132,7 +133,7 @@ function Control({ found, look, label }: { found: Found; look: Look; label: stri
   const middle = spec.low < 0 && spec.unit !== 'dB' || spec.depth ? toKnob(spec, 0) : 0  // what goes both ways starts in the middle
 
   if (look === 'fader') return (
-    <div ref={box} className={selected ? 'fader selected' : 'fader'}>
+    <div ref={box} className={`fader${selected ? ' selected' : ''}${moved ? ' moves' : ''}`}>
       <div className="slot" {...handle}>
         <span className="fill" style={{ height: percent(position) }} />
         {moved && <span className="reach" style={{ bottom: percent(low), height: percent(high - low) }} />}
@@ -148,16 +149,16 @@ function Control({ found, look, label }: { found: Found; look: Look; label: stri
     </div>
   )
   return (
-    <div ref={box} className={selected ? 'knob selected' : 'knob'}>
+    <div ref={box} className={`knob${selected ? ' selected' : ''}${moved ? ' moves' : ''}`}>
       <span className="name cut">{label}</span>
       <div className="dial" {...handle}>
         <svg viewBox="0 0 42 42" aria-hidden="true">
-          <path d={arc(0, 1, 16)} fill="none" stroke="#d3d7db" strokeWidth="4" />
-          <path d={arc(Math.min(middle, position), Math.max(middle, position), 16)} fill="none" stroke="#111214" strokeWidth="4" />
-          {moved && <path d={arc(low, high, 19.4)} fill="none" stroke="#ff6a26" strokeWidth="2.5" />}
-          <circle cx="21" cy="21" r="10.5" fill="#fff" stroke="#b4b9c0" />
-          <path d="M21 21V12" transform={`rotate(${-135 + 270 * position} 21 21)`} stroke="#111214" strokeWidth="2.4" />
-          {moved && <circle ref={live} className="live" cx="21" cy="5" r="3.4" />}
+          {moved && <path className="reach" d={arc(low, high, 18)} />}
+          <g className="marks">{marks.map(m => <path key={m} className={m >= Math.min(middle, position) - 0.02 && m <= Math.max(middle, position) + 0.02 ? 'on' : ''} d="M21 4.8V1.2" transform={`rotate(${-135 + 270 * m} 21 21)`} />)}</g>
+          <circle className="hub" cx="21" cy="21" r="8" />
+          <circle className="ring" cx="21" cy="21" r="10.5" />
+          <path className="notch" d="M21 15V6" transform={`rotate(${-135 + 270 * position} 21 21)`} />
+          {moved && <circle ref={live} className="live" cx="21" cy="3" r="3" />}
         </svg>
       </div>
       {automate}{number}

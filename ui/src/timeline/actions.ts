@@ -1,4 +1,5 @@
 // What can be done with the chosen clips and tracks, from a key, a menu or the bar above a clip.
+import { current, palette } from '../core/colour.ts'
 import type { MenuItem } from '../controls/menu.tsx'
 import { openMenu } from '../controls/menu.tsx'
 import { studio } from '../core/studio.ts'
@@ -103,16 +104,12 @@ export function partMenu(p: Part, seconds?: number): MenuItem[] {
 
 // ----- Tracks -----
 
-export const palette = [
-  { name: 'Blue', colour: '#2457d6' }, { name: 'Blue-grey', colour: '#54647c' }, { name: 'Ochre', colour: '#7a5c28' }, { name: 'Green', colour: '#1f7a4d' },
-  { name: 'Teal', colour: '#0f7486' }, { name: 'Plum', colour: '#8a3f86' }, { name: 'Brick', colour: '#a3392c' }, { name: 'Graphite', colour: '#4a4d52' },
-]
 export function rowMenu(row: Row, place: Element): MenuItem[] {
   const { project, catalogue } = studio.state, p = project as unknown as Obj, name = title(row.layer)
   return [
     { label: 'Rename', hint: 'double-click', run: () => view.set({ renaming: row.at }) },
     { label: 'Duplicate', run: () => { const { ops, at } = duplicateLayer(p, catalogue!, row.at); studio.edit(`Copied ${name}`, ops); studio.select({ layer: at, setting: null, items: [] }) } },
-    { label: 'Colour…', run: () => openMenu(place, palette.map(c => ({ label: c.name, checked: row.layer.colour === c.colour, run: () => studio.edit(`${name} in ${c.name.toLowerCase()}`, [{ op: 'set', at: `${row.at}/colour`, value: c.colour }]) }))) },
+    { label: 'Colour…', run: () => openMenu(place, palette.map(c => ({ label: c.name, checked: !!row.layer.colour && current(row.layer.colour) === c.colour, run: () => studio.edit(`${name} in ${c.name.toLowerCase()}`, [{ op: 'set', at: `${row.at}/colour`, value: c.colour }]) }))) },
     { label: 'Automate…', run: () => openMenu(place, automationMenu(row, place)) },
     '-', { label: 'Delete', run: () => { studio.edit(`Removed ${name}`, removeLayer(p, catalogue!, row.at)); studio.select({ layer: 'master', setting: null, items: [] }) } },
   ]

@@ -1,3 +1,4 @@
+import { solid } from '../core/colour.ts'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Icon } from '../controls/Icon.tsx'
 import { openMenu } from '../controls/menu.tsx'
@@ -208,7 +209,7 @@ const RowAndLanes = memo(function RowAndLanes({ row, parts, inside, lanes, width
   const chosen = useStudio(s => s.selection.layer === row.at), insert = useStore(view, s => (s.insert?.at === row.at ? s.insert.where : undefined))
   return (
     <>
-      <div className={`row ${row.kind}${chosen ? ' chosen' : ''}${insert ? ` ${insert}` : ''}`} data-row={row.at} style={{ height: heights[row.kind], ['--c' as string]: row.colour }}>
+      <div className={`row ${row.kind}${chosen ? ' chosen' : ''}${insert ? ` ${insert}` : ''}`} data-row={row.at} style={{ height: heights[row.kind], ['--c' as string]: solid(row.colour) }}>
         <RowHead row={row} />
         <RowBody row={row} parts={parts} inside={inside} />
       </div>

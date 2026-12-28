@@ -1,5 +1,6 @@
 // The table where notes and drum hits are drawn: names on the left, time to the right, strength below.
 // It knows nothing about the project. It shows the notes it is given, and hands back a new list after each gesture.
+import { solid } from '../core/colour.ts'
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { pull } from '../core/drag.ts'
 import { onFrame } from '../core/frame.ts'
@@ -38,7 +39,7 @@ type Props = {
 
 const black = new Set([1, 3, 6, 8, 10])
 // The rows of the black keys, for one octave from the highest key down.
-const shades = `linear-gradient(${Array.from({ length: 12 }, (_, i) => `${black.has((highest - i) % 12) ? 'rgba(17,18,20,.045)' : 'transparent'} ${(i / 12) * 100}% ${((i + 1) / 12) * 100}%`).join(',')})`
+const shades = `linear-gradient(${Array.from({ length: 12 }, (_, i) => `${black.has((highest - i) % 12) ? 'color-mix(in srgb, var(--ink) 5%, transparent)' : 'transparent'} ${(i / 12) * 100}% ${((i + 1) / 12) * 100}%`).join(',')})`
 const percent = (v: number) => `${Math.round(v * 100)} %`
 
 export function Surface(p: Props) {
@@ -259,7 +260,7 @@ export function Surface(p: Props) {
     : { backgroundImage: `linear-gradient(90deg, var(--nt-bar) 1px, transparent 1px), linear-gradient(90deg, var(--nt-beat) 1px, transparent 1px), linear-gradient(90deg, ${cell > 5 ? 'var(--nt-step)' : 'transparent'} 1px, transparent 1px), linear-gradient(var(--nt-step) 1px, transparent 1px)`, backgroundSize: `${bar * wide}px 100%, ${wide}px 100%, ${cell}px 100%, 100% ${high}px` }
 
   return (
-    <div className="nt-scroll" ref={scroller} style={{ ['--nt-colour' as string]: p.colour }}>
+    <div className="nt-scroll" ref={scroller} style={{ ['--nt-colour' as string]: solid(p.colour) }}>
       <div style={{ width: side + across }}>
         <div className="nt-ruler">
           <b className="nt-corner" style={{ width: side }} title={p.title}>{p.title}</b>
