@@ -145,7 +145,7 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
     const r = await client.callTool({ name, arguments: args as Record<string, unknown> })
     return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text, content: r.content as { resource?: { blob: string } }[] }
   }
-  assert.equal((await client.listTools()).tools.length, 12)
+  assert.equal((await client.listTools()).tools.length, 15)
   assert.match((await call('list_projects', {})).text, /beat: One beat/)
   assert.match((await call('read_project', { project: 'beat' })).text, /bass: synth, 2 placements; level_db -12/)
   assert.match((await call('read_format', {})).text, /Drum pads/)
@@ -158,6 +158,13 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
   const soft = JSON.parse((await call('render', { project: 'beat', from: 4, to: 10 })).text)
   assert.ok(Math.abs(loud.loudness_lufs - soft.loudness_lufs - 10) < 0.3, `${loud.loudness_lufs} then ${soft.loudness_lufs}`)
   assert.match((await call('undo_edit', { project: 'beat', edit: 1 })).text, /undoes 1/)
+  const before = JSON.stringify((await server.projects.get('beat')).data)
+  const bass = await call('render', { project: 'beat', track: 'bass', from: 2, to: 5, analysis: true, spectrogram: true }), about = JSON.parse(bass.text)
+  assert.deepEqual([about.track, about.seconds, about.analysis.cents_from_written === null], ['bass', 3, false])
+  assert.equal((bass.content[1] as { mimeType?: string }).mimeType, 'image/png')
+  assert.match((await call('render', { project: 'beat', track: 'nobody' })).text, /no track, group, bus or layer that plays at "nobody"/)
+  assert.equal(JSON.stringify((await server.projects.get('beat')).data), before)
+  assert.match((await call('list_plugins', {})).text, /not connected/)
   const midi = (await call('export_midi', { project: 'beat' })).content[1].resource!.blob
   await call('create_project', { id: 'copy', name: 'Copy', length_seconds: 4 })
   assert.match((await call('import_midi', { project: 'copy', name: 'Beat', data: midi })).text, /Done/)

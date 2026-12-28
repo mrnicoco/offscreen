@@ -6,7 +6,11 @@
 namespace offscreen {
 
 // The commands:
-//   {"do": "load", "project": {...}, "folder": "...", "seconds": 0}   opens a project, or replaces it while it plays
+//   {"do": "load", "project": {...}, "folder": "...", "seconds": 0}   opens a project, or replaces it while it plays.
+//                                                                     "alone": "music/strings" hears only that track, group,
+//                                                                     bus or layer: after its level and pan, before the master
+//   {"do": "notes", "project": {...}, "folder": "...", "alone": "..."}  the "notes" that are heard, without drums:
+//                                                                     [start, length, pitch], in seconds from the start
 //   {"do": "set", "path": "boom/level_db", "value": -6}               glides one setting
 //   {"do": "seek", "seconds": 12.5}
 //   {"do": "loop", "from": 4, "to": 8}                                repeats a part without a gap. Without times it ends
@@ -43,7 +47,7 @@ class Session {
   const Json& projectOf(const Json& command) const;
   int threads_;
   std::unique_ptr<Studio> studio_;
-  std::string folder_ = ".";
+  std::string folder_ = ".", alone_;
   std::map<std::string, Json> drawn_;  // waveforms
 };
 

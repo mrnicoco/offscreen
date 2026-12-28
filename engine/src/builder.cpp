@@ -29,7 +29,7 @@ Json standardOscillators() { return Json::array({ Json { { "id", "main" }, { "wa
 
 class Builder {
  public:
-  Builder(Engine& e, const Json& project, std::string folder) : engine_(e), sequencer_(checked(project)), tempo_(project.value("tempo", Json())), folder_(std::move(folder)) {
+  Builder(Engine& e, const Json& project, std::string folder, const std::string& alone) : engine_(e), sequencer_(checked(project)), tempo_(project.value("tempo", Json())), folder_(std::move(folder)) {
     engine_.length_ = project.value("length_seconds", 0.0);
     if (engine_.length_ <= 0) throw Error("project: \"length_seconds\" must be above 0");
 
@@ -55,7 +55,8 @@ class Builder {
     pool_.push_back(std::move(master));
     if (!project.contains("tracks") || !project["tracks"].is_array()) throw Error("project: \"tracks\" is missing");
     children(project["tracks"], "", *m, 0);
-    connect();
+    connect(!alone.empty());
+    if (!alone.empty()) listenTo(alone);
     order();
   }
 
@@ -470,7 +471,7 @@ class Builder {
     return *it->second;
   }
 
-  void connect() {
+  void connect(bool alone) {
     for (auto& [at, name, listener, owner] : links_) {
       auto& to = named(at, name);
       listener->track = &to.loud, listener->start = owner->start;
@@ -479,7 +480,7 @@ class Builder {
     }
     for (auto& [at, name, send] : targets_) send->to = &named(at, name);
     for (auto& s : engine_.sends_) s->to->inputs.push_back(s.get());
-    if (solo_.empty()) return;
+    if (solo_.empty() || alone) return;
     std::set<Node*> heard, passed;
     std::function<void(Node*)> up = [&](Node* n) {                            // where a soloed track goes
       heard.insert(n);
@@ -491,6 +492,33 @@ class Builder {
     };
     for (auto* n : solo_) down(n);
     for (auto& n : pool_) if (!heard.count(n.get())) n->muted = true;
+  }
+
+  // Hears one track, group, bus or layer instead of the master: after its effects, level and pan, whether it is muted or not.
+  void listenTo(const std::string& path) {
+    std::map<const Node*, const Node*> parents;
+    for (auto& s : engine_.sends_) if (s->route) parents[s->from] = s->to;
+    auto isClip = [&](const Node* n) { return parents.count(n) && parents[n]->path == n->path; };
+    std::vector<Node*> chosen;  // several, if the layer is inside a track with clips
+    for (auto& n : pool_) {
+      if (n->path != path || isClip(n.get())) continue;
+      bool cut = false;
+      for (const Node* p = n.get(); p; p = parents.count(p) ? parents[p] : nullptr) cut |= isClip(p) && p->muted;
+      if (!cut) chosen.push_back(n.get());
+    }
+    if (chosen.empty()) throw Error("there is no track, group, bus or layer that plays at \"" + path + "\"");
+    auto owned = std::make_unique<Node>();
+    Node* out = engine_.master_ = owned.get();
+    pool_.push_back(std::move(owned));
+    out->order = int(pool_.size());
+    out->level.start({ 0, -120, 24, "dB", true }, 0), out->pan.start({ 0, -1, 1, "" }, 0);
+    for (auto* n : chosen) {
+      n->muted = false;
+      auto s = std::make_unique<Send>();
+      s->from = n, s->to = out, s->route = true;
+      out->inputs.push_back(s.get());
+      engine_.sends_.push_back(std::move(s));
+    }
   }
 
   void order() {  // a node is calculated after everything that feeds it
@@ -545,8 +573,8 @@ class Builder {
   Node* owner_ = nullptr;  // the layer whose settings are being read
 };
 
-void build(Engine& engine, const Json& project, const std::string& folder) {
-  try { Builder(engine, project, folder); }
+void build(Engine& engine, const Json& project, const std::string& folder, const std::string& alone) {
+  try { Builder(engine, project, folder, alone); }
   catch (const nlohmann::json::exception& e) { throw Error(std::string("the project file has a value of the wrong kind: ") + e.what()); }
 }
 

@@ -7,6 +7,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
+import jpeg from 'jpeg-js'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { WebSocket } from 'ws'
 
@@ -120,6 +121,76 @@ test('recordings and films are kept, in parts too, and the engine plays them', a
   assert.ok(Buffer.from(await part.arrayBuffer()).equals(film.subarray(half - 5, half + 5)))
 })
 
+test('Claude hears one track, and sees its spectrum', async () => {
+  const notes = [{ start: 1, length: 2, pitch: 34 }, { start: 21, length: 1, pitch: 46 }, { start: 21, length: 1, pitch: 50 }]
+  const project = { offscreen: 1, name: 'Brass', length_seconds: 24, master: { inserts: [{ type: 'limiter' }], level_db: -30 }, tracks: [
+    { id: 'brass', level_db: -20, children: [{ id: 'tuba', mute: true, level_db: -6, source: { type: 'synth', oscillators: [{ id: 'main', wave: 'square' }], notes }, sends: [{ to: 'hall' }] }] },
+    { id: 'wind', solo: true, source: { type: 'noise' } }, { id: 'hall', kind: 'bus', inserts: [{ type: 'reverb' }] }] }
+  assert.deepEqual(await create('brass', project), { status: 201, id: 'brass' })
+  const { call, client } = await claude(), before = await json('/api/projects/brass')
+  const { content: [text, picture] } = await call('render', { project: 'brass', track: 'brass/tuba', to: 22.5, analysis: true, spectrogram: true }), heard = JSON.parse(text.text)
+  assert.deepEqual([heard.track, heard.seconds, heard.waiting_plugins], ['brass/tuba', 22.5, undefined])  // two slices
+  assert.deepEqual(heard.analysis.analysed, { from: 1, to: 3 })
+  assert.deepEqual([heard.analysis.written_note, Math.abs(heard.analysis.cents_from_written) < 5], ['A#1', true])
+  assert.ok(heard.silences[0].from === 0 && heard.loudness_lufs > -25, text.text)  // the noise, the level of the group and the master stay out
+  assert.deepEqual([picture.type, picture.mimeType, Buffer.from(picture.data, 'base64').toString('latin1', 1, 4)], ['image', 'image/png', 'PNG'])
+  const chord = JSON.parse((await call('render', { project: 'brass', track: 'brass', from: 20.5, analysis: true })).content[0].text)
+  assert.deepEqual([chord.analysis.fundamental_hz, chord.analysis.harmonics_db], [null, null])
+  assert.equal((await ask(new URL(heard.listen).pathname, { headers: { range: 'bytes=0-43' } })).status, 206)
+  assert.match((await call('render', { project: 'brass', track: 'horns' })).content[0].text, /no track, group, bus or layer that plays at "horns"/)
+  assert.match((await call('render', { project: 'brass', stems: true })).content[0].text, /one "track" at a time/)
+  assert.deepEqual(await json('/api/projects/brass'), before)
+  await client.close()
+})
+
+test('Claude reads the parameters of a plugin and sees its window, without a page', async () => {
+  const kontrol = '5653544E694B4B6B6F6D706C65746520', at = 'keys/source/synth'
+  const source = { type: 'plugin', plugins: [{ id: 'synth', plugin: kontrol, parameters: { 7: 0.25 } }], notes: [{ start: 0, length: 1, pitch: 60 }] }
+  assert.equal((await create('window', { offscreen: 1, name: 'Window', length_seconds: 2, tracks: [{ id: 'keys', source }] })).status, 201)
+  const { call, client } = await claude(), say = async (name: string, args: Obj = {}) => { const r = await call(name, args); return { wrong: r.isError === true, text: r.content[0].text as string, picture: r.content[1] } }
+  assert.deepEqual(JSON.parse((await say('render', { project: 'window' })).text).waiting_plugins, [{ path: 'keys/source', state: 'missing' }])
+  for (const [name, args] of [['list_plugins', {}], ['read_plugin_parameters', { plugin: kontrol }], ['see_plugin_window', { project: 'window', address: at }]] as const) {
+    const r = await say(name, args)
+    assert.ok(r.wrong && /not connected/.test(r.text), `${name}: ${r.text}`)
+  }
+
+  const pc = new WebSocket(`${url.replace('http', 'ws')}/plugins`, { headers: { authorization: `Bearer ${await token()}` } }), asked: Obj[] = [], about = { computer: 'STUDIO', shows: true, plugins: [{ plugin: kontrol, name: 'Komplete Kontrol', maker: 'Native Instruments', instrument: true }, { plugin: 'AB'.repeat(16), name: 'Room', instrument: false }] }
+  const tell = (m: Obj) => pc.send(JSON.stringify(m)), layer = 'window:keys/source'
+  const strip = (y: number, grey: number) => { const { data } = jpeg.encode({ width: 64, height: 32, data: new Uint8Array(64 * 32 * 4).fill(grey) }, 95); return { area: { id: 1, x: 0, y, wide: 64, high: 32, size: data.length }, data } }
+  const send = (n: number, whole: boolean, part: ReturnType<typeof strip>) => {
+    const head = Buffer.from(JSON.stringify({ type: 'picture', layer, at, n, whole, panes: [{ id: 1, x: 0, y: 0, wide: 64, high: 64 }], parts: [part.area] })), size = Buffer.alloc(4)
+    size.writeUInt32LE(head.length); pc.send(Buffer.concat([size, head, part.data]))
+  }
+  const parameter = (n: number) => ({ id: String(n), name: n === 7 ? 'Filter Cutoff' : `Macro ${n}`, group: n === 7 ? 'Filter' : 'Macros', initial: 0.5, value: 0.5, reads: ['0', '1'] })
+  pc.on('message', d => {
+    const m = JSON.parse(String(d)); asked.push(m)
+    if (m.do === 'list') tell({ type: 'ready', ...about })
+    if (m.do === 'describe') for (const from of [0, 500]) tell({ type: 'described', plugin: m.plugin, from, of: 600, parameters: Array.from({ length: from ? 100 : 500 }, (_, i) => parameter(from + i)) })
+    if (m.do === 'window') tell({ type: 'window', layer: m.layer, index: 0, at, open: m.open })
+    if (m.do === 'hand' && m.whole) { send(1, true, strip(0, 40)); send(2, false, strip(32, 200)) }
+  })
+  await new Promise(done => pc.once('open', done))
+  tell({ type: 'hello', protocol: 1, ...about }); tell({ type: 'ready', ...about })
+  assert.match((await say('list_plugins', { search: 'native' })).text, new RegExp(`1 of 2 plugins on STUDIO\\nKomplete Kontrol \\(Native Instruments\\): ${kontrol}, instrument`))
+  assert.match((await say('read_plugin_parameters', { plugin: 'komplete kontrol' })).text, /^600 parameters, 600 fit, 100 shown/)
+  const found = (await say('read_plugin_parameters', { project: 'window', address: at, search: 'cutoff' })).text.split('\n')
+  assert.deepEqual([found.length, JSON.parse(found[1])], [2, { number: '7', name: 'Filter Cutoff', group: 'Filter', default: 0.5, reads: ['0', '1'], in_project: 0.25 }])
+  assert.match((await say('read_plugin_parameters', { plugin: 'Massive' })).text, /no plugin called "Massive"/)
+
+  const { text, picture } = await say('see_plugin_window', { project: 'window', address: at })
+  assert.match(text, /64 x 64/)
+  const seen = jpeg.decode(Buffer.from(picture.data, 'base64')), grey = (y: number) => seen.data[(y * 64 + 32) * 4]
+  assert.ok(picture.mimeType === 'image/jpeg' && Math.abs(grey(10) - 40) < 12 && Math.abs(grey(50) - 200) < 12)
+  assert.deepEqual(asked.filter(m => m.do === 'window').map(m => m.open), [true, false])  // it leaves the screen as it was
+  assert.ok(asked.some(m => m.do === 'hand' && m.over) && asked.some(m => m.do === 'hand' && m.seen === 2))
+  tell({ type: 'window', layer, index: 0, at, open: true })  // now the person opened it
+  await say('see_plugin_window', { project: 'window', address: at })
+  assert.deepEqual(asked.filter(m => m.do === 'window').map(m => m.open), [true, false, true])
+  assert.match((await say('see_plugin_window', { project: 'window', address: 'keys/source/other' })).text, /no plugin at/)
+  assert.deepEqual((await json('/api/projects/window')).edits, [])
+  pc.close(); await client.close()
+})
+
 test('old bakes make room, but not the ones that play', async () => {
   const source = { type: 'plugin', plugins: [{ id: 'synth', plugin: '0123456789ABCDEF0123456789ABCDEF' }], notes: [{ beat: 0, beats: 1, pitch: 60 }] }
   assert.equal((await create('baked', { offscreen: 1, name: 'Baked', length_seconds: 4, tracks: [{ id: 'strings', source }] })).status, 201)
@@ -139,6 +210,12 @@ test('old bakes make room, but not the ones that play', async () => {
   assert.equal((await ask(`/files/baked/baked/${key}.wav`, { headers: { range: 'bytes=0-9' } })).status, 206)
   assert.match((await put('film/more.mp4', sound)).error, /the storage is full/)
 })
+
+async function claude() {
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await token()}` } } }))
+  return { client, call: async (name: string, args: Obj) => await client.callTool({ name, arguments: args }) as { isError?: boolean; content: Obj[] } }
+}
 
 async function token(): Promise<string> {
   const { createHash } = await import('node:crypto'), verifier = randomBytes(32).toString('base64url'), redirect = 'http://127.0.0.1:9999/callback'

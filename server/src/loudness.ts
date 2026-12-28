@@ -64,7 +64,8 @@ export class Meter {
   }
 }
 
-export async function measure(path: string): Promise<Measure> {  // 24-bit stereo, as `offscreen render` writes it
+// 24-bit stereo, as `offscreen render` writes it. `also` hears every sample, too.
+export async function measure(path: string, also?: { add(l: number, r: number): void }): Promise<Measure> {
   const file = await open(path)
   try {
     const head = Buffer.alloc(4096)
@@ -78,7 +79,7 @@ export async function measure(path: string): Promise<Measure> {  // 24-bit stere
       const { bytesRead } = await file.read(part, 0, Math.min(part.length, left), place)
       if (bytesRead < 6) break
       const whole = bytesRead - bytesRead % 6
-      for (let i = 0; i < whole; i += 6) meter.add(part.readIntLE(i, 3) / 8388608, part.readIntLE(i + 3, 3) / 8388608)
+      for (let i = 0; i < whole; i += 6) { const l = part.readIntLE(i, 3) / 8388608, r = part.readIntLE(i + 3, 3) / 8388608; meter.add(l, r); also?.add(l, r) }
       left -= whole; place += whole
     }
     return meter.result()

@@ -20,6 +20,7 @@ import { isObj, type Json, Mistake, type Obj, type Op, read } from './address.ts
 import { ref } from './messages.ts'
 import type { Project, Projects } from './projects.ts'
 import type { Bake } from './store.ts'
+import { type Parts, WindowPicture } from './window.ts'
 
 export type Line = { send(data: string | Uint8Array<ArrayBuffer>): void }
 export type Lines = {
@@ -65,8 +66,11 @@ const pieceHead = z.object({ type: z.literal('piece'), layer, ref, from: z.numbe
 const area = { id: z.number(), x: z.number(), y: z.number(), wide: z.number(), high: z.number() }
 const pictureHead = z.object({ type: z.literal('picture'), layer, at: z.string(), n: z.number(), whole: z.boolean(), panes: z.array(z.object(area)), parts: z.array(z.object({ ...area, size: z.number() })) })
 
+type Said = z.infer<typeof news> | (Parts & { type: 'picture'; layer: string; at: string; files: Uint8Array }) | { type: 'gone' } | { type: 'tick' }  // a picture is settled
+
 export const silence = 60_000  // milliseconds without a "ping", after which a computer sleeps or lost its network
 const offline = 'the computer with the plugins is not connected'
+const watching = 15_000  // milliseconds without a word from a page, after which nobody looks at a window there
 const quiet = 3  // seconds without a change, before a layer that has an older bake gets a new one
 
 // A layer is called "<project>:<path>", and "<project>:<path>#2" if the same place plays in a second way.
@@ -93,6 +97,10 @@ export class Plugins {
   #known: { computer: string; shows: boolean; version: string; searching: boolean; plugins: Obj[] } | undefined
   #missed = false  // whether the computer was silent for a while, and jobs did not reach it
   #writing: Promise<unknown> = Promise.resolve()
+  #listeners = new Set<(m: Said) => void>()  // Claude, who waits for an answer
+  #hands = new Map<string, number>()         // when a page last looked at a window
+  #open = new Set<string>()                  // the windows that are known to be open
+  #looking: Promise<unknown> = Promise.resolve()
   #layers = new Map<string, Set<string>>()  // those that the computer was told about, for each project
 
   constructor(projects: Projects, lines: Lines) {
@@ -141,32 +149,134 @@ export class Plugins {
     if (w.do === 'plugins') return this.greet(page)
     if (w.do === 'hand') {
       const { at, ref: _, ...hand } = w
+      if (w.over) this.#hands.delete(`${p.id}:${at}`); else this.#hands.set(`${p.id}:${at}`, Date.now())
       return void this.#ask({ ...hand, layer: `${p.id}:${at.slice(0, Math.max(0, at.lastIndexOf('/')))}`, at })
     }
     if (!this.#lines.computer()) throw new Mistake(offline)
     if (w.do === 'scan') { if (this.#known) this.#known.searching = true; this.#ask({ do: 'scan' }); return this.#tell(this.#lines.pages(), this.#state()) }
     if (w.do === 'describe') return void this.#ask({ do: 'describe', plugin: w.plugin.toUpperCase() })
-    const path = w.do === 'render' ? w.path : w.at.slice(0, Math.max(0, w.at.lastIndexOf('/'))), layer = `${p.id}:${path}`
+    if (w.do === 'render') {
+      const layer = `${p.id}:${w.path}`
+      await this.#load(p, w.path, layer)
+      return void this.#ask({ do: 'render', layer, ref: w.ref ?? null, from: w.from, to: w.to })
+    }
+    const layer = `${p.id}:${w.at.slice(0, Math.max(0, w.at.lastIndexOf('/')))}`
+    this.#ask({ do: 'window', layer, index: await this.#prepare(p, w.at, layer), open: w.open })
+  }
+  // Gives the computer the job of a layer, which may be new to it if the bake is ready.
+  async #load(p: Project, path: string, layer: string) {
     await p.settled()  // the edit that adds a plugin and the wish to open its window arrive together
-    const b = await this.#projects.sound.job(p.id, p.data, path)
-    this.#job(p, layer, b)  // it may be new to the computer if the bake is ready
-    if (w.do === 'render') return void this.#ask({ do: 'render', layer, ref: w.ref ?? null, from: w.from, to: w.to })
-    const index = places(p.data, path).indexOf(w.at)
-    if (index < 0) throw new Mistake(`there is no plugin at "${w.at}", or it is bypassed`)
-    this.#ask({ do: 'window', layer, index, open: w.open })
+    this.#job(p, layer, await this.#projects.sound.job(p.id, p.data, path))
+  }
+  // The same for one plugin, and its place in the chain.
+  async #prepare(p: Project, at: string, layer: string): Promise<number> {
+    const path = at.slice(0, Math.max(0, at.lastIndexOf('/')))
+    await this.#load(p, path, layer)
+    const index = places(p.data, path).indexOf(at)
+    if (index < 0) throw new Mistake(`there is no plugin at "${at}", or it is bypassed`)
+    return index
   }
 
   // The computer went away. Another one may still be there.
   gone() {
-    this.#known = this.#scan = undefined; this.#layers.clear()
+    this.#known = this.#scan = undefined; this.#layers.clear(); this.#open.clear()
     this.#tell(this.#lines.pages(), this.#state())
     this.#ask({ do: 'list' })
+    for (const hear of [...this.#listeners]) hear({ type: 'gone' })
+  }
+
+  // What Claude asks for. It has no live connection, so it waits here for the answer of the computer. `take` gets everything
+  // that the computer says, and gives the answer once it is there.
+  #answer<T>(seconds: number, late: string, take: (m: Said) => T | undefined, ask: () => void): Promise<T> {
+    return new Promise<T>((done, fail) => {
+      const end = () => { clearTimeout(timer); this.#listeners.delete(hear) }
+      const hear = (m: Said) => {
+        try {
+          if (m.type === 'gone') throw new Mistake(offline)
+          const answer = take(m)
+          if (answer !== undefined) { end(); done(answer) }
+        } catch (e) { end(); fail(e) }
+      }
+      const timer = setTimeout(() => { end(); fail(new Mistake(late)) }, seconds * 1000)
+      this.#listeners.add(hear)
+      try { ask() } catch (e) { end(); fail(e) }
+    })
+  }
+  #online() { if (!this.#lines.computer()) throw new Mistake(`${offline}. The person can start the plugin program there`) }
+
+  // The plugins of the computer, as it lists them.
+  async list(): Promise<{ computer: string; shows: boolean; searching: boolean; plugins: Obj[] }> {
+    this.#online()
+    if (this.#known) return this.#known
+    return this.#answer(15, 'the computer with the plugins did not answer', m => m.type === 'hello' || m.type === 'plugins' || m.type === 'ready'
+      ? { computer: m.computer, shows: m.shows, searching: m.type !== 'ready', plugins: m.plugins as Obj[] } : undefined, () => this.#ask({ do: 'list' }))
+  }
+
+  // All parameters of a plugin, which come in several parts.
+  async parameters(plugin: string): Promise<Obj[]> {
+    this.#online()
+    const parts = new Map<number, Obj[]>(), wanted = plugin.toUpperCase()
+    return this.#answer(40, 'the plugin did not list its parameters in time. Large plugins take a while to open, so try again', m => {
+      if (m.type === 'problem' && m.layer === undefined) throw new Mistake(m.message)
+      if (m.type !== 'described' || m.plugin.toUpperCase() !== wanted) return
+      parts.set(m.from, m.parameters as Obj[])
+      const all = [...parts].sort(([a], [b]) => a - b).flatMap(([, p]) => p)
+      return all.length >= m.of ? all : undefined
+    }, () => this.#ask({ do: 'describe', plugin: wanted }))
+  }
+
+  // A picture of the window of a plugin in a project. It opens on the screen of the computer if it has to, and closes again
+  // unless somebody had it open. One at a time.
+  picture(p: Project, at: string): Promise<{ wide: number; high: number; data: Uint8Array }> {
+    const turn = this.#looking.then(() => this.#look(p, at))
+    this.#looking = turn.catch(() => {})
+    return turn
+  }
+  async #look(p: Project, at: string) {
+    if (!(await this.list()).shows) throw new Mistake('the plugin program on the computer is too old to show its windows. The person can install the newest one from the Studio')
+    const layer = `${p.id}:${at.slice(0, Math.max(0, at.lastIndexOf('/')))}`, name = `${p.id}:${at}`, picture = new WindowPicture()
+    const watched = () => Date.now() - (this.#hands.get(name) ?? 0) < watching, wasOpen = this.#open.has(name) || watched()
+    const mine = (m: Said) => {
+      if (m.type === 'problem' && (m.layer === undefined || m.layer === layer)) throw new Mistake(m.message)
+      return 'layer' in m && m.layer === layer && 'at' in m && m.at === at
+    }
+    const index = await this.#prepare(p, at, layer)
+    await this.#answer(35, 'the plugin is still opening on the computer. Large ones take a while the first time, so try again in a minute',
+      m => mine(m) && m.type === 'window' && m.open ? true : undefined, () => this.#ask({ do: 'window', layer, index, open: true }))
+    const hand = (more: object) => this.#ask({ do: 'hand', layer, at, ...more })
+    let timer: ReturnType<typeof setInterval> | undefined, calm = 0, since = 0
+    try {
+      await this.#answer(20, 'the computer sent no picture of the window. It may be locked', m => {
+        if (m.type === 'tick') return true
+        if (!mine(m)) return
+        if (m.type === 'window' && !m.open) throw new Mistake('somebody closed the window')
+        if (m.type !== 'picture') return
+        calm = Date.now()
+        hand(picture.add(m, m.files) ? { seen: m.n } : { whole: true })
+        if (picture.complete) since ||= calm
+      }, () => {
+        const began = Date.now()
+        let asked = began
+        hand({ whole: true })
+        // A plugin draws itself bit by bit when it opens, and some never rest.
+        timer = setInterval(() => {
+          const now = Date.now()
+          if (picture.complete && (now - calm > (wasOpen ? 300 : 1200) || now - since > 5000)) for (const hear of [...this.#listeners]) hear({ type: 'tick' })
+          else if (!picture.complete && now - asked > 4000) { asked = now; hand({ whole: true }) }
+        }, 100)
+      })
+      return picture.file()
+    } finally {
+      clearInterval(timer)
+      if (!watched()) { hand({ over: true }); if (!wasOpen) this.#ask({ do: 'window', layer, index, open: false }) }
+    }
   }
 
   // What the computer says.
   async heard(data: string | ArrayBuffer): Promise<void> {
     if (typeof data !== 'string') return this.#piece(data)
     const m = news.parse(JSON.parse(data))
+    for (const hear of [...this.#listeners]) hear(m)
     switch (m.type) {
       case 'hello': case 'plugins': case 'ready':
         this.#known = { computer: m.computer, shows: m.shows, version: m.version, searching: m.type !== 'ready', plugins: m.plugins }
@@ -185,7 +295,9 @@ export class Plugins {
         return this.#tell(this.#lines.pages(project), { type: 'trouble', path, message: m.message, crashed: m.crashed ?? false })
       }
       case 'baking': return this.#tell(this.#lines.pages(m.project), { type: 'baking', path: inLayer(m.layer).path, key: m.key, done: m.done })
-      case 'window': return this.#tell(this.#lines.pages(inLayer(m.layer).project), { type: 'window', at: m.at, open: m.open })
+      case 'window':
+        if (m.open) this.#open.add(`${inLayer(m.layer).project}:${m.at}`); else this.#open.delete(`${inLayer(m.layer).project}:${m.at}`)
+        return this.#tell(this.#lines.pages(inLayer(m.layer).project), { type: 'window', at: m.at, open: m.open })
       case 'baked': return this.#baked(await this.#projects.get(m.project), inLayer(m.layer).path, m.key)
       case 'changed': {
         const { path } = inLayer(m.layer)
@@ -250,6 +362,7 @@ export class Plugins {
   // A part of a preview or the picture of a window goes on to the pages, with the address of the layer inside the project.
   #piece(data: ArrayBuffer) {
     const { head: said, sound } = unpacked(new Uint8Array(data)), { layer, ...head } = z.discriminatedUnion('type', [pieceHead, pictureHead]).parse(said)
+    if (said.type === 'picture') for (const hear of [...this.#listeners]) hear({ ...pictureHead.parse(said), files: sound })
     const { project, path } = inLayer(layer), text = new TextEncoder().encode(JSON.stringify(head.type === 'piece' ? { ...head, path } : head)), start = head.type === 'picture' ? 4 : 0
     const out = new Uint8Array(start + 4 + text.length + sound.length), numbers = new DataView(out.buffer)
     if (start) numbers.setUint32(0, pictureMark, true)

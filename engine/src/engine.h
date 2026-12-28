@@ -76,6 +76,7 @@ struct Melody {
   int channel = 0, program = -1;
   std::vector<Note> notes;
   std::vector<Control> controls;
+  bool drums = false;               // its pitches choose pads
 };
 
 // A layer that plays plugins of another computer, and what that computer has to calculate.
@@ -87,7 +88,8 @@ class Engine {
  public:
   // `folder` is where the recordings named in the project are found.
   // `workers` shares the calculation between cores, and must outlive the engine.
-  Engine(const Json& project, const std::string& folder, double startSeconds = 0, Workers* workers = nullptr);
+  // `alone` is the address of a track, group, bus or layer to hear instead of the master.
+  Engine(const Json& project, const std::string& folder, double startSeconds = 0, Workers* workers = nullptr, const std::string& alone = "");
   ~Engine();
 
   void render(float* left, float* right, size_t frames);
@@ -106,7 +108,7 @@ class Engine {
   std::vector<std::string> stems() const;
   void captureStems(std::vector<std::vector<float>>* perStem) { captured_ = perStem; }
 
-  std::vector<Melody> melodies() const;        // of every synth that is not muted, in the order of the project
+  std::vector<Melody> melodies() const;        // of what is heard and not muted, in the order of the project
 
   std::vector<Bake> bakes() const;             // of every layer with plugins, each key once
 
@@ -137,7 +139,7 @@ Json& settingAt(Json& project, const std::string& path);
 // A project that keeps playing while it is edited.
 class Studio {
  public:
-  Studio(const Json& project, std::string folder, int threads = 0);  // 0 takes all cores
+  Studio(const Json& project, std::string folder, int threads = 0, std::string alone = "", double seconds = 0);  // 0 threads takes all cores
   void render(float* left, float* right, size_t frames);
   void set(const std::string& path, float value);
   void replace(const Json& project);           // any edit at all, joined with a 10 ms crossfade
@@ -150,7 +152,7 @@ class Studio {
  private:
   void change(std::unique_ptr<Engine> next);
   Json project_;
-  std::string folder_;
+  std::string folder_, alone_;
   Workers workers_;
   std::unique_ptr<Engine> current_, leaving_;
   size_t faded_ = 0;

@@ -122,8 +122,8 @@ void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts, c
   lastTick = ticks - 1;
 }
 
-Engine::Engine(const Json& project, const std::string& folder, double startSeconds, Workers* workers) : workers_(workers) {
-  build(*this, project, folder);
+Engine::Engine(const Json& project, const std::string& folder, double startSeconds, Workers* workers, const std::string& alone) : workers_(workers) {
+  build(*this, project, folder, alone);
   goTo(std::max(0.0, startSeconds));
 }
 Engine::~Engine() = default;
@@ -244,10 +244,11 @@ std::vector<Melody> Engine::melodies() const {
   for (auto& [order, node] : ordered) {
     auto* score = dynamic_cast<const Score*>(node->source.get());
     bool muted = false;
-    for (auto* n = node; n; n = parents.count(n) ? parents[n] : nullptr) muted |= n->muted;
-    if (!score || score->notes.empty() || muted) continue;
+    auto* last = node;
+    for (auto* n = node; n; n = parents.count(n) ? parents[n] : nullptr) muted |= n->muted, last = n;
+    if (!score || score->notes.empty() || muted || last != master_) continue;
     auto [place, isNew] = known.emplace(node->path, out.size());
-    if (isNew) out.push_back({ node->path, node->name, score->channel, score->program, {}, {} });
+    if (isNew) out.push_back({ node->path, node->name, score->channel, score->program, {}, {}, dynamic_cast<const Drums*>(score) != nullptr });
     auto& m = out[place->second];
     double start = double(node->start) * kTickSeconds;
     for (auto n : score->notes) {
@@ -284,8 +285,8 @@ std::vector<Bake> Engine::bakes() const {
   return list;
 }
 
-Studio::Studio(const Json& project, std::string folder, int threads)
-    : project_(project), folder_(std::move(folder)), workers_(threads), current_(std::make_unique<Engine>(project_, folder_, 0, &workers_)) {}
+Studio::Studio(const Json& project, std::string folder, int threads, std::string alone, double seconds)
+    : project_(project), folder_(std::move(folder)), alone_(std::move(alone)), workers_(threads), current_(std::make_unique<Engine>(project_, folder_, seconds, &workers_, alone_)) {}
 
 void Studio::render(float* left, float* right, size_t frames) {
   constexpr size_t kFade = kRate / 100;
@@ -307,11 +308,11 @@ void Studio::set(const std::string& path, float value) {
   for (auto& b : current_->bakes()) if (path.rfind(b.path + "/", 0) == 0) return replace(Json(project_));  // it needs another bake
 }
 void Studio::replace(const Json& project) {
-  auto next = std::make_unique<Engine>(project, folder_, current_->position(), &workers_);
+  auto next = std::make_unique<Engine>(project, folder_, current_->position(), &workers_, alone_);
   project_ = project;
   change(std::move(next));
 }
-void Studio::seek(double seconds) { change(std::make_unique<Engine>(project_, folder_, seconds, &workers_)); }
+void Studio::seek(double seconds) { change(std::make_unique<Engine>(project_, folder_, seconds, &workers_, alone_)); }
 void Studio::change(std::unique_ptr<Engine> next) { leaving_ = std::move(current_), current_ = std::move(next), faded_ = 0, current_->loop(loopFrom_, loopTo_); }
 void Studio::loop(double from, double to) { current_->loop(from, to), loopFrom_ = from, loopTo_ = to; }
 

@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { idOf, isObj, type Json, Mistake, type Obj, read } from './address.ts'
 import { operation } from './messages.ts'
+import type { Plugins } from './plugins.ts'
 import type { Projects } from './projects.ts'
 import type { Edit } from './store.ts'
 
@@ -10,7 +11,8 @@ const instructions = `Offscreen is an audio studio for the soundtracks and sound
 A project is a JSON document. Every part has an address made of ids from the outside in, such as "boom/body/compressor/threshold_db".
 Read the format with read_format before the first edit, and the project with read_project. Change anything with edit_project.
 Every edit is checked by the engine, kept in a history and heard at once by the person who has the project open.
-You cannot hear the result. Judge it with the measurements of render, and ask the person to listen.`
+You cannot hear the result, but render measures it, for the whole mix or for one "track". Its "analysis" gives the pitch, harmonics, brightness and attack of a note, and its "spectrogram" is a picture of the sound over time. Use them to check a timbre or a part, and ask the person to listen for the rest.
+Plugins run on the studio PC of the person. When it is connected, list_plugins and read_plugin_parameters tell what they can do, and see_plugin_window shows the window of one.`
 
 const short = (e: Edit) => `${e.n}. ${e.label} (${e.by}, ${e.at.slice(0, 16).replace('T', ' ')} UTC)${e.undoes ? `, undoes ${e.undoes.join(', ')}` : ''}`
 
@@ -35,10 +37,13 @@ function outline(project: Obj): string {
   return lines.join('\n')
 }
 
-export function studio(projects: Projects, by: string, url: string, format: string) {
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
+const picture = (data: Uint8Array, mimeType: string): Content => ({ type: 'image', data: Buffer.from(data).toString('base64'), mimeType })
+
+export function studio(projects: Projects, plugins: () => Plugins | undefined, by: string, url: string, format: string) {
   const server = new McpServer({ name: 'offscreen', version: '0.1.0' }, { instructions })
   const id = z.string().describe('The id of the project, from list_projects')
-  const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
+  const text = (t: string) => ({ content: [{ type: 'text', text: t }] as Content[] })
   // Mistakes go back to Claude with their explanation. Anything else is a fault of the server and stays in its log.
   const tool = <S extends z.ZodObject>(name: string, title: string, description: string, input: S, kind: 'read' | 'change' | 'replace', run: (a: z.infer<S>) => Promise<string | ReturnType<typeof text>>) =>
     server.registerTool(name, { title, description, inputSchema: input, annotations: { readOnlyHint: kind === 'read', destructiveHint: kind === 'replace', openWorldHint: false } }, (async (a: z.infer<S>) => {
@@ -113,12 +118,61 @@ export function studio(projects: Projects, by: string, url: string, format: stri
     return { content: [{ type: 'text', text: `The person can download it at ${url}/api/projects/${project.id}/midi${asked && `?${asked}`}` }, { type: 'resource', resource: { uri: `offscreen://${project.id}/notes.mid`, mimeType: 'audio/midi', blob: data } }] } as never
   })
 
-  tool('render', 'Render and measure', 'Calculates a WAV file of the film or of a part, and measures its loudness, peak and silences. The person can open the link to listen.', z.object({
-    project: id, from: z.number().min(0).optional().describe('Seconds'), to: z.number().positive().optional(), stems: z.boolean().default(false).describe('Also write each track, group and bus'),
+  tool('render', 'Render, measure and analyse', `Calculates a WAV file of the film or of a part, and measures its loudness, peak and silences. The person can open the link to listen.
+With "track", only that track, group, bus or layer is heard: after its own effects, level and pan, and before the groups around it, the sends to other buses and the master with its limiter. Mutes and solos of the project don't matter then, and nothing in the project changes. To hear a track with its reverb, render the bus too.
+"analysis" adds numbers about one note, chosen among those that sound alone ("analysed" tells when it plays): the fundamental and its nearest note (C4 is MIDI note 60), the note that the project writes there, up to 16 harmonics in dB against the fundamental, which can be weaker than they are, and the attack from 10 to 90 % of the highest level. For a chord or a mix they are null. "brightness_hz", the centre of the power spectrum, is about everything rendered. To judge an instrument, render one track around a single long note.
+"spectrogram" adds a picture of the spectrum over time, from 20 Hz to 20 kHz, always from -100 to 0 dB, so that two pictures can be compared.
+"waiting_plugins" are layers whose sound the studio PC has not sent yet: "missing" is silent, and "old" plays an earlier version. Don't take them for silence, and render again later.`, z.object({
+    project: id, track: z.string().min(1).optional().describe('The address of one track, group, bus or layer, such as "horns" or "percussion/taiko-low". Without it, the whole mix'),
+    from: z.number().min(0).optional().describe('Seconds'), to: z.number().positive().optional(),
+    analysis: z.boolean().default(false).describe('Also give pitch, harmonics, brightness and attack'), spectrogram: z.boolean().default(false).describe('Also give a picture of the spectrum'),
+    stems: z.boolean().default(false).describe('Also write each track, group and bus. Not on Cloudflare: render one "track" at a time there'),
+  }), 'change', async ({ project: name, ...a }) => {
+    const project = await projects.get(name), { file, stems, measured: m, waiting, heard } = await projects.render(project, a)
+    const words = JSON.stringify({ listen: url + file, stems: stems.map(s => url + s), ...(a.track ? { track: a.track } : {}), starts_at: a.from ?? 0,
+      seconds: m.seconds, loudness_lufs: m.loudness, peak_db: m.peak, loudest_3_seconds: m.loudest, silences: m.silences, ...(waiting.length ? { waiting_plugins: waiting } : {}), ...(heard?.analysis ? { analysis: heard.analysis } : {}) })
+    return { content: [{ type: 'text', text: words }, ...(heard?.spectrogram ? [picture(heard.spectrogram, 'image/png')] : [])] }
+  })
+
+  const pc = () => { const p = plugins(); if (!p) throw new Mistake('the server is still starting. Try again'); return p }
+  const named = (p: Obj) => `${p.name}${p.maker ? ` (${p.maker})` : ''}: ${p.plugin}, ${p.problem ? `does not work: ${p.problem}` : p.instrument ? 'instrument' : 'effect'}`
+  const holds = (x: Json | undefined, words: string) => String(x ?? '').toLowerCase().includes(words.toLowerCase())
+
+  tool('list_plugins', 'List the plugins', 'Lists the VST 3 plugins of the studio PC with their class, which a project calls "plugin". The PC must be on, with the plugin program connected.', z.object({
+    search: z.string().optional().describe('A part of the name or the maker'),
+  }), 'read', async a => {
+    const { computer, searching, plugins: all } = await pc().list(), found = all.filter(p => !a.search || holds(p.name, a.search) || holds(p.maker, a.search))
+    return `${found.length} of ${all.length} plugins on ${computer}${searching ? ', which is still searching for more' : ''}\n${found.map(named).join('\n')}`
+  })
+
+  tool('read_plugin_parameters', 'Read the parameters of a plugin', `Lists what can be moved in a plugin of the studio PC. "number" is what a project uses in "parameters", and values go from 0 to 1. "reads" shows how evenly spaced values from 0 to 1 are written, and "default" is the value of a fresh plugin.
+With "project" and "address", "in_project" is the value that the project sets. A parameter without it is where the saved sound ("state") or the default leaves it, and the PC can't tell that value yet: look at the window with see_plugin_window.`, z.object({
+    plugin: z.string().optional().describe('The class or the name, from list_plugins'), project: id.optional(), address: z.string().optional().describe('A plugin in the project instead, such as "strings/source/synth"'),
+    search: z.string().optional().describe('A part of the name'), group: z.string().optional().describe('A part of the name of the group'),
+    first: z.number().int().min(0).default(0).describe('How many to pass over'), count: z.number().int().min(1).max(500).default(100),
+  }), 'read', async a => {
+    if (a.plugin ? a.project || a.address : !(a.project && a.address)) throw new Mistake('give either "plugin", or "project" and "address"')
+    let wanted = a.plugin ?? '', set: Obj = {}
+    if (a.project && a.address) {
+      const p = read((await projects.get(a.project)).data, a.address)
+      if (!isObj(p) || typeof p.plugin !== 'string') throw new Mistake(`there is no plugin at "${a.address}"`)
+      wanted = p.plugin
+      if (isObj(p.parameters)) set = p.parameters
+    } else if (!/^[0-9a-f]{32}$/i.test(wanted)) {
+      const all = (await pc().list()).plugins, exact = all.filter(p => String(p.name).toLowerCase() === wanted.toLowerCase()), found = exact.length ? exact : all.filter(p => holds(p.name, wanted))
+      if (found.length !== 1) throw new Mistake(found.length ? `several plugins are called like this. Choose a class:\n${found.slice(0, 20).map(named).join('\n')}` : `there is no plugin called "${wanted}" on the computer`)
+      wanted = String(found[0].plugin)
+    }
+    const all = await pc().parameters(wanted), found = all.filter(p => (!a.search || holds(p.name, a.search)) && (!a.group || holds(p.group, a.group))), shown = found.slice(a.first, a.first + a.count)
+    const lines = shown.map(p => JSON.stringify({ number: p.id, name: p.name, group: p.group, unit: p.unit, default: p.initial, steps: p.steps, reads: p.reads, in_project: set[String(p.id)] }))
+    return `${all.length} parameters, ${found.length} fit, ${shown.length} shown${shown.length ? ` from ${a.first}` : ''}\n${lines.join('\n')}`
+  })
+
+  tool('see_plugin_window', 'See the window of a plugin', 'Gives a picture of the window of a plugin in a project, with the settings of its sound. The window opens on the screen of the studio PC and closes again, unless somebody uses it. The PC must be on and unlocked, with the plugin program connected. A large plugin can take a minute to open the first time.', z.object({
+    project: id, address: z.string().describe('Of the plugin, such as "strings/source/synth"'),
   }), 'change', async a => {
-    const project = await projects.get(a.project), { file, stems, measured: m } = await projects.render(project, a)
-    return JSON.stringify({ listen: url + file, stems: stems.map(s => url + s), starts_at: a.from ?? 0,
-      seconds: m.seconds, loudness_lufs: m.loudness, peak_db: m.peak, loudest_3_seconds: m.loudest, silences: m.silences })
+    const { wide, high, data } = await pc().picture(await projects.get(a.project), a.address)
+    return { content: [{ type: 'text', text: `The window of ${a.address}, ${wide} x ${high}` }, picture(data, 'image/jpeg')] }
   })
   return server
 }

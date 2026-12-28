@@ -3,6 +3,6 @@
 
 namespace offscreen {
 
-void build(Engine& engine, const Json& project, const std::string& folder);
+void build(Engine& engine, const Json& project, const std::string& folder, const std::string& alone = "");
 
 }  // namespace offscreen
