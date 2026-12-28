@@ -160,7 +160,7 @@ export function Timeline() {
         onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); void bring([...e.dataTransfer.files], snapped(secondsAt(e.clientX), e.metaKey)); view.set({ line: null }) }}>
         <div className="film" style={{ width: head + width + 260, minWidth: '100%' }}>
           <div className="top">
-            <Corner add={e => openMenu(e, addMenu(() => files.current?.click()), 'New track')} />
+            <Corner add={e => openMenu(e, addMenu(() => files.current?.click(), e), 'New track')} />
             <Ruler width={width} />
           </div>
           {rows.map((r, i) => (

@@ -2,10 +2,11 @@
 import type { MenuItem } from '../controls/menu.tsx'
 import { openMenu } from '../controls/menu.tsx'
 import { studio } from '../core/studio.ts'
-import { type Clip, type Obj, type Op } from '../core/types.ts'
+import type { Clip, Layer, Obj, Op } from '../core/types.ts'
 import { makeOwn, uses } from '../notes/patterns.ts'
 import { resolve, settingsOf, title as settingName } from '../sound/address.ts'
 import { duplicateLayer, flip, removeLayer } from '../sound/edits.ts'
+import { pluginItems, pluginOf } from '../sound/plugins.ts'
 import { idOf, objects } from '../sound/types.ts'
 import { asClip, copyTo, cut, mute, remove } from './parts.ts'
 import { count, after } from './hands.ts'
@@ -137,7 +138,7 @@ export function automationMenu(row: Row, place: Element): MenuItem[] {
   ]
 }
 
-export function addMenu(files: () => void): MenuItem[] {
+export function addMenu(files: () => void, place?: Element): MenuItem[] {
   return [
     ...newTracks.map(t => ({ label: t.name, hint: t.hint, run: () => {
       const { project, catalogue, selection } = studio.state, { ops, at } = addTrack(project!, t.make(catalogue!, studio.now()), homeOf(project!, selection.layer, t.name))
@@ -147,5 +148,11 @@ export function addMenu(files: () => void): MenuItem[] {
       if (t.name === 'Drums' || t.name === 'Synth') studio.show('notes')
     } })),
     { label: 'Recording…', hint: 'or drop a file', run: files },
+    ...(place ? pluginItems(place, 'instrument', p => {
+      const { project, selection } = studio.state, { ops, at } = addTrack(project!, { name: p.name, kind: 'track', source: { type: 'plugin', plugins: [pluginOf(p)], placements: [] } } as unknown as Omit<Layer, 'id'>, homeOf(project!, selection.layer, 'Synth'))
+      studio.edit(`New track: ${p.name}`, ops)
+      studio.select({ layer: at, setting: null, items: [] })
+      studio.show('notes')
+    }) : []),
   ]
 }

@@ -37,7 +37,7 @@ export type Part = {
 export const colours = { sound: '#2457d6', score: '#54647c', dialogue: '#7a5c28', bus: '#84888f' }
 export const title = (l: Layer) => l.name || l.id.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase())
 export const placementsOf = (l: Layer): Placement[] => (l.source?.placements as Placement[] | undefined) ?? []
-export const playsNotes = (l: Layer) => l.source?.type === 'synth' || l.source?.type === 'drums'
+export const playsNotes = (l: Layer) => l.source?.type === 'drums' || l.source?.type === 'synth' || (l.source?.type === 'plugin' && !l.source.file)
 
 export function kindOf(l: Layer, depth: number, parent?: RowKind): RowKind {
   if (l.kind === 'group' || l.kind === 'bus' || l.kind === 'track') return l.kind
