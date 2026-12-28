@@ -2,11 +2,11 @@
 import type { ComponentType } from 'react'
 import type { Tab } from '../core/studio.ts'
 import { NotesPanel } from '../notes/NotesPanel.tsx'
-
-const Coming = () => null
+import { MixerPanel } from '../sound/MixerPanel.tsx'
+import { SoundPanel } from '../sound/SoundPanel.tsx'
 
 export const lower: { id: Tab; name: string; Panel: ComponentType }[] = [
-  { id: 'sound', name: 'Sound', Panel: Coming },
+  { id: 'sound', name: 'Sound', Panel: SoundPanel },
   { id: 'notes', name: 'Notes', Panel: NotesPanel },
-  { id: 'mixer', name: 'Mixer', Panel: Coming },
+  { id: 'mixer', name: 'Mixer', Panel: MixerPanel },
 ]
