@@ -1,0 +1,80 @@
+name: plugin-host
+on:
+  push:
+    branches: [main]
+    paths: [plugin-host/**, .github/workflows/plugin-host.yml]
+  pull_request:
+    paths: [plugin-host/**, .github/workflows/plugin-host.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S plugin-host -B build -A x64 -DOFFSCREEN_TEST_PLUGINS=ON
+      - run: cmake --build build --config Release --parallel
+      - run: ./build/tests/Release/host_tests.exe "$pwd/build/plugins"
+        timeout-minutes: 3
+        env:
+          OFFSCREEN_PLUGINS_PATH: ${{ github.workspace }}/build/plugins
+      - run: npm ci
+        working-directory: server
+      - run: node plugin-host/tests/server_test.mjs build/Release/offscreen-plugins.exe "$pwd/build/plugins"
+        timeout-minutes: 3
+      - name: Get free plugins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Invoke-WebRequest https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-win64-1.3.4-portable-install.zip -OutFile surge.zip
+          if ((Get-FileHash surge.zip).Hash -ne 'a5f2376702ad218c0382640ed0c7b9ebb222ba2410a210879899c0f726859d8e') { throw 'Surge XT is not the expected file' }
+          Expand-Archive surge.zip free/surge
+          gh release download v1.1.1 -R asb2m10/dexed -p '*win*.zip' -O dexed.zip
+          Expand-Archive dexed.zip free/dexed
+          $to = 'C:\Program Files\Common Files\VST3'
+          New-Item -ItemType Directory -Force $to, tour | Out-Null
+          Get-ChildItem free -Recurse | Where-Object { $_.Name -like '*.vst3' -and $_.FullName -notlike '*.vst3\*' } | ForEach-Object { $_.FullName; Copy-Item $_.FullName $to -Recurse -Force }
+      - name: Play every plugin and open its window
+        timeout-minutes: 15
+        run: ./build/tests/Release/tour.exe "$pwd/tour" "pwsh -File $pwd/plugin-host/tests/picture.ps1"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tour
+          path: tour
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offscreen-plugins-windows
+          path: build/Release/offscreen-plugins.exe
+  linux:  # only for the tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S plugin-host -B build -DOFFSCREEN_TEST_PLUGINS=ON && cmake --build build -j
+      - run: timeout 60 build/tests/host_tests build/plugins
+        env:
+          OFFSCREEN_PLUGINS_PATH: build/plugins
+      - run: npm ci
+        working-directory: server
+      - run: timeout 120 node plugin-host/tests/server_test.mjs build/offscreen-plugins "$PWD/build/plugins"
+  release:  # one release, which always holds the program of the main branch
+    if: github.event_name == 'push'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: offscreen-plugins-windows
+      - run: |
+          gh release view plugin-program > /dev/null 2>&1 || gh release create plugin-program --target "$GITHUB_SHA" --title "Plugin program for Windows" --notes "See [how to install it](https://github.com/$GITHUB_REPOSITORY/tree/main/plugin-host#install)."
+          gh release upload plugin-program offscreen-plugins.exe --clobber

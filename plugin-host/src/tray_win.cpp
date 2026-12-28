@@ -1,0 +1,164 @@
+// The icon beside the clock, and the one question that the program asks: the address of the server.
+#include "tray.h"
+#include <memory>
+#include "host.h"
+#include "wide.h"
+#include <commctrl.h>
+#include <shellapi.h>
+
+namespace offscreen {
+namespace {
+
+constexpr const wchar_t* kName = L"Offscreen Plugins";
+constexpr const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr UINT kIcon = WM_APP + 1, kStatus = WM_APP + 2, kShow = WM_APP + 3;
+enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kQuit };
+
+std::wstring self() { wchar_t s[32768]; GetModuleFileNameW(nullptr, s, 32768); return s; }
+
+bool startsWithWindows() { return RegGetValueW(HKEY_CURRENT_USER, kRun, kName, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
+void startWithWindows(bool yes) {
+  auto line = L"\"" + self() + L"\" quiet";
+  if (yes) RegSetKeyValueW(HKEY_CURRENT_USER, kRun, kName, REG_SZ, line.c_str(), DWORD((line.size() + 1) * sizeof(wchar_t)));
+  else RegDeleteKeyValueW(HKEY_CURRENT_USER, kRun, kName);
+}
+
+// "studio.example.com" is enough. Without HTTPS only this computer is accepted, because the login would be readable.
+std::string addressFrom(std::string s) {
+  while (!s.empty() && (s.back() == '/' || s.back() == ' ')) s.pop_back();
+  s.erase(0, s.find_first_not_of(' ') == std::string::npos ? s.size() : s.find_first_not_of(' '));
+  if (s.empty()) return s;
+  if (s.find("://") == std::string::npos) s = (s.rfind("localhost", 0) == 0 || s.rfind("127.0.0.1", 0) == 0 ? "http://" : "https://") + s;
+  auto end = s.find('/', s.find("://") + 3);
+  if (end != std::string::npos) s.resize(end);
+  bool local = s.rfind("http://localhost", 0) == 0 || s.rfind("http://127.0.0.1", 0) == 0;
+  return local || s.rfind("https://", 0) == 0 ? s : std::string();
+}
+
+class Tray {
+ public:
+  int run(bool quiet) {
+    HANDLE only = CreateMutexW(nullptr, TRUE, L"OffscreenPluginsOnlyOne");
+    if (only && GetLastError() == ERROR_ALREADY_EXISTS) {
+      if (HWND other = FindWindowW(L"OffscreenPlugins", nullptr); other && !quiet) AllowSetForegroundWindow(ASFW_ANY), PostMessageW(other, kShow, 0, 0);
+      return 0;
+    }
+    WNDCLASSW c {};
+    c.lpfnWndProc = [](HWND w, UINT m, WPARAM a, LPARAM b) -> LRESULT {
+      auto* t = reinterpret_cast<Tray*>(GetWindowLongPtrW(w, GWLP_USERDATA));
+      return t ? t->heard(w, m, a, b) : DefWindowProcW(w, m, a, b);
+    };
+    c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"OffscreenPlugins", c.hbrBackground = HBRUSH(COLOR_WINDOW + 1);
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.hIcon = icon_ = LoadIconW(nullptr, IDI_APPLICATION);
+    RegisterClassW(&c);
+    dpi_ = GetDpiForSystem();
+    RECT r { 0, 0, px(420), px(190) };
+    AdjustWindowRectExForDpi(&r, WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi_);
+    window_ = CreateWindowW(c.lpszClassName, kName, WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
+    SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    NONCLIENTMETRICSW metrics { sizeof metrics };
+    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0, dpi_);
+    font_ = CreateFontIndirectW(&metrics.lfMessageFont);
+    add(L"STATIC", L"Address of your Offscreen server", 0, 20, 16, 380, 20, 0);
+    field_ = add(L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 20, 40, 270, 26, kField);
+    SendMessageW(field_, EM_SETCUEBANNER, TRUE, LPARAM(L"studio.example.com"));
+    add(L"BUTTON", L"Connect", BS_DEFPUSHBUTTON | WS_TABSTOP, 300, 40, 100, 26, kConnect);
+    line_ = add(L"STATIC", L"Not connected", 0, 20, 80, 380, 40, kLine);
+    start_ = add(L"BUTTON", L"Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 140, 380, 24, kStart);
+    SendMessageW(start_, BM_SETCHECK, startsWithWindows() ? BST_CHECKED : BST_UNCHECKED, 0);
+
+    restarted_ = RegisterWindowMessageW(L"TaskbarCreated");
+    showIcon();
+    auto folder = dataFolder();
+    server_ = Settings::load(folder).server;
+    SetWindowTextW(field_, wide(server_).c_str());
+    host_ = std::make_unique<Host>(folder, [w = window_](const std::string& s) { PostMessageW(w, kStatus, 0, LPARAM(new std::wstring(wide(s)))); });
+    if (server_.empty() || !quiet) show();
+    for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;)
+      if (!IsDialogMessageW(window_, &m)) TranslateMessage(&m), DispatchMessageW(&m);
+    Shell_NotifyIconW(NIM_DELETE, &data_);
+    std::_Exit(0);                               // the processes of the plugins end with this one
+  }
+
+ private:
+  int px(int x) const { return MulDiv(x, int(dpi_), 96); }
+  HWND add(const wchar_t* kind, const wchar_t* words, DWORD style, int x, int y, int w, int h, int id) {
+    HWND c = CreateWindowW(kind, words, WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h), window_, HMENU(INT_PTR(id)), GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(c, WM_SETFONT, WPARAM(font_), TRUE);
+    return c;
+  }
+  void show() { ShowWindow(window_, SW_SHOWNORMAL), SetForegroundWindow(window_); }
+  void showIcon() {
+    data_ = { sizeof data_ };
+    data_.hWnd = window_, data_.uID = 1, data_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP, data_.uCallbackMessage = kIcon, data_.hIcon = icon_;
+    wcscpy_s(data_.szTip, kName);
+    Shell_NotifyIconW(NIM_ADD, &data_);
+  }
+
+  void menu() {
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_GRAYED, 0, status_.c_str());
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, server_.empty() ? MF_GRAYED : 0, kOpen, L"Open Offscreen");
+    AppendMenuW(m, 0, kScan, L"Look for new plugins");
+    AppendMenuW(m, 0, kSettings, L"Settings");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, 0, kQuit, L"Quit");
+    POINT p;
+    GetCursorPos(&p);
+    SetForegroundWindow(window_);                // or the menu would stay when the person clicks elsewhere
+    TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, window_, nullptr);
+    DestroyMenu(m);
+  }
+
+  void connect() {
+    wchar_t words[1024];
+    GetWindowTextW(field_, words, 1024);
+    auto server = addressFrom(narrow(words));
+    if (server.empty()) return void(SetWindowTextW(line_, L"This is not an address. It looks like studio.example.com"));
+    server_ = server;
+    SetWindowTextW(field_, wide(server).c_str());
+    host_->connect(server);
+  }
+
+  LRESULT heard(HWND w, UINT m, WPARAM a, LPARAM b) {
+    if (m == restarted_) showIcon();             // Explorer started again and lost the icons
+    if (m == kShow) show();
+    if (m == kIcon && LOWORD(b) == WM_LBUTTONUP) show();
+    if (m == kIcon && LOWORD(b) == WM_RBUTTONUP) menu();
+    if (m == kStatus) {
+      std::unique_ptr<std::wstring> words(reinterpret_cast<std::wstring*>(b));
+      status_ = *words;
+      SetWindowTextW(line_, words->c_str());
+      wcsncpy_s(data_.szTip, (std::wstring(kName) + L"\n" + *words).c_str(), _TRUNCATE);
+      Shell_NotifyIconW(NIM_MODIFY, &data_);
+      return 0;
+    }
+    if (m == WM_COMMAND) switch (LOWORD(a)) {
+      case IDOK: case kConnect: connect(); break;
+      case kStart: startWithWindows(SendMessageW(start_, BM_GETCHECK, 0, 0) == BST_CHECKED); break;
+      case kOpen: openInBrowser(server_); break;
+      case kScan: host_->scan(); break;
+      case kSettings: show(); break;
+      case kQuit: PostQuitMessage(0); break;
+    }
+    if (m == WM_CLOSE) return ShowWindow(w, SW_HIDE), 0;  // it goes on beside the clock
+    if (m == WM_CTLCOLORSTATIC) return LRESULT(GetSysColorBrush(COLOR_WINDOW));
+    return DefWindowProcW(w, m, a, b);
+  }
+
+  HWND window_ = nullptr, field_ = nullptr, line_ = nullptr, start_ = nullptr;
+  HFONT font_ = nullptr;
+  HICON icon_ = nullptr;
+  UINT dpi_ = 96, restarted_ = 0;
+  NOTIFYICONDATAW data_ {};
+  std::wstring status_ = L"Not connected";
+  std::string server_;
+  std::unique_ptr<Host> host_;
+};
+
+}  // namespace
+
+int tray(bool quiet) { return (new Tray)->run(quiet); }
+
+}  // namespace offscreen
