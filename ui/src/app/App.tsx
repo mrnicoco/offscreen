@@ -21,7 +21,7 @@ import { calls } from './calls.ts'
 import { Keys } from './Keys.tsx'
 import { ExportWindow, ProjectWindow } from './ProjectWindow.tsx'
 import { Projects } from './Projects.tsx'
-import { TopBar } from './TopBar.tsx'
+import { openProject, TopBar } from './TopBar.tsx'
 
 const fromAddress = () => studio.open(new URLSearchParams(location.search).get('project'))
 
@@ -33,7 +33,12 @@ export function App() {
     const stop = startKeys()
     return () => { removeEventListener('popstate', fromAddress); stop(); studio.open(null) }
   }, [])
-  return <>{!id ? <Projects /> : ready && <Studio />}<Toast /><MenuHost /></>
+  return <>{!id ? <Projects /> : ready ? <Studio /> : <Opening />}<Toast /><MenuHost /></>
+}
+
+function Opening() {
+  const lost = useStudio(s => s.connection === 'lost')
+  return <div className="projects"><p className="soft" role="status">{lost ? 'This project can\'t be opened. It may have another name now, or the server is not there. Trying again…' : 'Opening…'}</p>{lost && <button className="button primary" onClick={() => openProject(null)}>All projects</button>}</div>
 }
 
 function Studio() {

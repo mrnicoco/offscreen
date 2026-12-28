@@ -1,4 +1,6 @@
 *
 !engine
 !server
+!ui
+ui/dist
 **/node_modules

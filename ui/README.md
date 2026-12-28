@@ -7,7 +7,7 @@ cd server && npm ci && npm start     # http://localhost:4300
 cd ui && npm ci && npm run dev       # http://localhost:5173, passes the rest on to the server
 ```
 
-`npm run check` checks the types and `npm test` runs the tests of everything that needs no browser. `npm run build` writes the files that the server hands out.
+`npm run check` checks the types and `npm test` runs the tests of everything that needs no browser. `npm run build` writes the files that the server hands out. With the engine built as WebAssembly in `engine/wasm/dist`, the page can calculate the sound itself; add `&sound=browser` to the address to try that during development.
 
 ## How it is organised
 
@@ -20,3 +20,12 @@ cd ui && npm ci && npm run dev       # http://localhost:5173, passes the rest on
 | `picture` | The film, its scenes, and what sounds can follow in it |
 | `notes` | The note editor, the drum editor and the library of patterns |
 | `sound` | Layers, effects, modulators, automation curves and the mixer |
+| `talk` | The column at the right: comments and the history |
+| `find` | The box that finds, sets and does anything by name |
+
+## Rules that hold everywhere
+
+- Every change is an edit with a label, made with `studio.edit()`. A drag is a `studio.gesture()`: any number of updates that are seen and heard at once, then one edit. So everything can be undone, and Claude sees the same history.
+- `studio` in `core/studio.ts` holds the open project. `useStudio()` reads from it, and a component is only drawn again when what it reads has changed.
+- Keys act on the panel under the mouse first. A panel gives its keys to `useKeys()`, and the list of all keys (press `?`) is made from that.
+- What can be carried from one panel to another, such as a pattern or a point in the film, is in `core/drag.ts`.

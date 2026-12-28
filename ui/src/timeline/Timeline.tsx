@@ -51,9 +51,16 @@ export function Timeline() {
     watch.observe(el)
     view.set({ zoom: (el.clientWidth - head - 40) / studio.state.project!.length_seconds })
     // A pinch, or the wheel with Command, zooms around the mouse. A plain wheel scrolls.
-    const wheel = (e: WheelEvent) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomTo(view.state.zoom * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * (e.ctrlKey && Math.abs(e.deltaY) < 30 ? 0.012 : 0.004)), e.clientX) } }
+    let by = 1, x = 0, due = 0  // a trackpad says more than one thing for each picture
+    const turn = () => { due = 0; const factor = by; by = 1; zoomTo(view.state.zoom * factor, x) }
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      by *= Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * (e.ctrlKey && Math.abs(e.deltaY) < 30 ? 0.012 : 0.004)); x = e.clientX
+      due ||= requestAnimationFrame(turn)
+    }
     el.addEventListener('wheel', wheel, { passive: false })
-    return () => { watch.disconnect(); el.removeEventListener('wheel', wheel); table.scroll = null }
+    return () => { cancelAnimationFrame(due); watch.disconnect(); el.removeEventListener('wheel', wheel); table.scroll = null }
   }, [])
   useLayoutEffect(() => {
     const a = dropAnchor()

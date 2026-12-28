@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '../controls/Icon.tsx'
 import { openMenu } from '../controls/menu.tsx'
 import { Meter } from '../controls/Meter.tsx'
@@ -11,8 +11,10 @@ import { automationMenu, rowMenu, toggle } from './actions.ts'
 import { drawRow } from './draw.ts'
 import { dragRow, rename } from './hands.ts'
 import { layerAt, type Part, type Row, title } from './rows.ts'
-import { heights, view } from './view.ts'
+import { heights, table, view } from './view.ts'
 import { waveOf } from './waves.ts'
+
+const nothing: Part[] = []
 
 // Whether something moves by itself in the settings of a layer. What its inner layers do is shown on their own rows.
 const automated = new WeakMap<object, boolean>()
@@ -46,18 +48,30 @@ export const RowHead = memo(function RowHead({ row }: { row: Row }) {
   )
 })
 
-export const RowBody = memo(function RowBody({ row, parts, inside }: { row: Row; parts: Part[]; inside: Part[] }) {
-  const { zoom, from, to, grid } = useStore(view, s => s), tempo = useTempo(), canvas = useRef<HTMLCanvasElement>(null)
+// Rows far above or below what is shown draw nothing.
+function useNear(element: React.RefObject<Element | null>): boolean {
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const watch = new IntersectionObserver(seen => setNear(seen.at(-1)!.isIntersecting), { root: table.scroll, rootMargin: '300px 100000px' })
+    watch.observe(element.current!)
+    return () => watch.disconnect()
+  }, [element])
+  return near
+}
+
+export const RowBody = memo(function RowBody({ row, parts: all, inside }: { row: Row; parts: Part[]; inside: Part[] }) {
+  const box = useRef<HTMLDivElement>(null), near = useNear(box), parts = near ? all : nothing
+  const zoom = useStore(view, s => (near ? s.zoom : 1)), from = useStore(view, s => (near ? s.from : 0)), to = useStore(view, s => (near ? s.to : 0)), grid = useStore(view, s => s.grid), tempo = useTempo(), canvas = useRef<HTMLCanvasElement>(null)
   const items = useStudio(s => s.selection.items), length = useStudio(s => s.project!.length_seconds)
   const ghost = useStore(view, s => (s.ghost?.row === row.at ? s.ghost : null)), height = heights[row.kind]
   const pad = row.layer.key !== undefined, end = Math.min(to, Math.ceil(length * zoom)), wave = parts.some(p => !p.pattern) ? waveOf(row.at, row.layer) : undefined
   // Only what matters to this row draws it again.
   const chosen = parts.filter(p => items.includes(p.at)).map(p => p.at).join()
   useLayoutEffect(() => {
-    if (canvas.current && end > from) drawRow(canvas.current, row, pad ? inside : parts, inside, wave, { zoom, from, to: end, height, tempo, grid, selected: new Set(chosen ? chosen.split(',') : []) })
-  }, [row, parts, inside, wave, zoom, from, end, height, tempo, grid, chosen, pad])
+    if (near && canvas.current && end > from) drawRow(canvas.current, row, pad ? inside : parts, inside, wave, { zoom, from, to: end, height, tempo, grid, selected: new Set(chosen ? chosen.split(',') : []) })
+  }, [near, row, parts, inside, wave, zoom, from, end, height, tempo, grid, chosen, pad])
   return (
-    <div className="body">
+    <div ref={box} className="body">
       <canvas ref={canvas} aria-hidden="true" style={{ left: from, width: Math.max(0, end - from), height }} />
       {!pad && parts.map((p, i) => (p.end * zoom < from || p.start * zoom > to || p.absent ? null : <PartBox key={`${p.at} ${i}`} part={p} zoom={zoom} chosen={items.includes(p.at)} />))}
       {ghost && <div className="ghost" style={{ left: ghost.start * zoom, width: (ghost.end - ghost.start) * zoom }}>{ghost.name}</div>}
