@@ -1,7 +1,7 @@
 // Calculates sound with the engine as a WebAssembly module, inside a Durable Object.
 import { Mistake, type Obj, type Op } from '../src/address.ts'
 import { usedFiles, wavLength } from '../src/files.ts'
-import type { RenderOptions, Sound } from '../src/store.ts'
+import type { Bake, MidiPart, RenderOptions, Sound } from '../src/store.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
 import module from '../../engine/wasm/dist/offscreen.wasm'
 import type { Keep } from './keep.ts'
@@ -37,7 +37,10 @@ export class Wasm implements Sound {
 
   // Tells the engine how long the files of the project are, which is all it needs to check it.
   async #prepare(id: string, project: Obj) {
-    for (const name of usedFiles(project)) if (!this.#lengths.has(`${id}/${name}`)) {
+    await this.#give(id, usedFiles(project))
+  }
+  async #give(id: string, names: Iterable<string>) {
+    for (const name of names) if (!this.#lengths.has(`${id}/${name}`)) {
       const file = await this.#bytes(id, name, 1 << 16)
       if (!file) continue  // the engine explains that it is missing
       const length = wavLength(name, file.head, file.size)
@@ -46,7 +49,18 @@ export class Wasm implements Sound {
     }
   }
 
-  async check(id: string, project: Obj) { await this.#prepare(id, project); await this.#ask({ do: 'check', project, folder: id }) }
+  async check(id: string, project: Obj) { return (await this.#look(id, project)).bakes }
+  // Checks the project, and finds the bakes that its plugin layers play now.
+  async #look(id: string, project: Obj) {
+    await this.#prepare(id, project)
+    const ask = async () => ((await this.#ask({ do: 'check', project, folder: id })).reply.bakes ?? []) as Bake[]
+    if (!(await ask()).length) return { bakes: [], baked: [] }
+    const file = await this.#bytes(id, 'baked/index.json', 1 << 20), index = JSON.parse(file ? new TextDecoder().decode(file.head) : '{}') as Record<string, string>
+    if (file) await this.#ask({ do: 'give', name: `${id}/baked/index.json` }, file.head)
+    await this.#give(id, [...(await ask()).map(b => b.key), ...Object.values(index)].map(key => `baked/${key}.wav`))
+    const bakes = await ask()
+    return { bakes, baked: bakes.flatMap(b => b.state === 'ready' ? [`baked/${b.key}.wav`] : b.state === 'old' ? [`baked/${index[b.path]}.wav`] : []) }
+  }
   async catalogue() { return (await this.#ask({ do: 'catalogue' })).reply as Obj }
 
   async importMidi(id: string, project: Obj, name: string, midi: Uint8Array, options: { seconds: number; ownTempo: boolean; track?: string }) {
@@ -54,20 +68,20 @@ export class Wasm implements Sound {
     const { reply } = await this.#ask({ do: 'import-midi', project, folder: id, name, seconds: options.seconds, own_tempo: options.ownTempo, ...(options.track ? { track: options.track } : {}) }, midi)
     return { ops: reply.ops as Op[], remarks: ((reply.remarks ?? []) as string[]).join('\n') }
   }
-  async exportMidi(id: string, project: Obj, part: { track?: string; pattern?: string } = {}) {
+  async exportMidi(id: string, project: Obj, part: MidiPart = {}) {
     await this.#prepare(id, project)
     return (await this.#ask({ do: 'export-midi', project, folder: id, ...part })).data
   }
 
   async render(id: string, project: Obj, name: string, { from = 0, to, stems }: RenderOptions) {
     if (stems) throw new Mistake('separate files for each track are not available on Cloudflare yet. Render the whole mix')
-    await this.check(id, project)
+    const { baked } = await this.#look(id, project)
     const begin = Math.round(from * 3000) / 3000, end = to ?? Number(project.length_seconds)  // the engine works in steps of 16 samples
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
     if (end - begin > longest) throw new Mistake(`Cloudflare can render ${longest / 60} minutes at a time. Give a shorter part with "from" and "to"`)
     await this.#keep.room(Math.ceil((end - begin) * 288000) + 44)
     const renderer = this.#renderers.get(this.#renderers.newUniqueId())
-    const files = [...usedFiles(project)].flatMap(f => { const l = this.#lengths.get(`${id}/${f}`); return l ? [{ name: f, frames: l.frames }] : [] })
+    const files = [...(baked.length ? [{ name: 'baked/index.json', frames: 0 }] : []), ...[...usedFiles(project), ...baked].flatMap(f => { const l = this.#lengths.get(`${id}/${f}`); return l ? [{ name: f, frames: l.frames }] : [] })]
     const { size, mistake } = await renderer.start({ id, project, name, from: begin, to: end, files })
     if (mistake) throw new Mistake(mistake)
     let measured

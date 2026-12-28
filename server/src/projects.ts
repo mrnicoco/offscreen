@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { apply, isObj, type Json, Mistake, type Obj, type Op, untouched } from './address.ts'
-import type { Edit, RenderOptions, Sound, Store } from './store.ts'
+import type { Bake, Edit, RenderOptions, Sound, Store } from './store.ts'
 
 export const validId = /^[a-z0-9][a-z0-9-]{0,63}$/
 const validFile = /^[\p{L}\p{N}_][\p{L}\p{N}_ .()+-]{0,120}$/u
@@ -27,10 +27,11 @@ function checkFiles(x: Json) {
   }
 }
 
-export class Project extends EventEmitter<{ edit: [Edit] }> {
+export class Project extends EventEmitter<{ edit: [Edit]; bakes: [Bake[]] }> {
   readonly id: string
   data: Obj
   edits: Edit[]
+  bakes: Bake[] | undefined  // the layers that play plugins of another computer
   #store: Store
   #sound: Sound
   #turn: Promise<unknown> = Promise.resolve()
@@ -88,7 +89,7 @@ export class Project extends EventEmitter<{ edit: [Edit] }> {
       done.push(step.done); back.push(structuredClone(step.back))
     }
     checkFiles(draft)
-    await this.#sound.check(this.id, draft)
+    const bakes = await this.#sound.check(this.id, draft)
     const n = (this.edits.at(-1)?.n ?? lastOf(this.data)) + 1
     const edit: Edit = { n, at: new Date().toISOString(), by, label, ops: done, back, ...(undoes ? { undoes } : {}) }
     draft.history = { last: n }
@@ -96,7 +97,17 @@ export class Project extends EventEmitter<{ edit: [Edit] }> {
     this.edits.push(edit)
     this.data = draft
     this.emit('edit', edit)
+    this.#learn(bakes)
     return edit
+  }
+
+  // Looks again at which plugin layers have their sound: when somebody starts to follow them, and after a bake has arrived.
+  recheck(): Promise<Bake[]> { return this.#inTurn(async () => this.#learn(await this.#sound.check(this.id, this.data))) }
+  #learn(bakes: Bake[]): Bake[] {
+    const changed = JSON.stringify(bakes) !== JSON.stringify(this.bakes ?? [])
+    this.bakes = bakes
+    if (changed) this.emit('bakes', bakes)
+    return bakes
   }
 }
 
@@ -136,11 +147,11 @@ export class Projects {
     return this.get(id)
   }
 
-  // Adds a MIDI file as a group at `seconds`. An empty project also takes its tempo and time signatures.
-  async importMidi(project: Project, by: string, name: string, midi: Uint8Array, seconds: number, ownTempo: boolean): Promise<{ edit: Edit; remarks: string }> {
+  // Adds a MIDI file as a group at `seconds`, or as a pattern on `track`. An empty project also takes its tempo and time signatures.
+  async importMidi(project: Project, by: string, name: string, midi: Uint8Array, options: { seconds: number; ownTempo: boolean; track?: string }): Promise<{ edit: Edit; remarks: string }> {
     // The engine names the new group after the file.
     const plain = name.replace(/\.midi?$/i, '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'midi'
-    const { ops, remarks } = await this.sound.importMidi(project.id, project.data, plain, midi, { seconds, ownTempo })
+    const { ops, remarks } = await this.sound.importMidi(project.id, project.data, plain, midi, options)
     return { edit: await project.edit(by, `Import ${name}`, ops), remarks }
   }
 

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { WebSocket } from 'ws'
 import { apply, isObj, type Obj, type Op, read } from '../src/address.ts'
+import { glides, heard } from '../src/heard.ts'
 import { Disk } from '../src/disk.ts'
+import { wavHead } from '../src/files.ts'
 import { Meter } from '../src/loudness.ts'
 import { serve } from '../src/main.ts'
 import { Native } from '../src/native.ts'
@@ -200,9 +202,67 @@ test('a browser hears the project and the edits of others', async () => {
   await until(() => told.some(m => m.type === 'done' && m.ref === 'e'))
   send({ do: 'edit', label: 'Wrong', ops: [{ op: 'remove', at: 'nobody' }], ref: 'w' })
   await until(() => told.some(m => m.type === 'mistake' && m.ref === 'w'))
+  send({ do: 'undo', edit: 3 }); send({ do: 'loop', from: 6, to: 6.25 }); send({ do: 'seek', seconds: 6 })
+  const heardAt = (from: number, layer: string) => Math.max(...told.slice(from).filter(m => m.type === 'meters').map(m => (m.peaks as Record<string, number>)[layer]))
+  let since = sound.length
+  await until(() => sound.length > since + 9)
+  assert.ok(sound.slice(since + 2).every(s => s.at >= 6 && s.at < 6.25), 'it stays in the loop')
+  send({ do: 'listen', solo: ['bass'] }); send({ do: 'try', ops: [{ op: 'set', at: 'bass/level_db', value: -60 }], ref: 't' })
+  await until(() => told.some(m => m.type === 'done' && m.ref === 't'))
+  since = sound.length
+  await until(() => sound.length > since + 8)
+  let from = told.length
+  await until(() => told.length > from + 8)
+  assert.ok(heardAt(from, 'drums') < -100 && heardAt(from, 'bass') < -50, `${heardAt(from, 'bass')}`)
+  assert.equal(read(project.data, 'bass/level_db'), -12)
+  send({ do: 'try', ops: [] }); send({ do: 'listen' }); send({ do: 'loop' })
+  send({ do: 'try', ops: [{ op: 'remove', at: 'nobody' }], ref: 'n' })
+  await until(() => told.some(m => m.type === 'mistake' && m.ref === 'n'))
   send({ do: 'seek', seconds: 17.5 })
   await until(() => told.some(m => m.type === 'ended'))
   socket.close()
+})
+
+test('one key, one waveform, and the MIDI of one pattern', async () => {
+  const headers = { cookie: await login() }, at = `${server.url}/api/projects/beat`
+  const key = Buffer.from(await (await fetch(`${at}/sound?at=bass&pitch=40&seconds=0.5`, { headers })).arrayBuffer())
+  assert.equal(key.length, 44 + 24000 * 8)
+  assert.ok(Array.from({ length: 48000 }, (_, i) => Math.abs(key.readFloatLE(44 + 4 * i))).some(x => x > 0.05))
+  assert.equal((await fetch(`${at}/sound?at=nobody`, { headers })).status, 400)
+  const wave = await (await fetch(`${at}/waveform?at=drums`, { headers })).json() as { rate: number; peaks: number[] }
+  assert.ok(wave.rate === 100 && wave.peaks.length > 100 && Math.max(...wave.peaks) > 0.1)
+  const one = await fetch(`${at}/midi?pattern=bass`, { headers }), midi = await one.arrayBuffer()
+  assert.match(one.headers.get('content-disposition')!, /beat-bass\.mid/)
+  const project = await server.projects.create('onto', await example('patterns')), tracks = (project.data.tracks as Obj[]).length
+  const answer = await fetch(`${server.url}/api/projects/onto/midi?name=Riff&at=2&track=answer`, { method: 'POST', headers, body: midi })
+  assert.equal(answer.status, 200, await answer.text())
+  assert.equal((project.data.tracks as Obj[]).length, tracks)
+  assert.equal((read(project.data, 'answer/source/placements') as Obj[]).length, 3)
+})
+
+test('one person can hear a part alone', () => {
+  const p: Obj = { tracks: [{ id: 'a', level_db: { value: -6, modulators: [{ type: 'lfo', depth: 1 }] }, clips: [{ id: 'one' }, { id: 'two' }] }, { id: 'b', source: { type: 'synth', placements: [{ id: 'x' }, { id: 'y' }] } }] }
+  const old = structuredClone(p), solo = heard(p, [], { solo: ['a/clips/two', 'b/source/x', 'gone'], mute: ['b'] })
+  assert.deepEqual(p, old)
+  assert.deepEqual([read(solo, 'a/solo'), read(solo, 'a/clips/one/mute'), (read(solo, 'a/clips/two') as Obj).mute], [true, true, undefined])
+  assert.deepEqual([read(solo, 'b/solo'), read(solo, 'b/mute'), read(solo, 'b/source/y/mute')], [true, true, true])
+  const tried = heard(p, [{ op: 'set', at: 'a/level_db', value: -9 }, { op: 'set', at: 'a/level_db/lfo/depth', value: 2 }], {})
+  assert.deepEqual(glides(p, tried), [{ path: 'a/level_db', value: -9 }, { path: 'a/level_db/lfo/depth', value: 2 }])
+  assert.deepEqual(glides(p, { ...p, history: { last: 4 }, comments: [] }), [])
+  assert.equal(glides(p, solo), undefined)
+})
+
+test('a plugin layer waits for its bake', async () => {
+  const project = await server.projects.create('plugins', { offscreen: 1, length_seconds: 2, tracks: [] }), said: string[] = []
+  project.on('bakes', b => said.push(b.map(x => `${x.path} ${x.state}`).join()))
+  await project.edit('You', 'Strings', [{ op: 'add', to: 'tracks', item: { id: 'strings', source: { type: 'plugin', plugins: [{ id: 'synth', plugin: '56534753786C6173757267652078742E' }], notes: [{ start: 0, length: 1, pitch: 60 }] } } }])
+  const [{ key, job, path }] = project.bakes!
+  assert.ok(job && path === 'strings/source')
+  const baked = join(folder, 'served/plugins/baked')
+  await mkdir(baked, { recursive: true })
+  await writeFile(join(baked, `${key}.wav`), Buffer.concat([wavHead(4800, true), Buffer.alloc(38400)]))
+  await project.recheck()
+  assert.deepEqual(said, ['strings/source missing', 'strings/source ready'])
 })
 
 test('files arrive whole or in parts, and are read from anywhere', async () => {
@@ -221,6 +281,16 @@ test('files arrive whole or in parts, and are read from anywhere', async () => {
   assert.ok(Buffer.from(await part.arrayBuffer()).equals(film.subarray(99_990, 100_010)))
   assert.equal((await put(`${server.url}/api/projects/beat/film/page.html`, film)).status, 400)
   assert.equal((await put(`${server.url}/api/projects/beat/film/..%2F..%2Fx.mp4`, film)).status, 400)
+})
+
+test('the plugin program sends files with its key, and may repeat them', async () => {
+  const headers = { authorization: `Bearer ${await connect()}` }, sound = new Uint8Array(randomBytes(1000)), at = `/api/projects/beat/baked/${'0a'.repeat(16)}.wav`
+  const put = async (path: string) => (await fetch(server.url + path, { method: 'PUT', headers, body: sound })).status
+  assert.deepEqual([await put(at), await put(at)], [201, 200])
+  assert.equal(await put(`/api/projects/beat/plugins/${'0a'.repeat(32)}.vstpreset`), 201)
+  assert.equal(await put('/api/projects/beat/baked/index.json'), 400)
+  assert.equal((await (await fetch(`${server.url}/files/beat/baked/${'0a'.repeat(16)}.wav`, { headers })).arrayBuffer()).byteLength, 1000)
+  assert.equal((await fetch(`${server.url}/api/projects`, { headers })).status, 401)  // the rest goes through MCP
 })
 
 test('loudness follows the standard', () => {  // EBU Tech 3341: a 1 kHz tone at -23 dB on both sides is -23 LUFS

@@ -3,7 +3,8 @@ import { DurableObject } from 'cloudflare:workers'
 import readme from '../../engine/README.md'
 import { type App, createApp } from '../src/app.ts'
 import { Mistake } from '../src/address.ts'
-import { carryOut, change, opening } from '../src/messages.ts'
+import { bakesOf, carryOut, change, opening } from '../src/messages.ts'
+import type { Project } from '../src/projects.ts'
 import { Keep } from './keep.ts'
 import type { Renderer } from './renderer.ts'
 import { Wasm } from './wasm.ts'
@@ -28,6 +29,7 @@ export default {
 export class Studio extends DurableObject<Env> {
   #keep: Keep
   #app: Promise<App> | undefined
+  #followed = new WeakSet<Project>()
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -52,6 +54,13 @@ export class Studio extends DurableObject<Env> {
     return this.#app
   }
 
+  // Tells the pages of a project which plugin layers have their sound.
+  #follow(project: Project): Project {
+    if (this.#followed.has(project)) return project
+    this.#followed.add(project)
+    return project.on('bakes', bakes => { for (const socket of this.ctx.getWebSockets(project.id)) try { socket.send(JSON.stringify(bakesOf(bakes))) } catch { /* it is closing */ } })
+  }
+
   async fetch(req: Request): Promise<Response> {
     const at = new URL(req.url), app = await this.#open(at.origin)
     if (at.pathname !== '/live') return app.fetch(req)
@@ -62,6 +71,8 @@ export class Studio extends DurableObject<Env> {
     this.ctx.acceptWebSocket(ours, [project.id])  // stays open while this object sleeps
     ours.serializeAttachment({ project: project.id, url: at.origin })
     ours.send(JSON.stringify(opening(project, 'browser')))
+    if (project.bakes?.length) ours.send(JSON.stringify(bakesOf(project.bakes)))
+    this.ctx.waitUntil(this.#follow(project).recheck().catch(console.error))
     return new Response(null, { status: 101, webSocket: theirs })
   }
 
@@ -69,7 +80,7 @@ export class Studio extends DurableObject<Env> {
     const say = (m: object) => socket.send(JSON.stringify(m)), { project, url } = socket.deserializeAttachment() as { project: string; url: string }
     let w
     try { w = change.parse(JSON.parse(String(data))) } catch { return say({ type: 'mistake', message: 'this message was not understood' }) }
-    try { say({ type: 'done', ref: w.ref, edit: (await carryOut(await (await this.#open(url)).projects.get(project), 'You', w)).n }) }
+    try { say({ type: 'done', ref: w.ref, edit: (await carryOut(this.#follow(await (await this.#open(url)).projects.get(project)), 'You', w)).n }) }
     catch (e) {
       if (!(e instanceof Mistake)) console.error(e)
       say({ type: 'mistake', ref: w.ref, message: e instanceof Mistake ? e.message : 'something went wrong in the server' })
