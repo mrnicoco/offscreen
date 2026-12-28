@@ -1,5 +1,5 @@
 // Finds what an address of the project points at, such as "boom/body/compressor/threshold_db/wobble/depth".
-import type { Project } from '../core/types.ts'
+import type { Parameter, Project } from '../core/types.ts'
 import { idOf, isObj, join, objects, type Catalogue, type Json, type Obj, type Spec, type Specs } from './types.ts'
 
 export type Kind = 'layer' | 'source' | 'oscillator' | 'effect' | 'band' | 'send' | 'modulator' | 'plugin' | 'setting'
@@ -35,6 +35,17 @@ const plain = (item: Obj, kind: Kind) => {
 export const standardOscillators: Obj[] = [{ id: 'main', wave: 'saw' }]
 
 const none: Obj = {}  // always the same object, so that nothing seems to change
+export const parametersOf = (catalogue: Catalogue, plugin: Obj): Parameter[] => catalogue.parameters?.[String(plugin.plugin).toUpperCase()] ?? []
+const parameterOf = (catalogue: Catalogue, plugin: Obj, id: string) => parametersOf(catalogue, plugin).find(p => p.id === id)
+const specs = new WeakMap<Parameter, Spec>()
+function parameterSpec(p: Parameter): Spec {
+  let spec = specs.get(p)
+  if (!spec) {
+    const reads = p.reads?.map(r => (p.unit && /^[-−+\d.,\s]+$/.test(r) ? `${r.trim()} ${p.unit}` : r))
+    specs.set(p, spec = { ...pluginSpec, initial: p.initial, ...(reads && reads.length > 1 ? { reads } : {}), ...(p.steps ? { steps: p.steps } : {}) })
+  }
+  return spec
+}
 const pluginSpec: Spec = { initial: 0, low: 0, high: 1, unit: '' }
 
 const specsOf = (catalogue: Catalogue, kind: Kind, item: Obj, moves?: Spec): Specs => {
@@ -81,7 +92,8 @@ export function resolve(root: Project | Obj, catalogue: Catalogue, address: stri
     if (!kind && here.kind === 'plugin' && part === 'parameters') {  // the shared settings of a plugin go by their number
       const number = parts[++i], all = here.value.parameters
       if (number === undefined) return undefined
-      part = `parameters/${number}`, kind = 'setting', name = `Setting ${number}`, spec = pluginSpec
+      const known = parameterOf(catalogue, here.value, number)
+      part = `parameters/${number}`, kind = 'setting', name = known?.name || `Setting ${number}`, spec = known ? parameterSpec(known) : pluginSpec
       value = isObj(all) ? all[number] : undefined
     }
     if (!kind) {

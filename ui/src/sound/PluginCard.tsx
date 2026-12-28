@@ -1,12 +1,15 @@
 // A sound made by plugins of the studio PC: whether its recording is up to date, and the plugins with the settings that they share.
+import { useEffect } from 'react'
+import { Icon } from '../controls/Icon.tsx'
 import { type MenuItem, openMenu } from '../controls/menu.tsx'
 import { Setting } from '../controls/Setting.tsx'
 import { useFound } from '../controls/useFound.ts'
 import { studio } from '../core/studio.ts'
-import type { Op } from '../core/types.ts'
+import type { Op, Parameter } from '../core/types.ts'
 import { useStudio } from '../core/useStudio.ts'
-import type { Found } from './address.ts'
-import { Choices, Power } from './Choices.tsx'
+import { type Found, parametersOf, resolve } from './address.ts'
+import { Choices, Power, project } from './Choices.tsx'
+import { sourceItems } from './sources.ts'
 import { idOf, isObj, objects, type Obj } from './types.ts'
 import { wordsOf } from './words.ts'
 
@@ -29,7 +32,7 @@ function Recording({ found }: { found: Found }) {
   const waits = bake && bake.state !== 'ready'
   const says = !bake ? 'No recording yet' : bake.state === 'ready' ? 'Up to date' : done !== undefined ? `Recording, ${Math.round(done * 100)} %` : computer === false ? 'Waits for the studio PC' : 'Waits to be recorded'
   return <section className="card recording">
-    <header><h3>Recording</h3></header>
+    <header><button className="kind" aria-haspopup="menu" title="Make this sound with something else" onClick={e => openMenu(e.currentTarget, sourceItems(e.currentTarget, found.layer, source), 'Source')}>Recording<Icon name="open" size={9} /></button></header>
     <div className="body stack">
       <p role="status" data-waits={waits || undefined}><b>{says}</b></p>
       {waits && done !== undefined && <progress value={done} aria-label="Recording" />}
@@ -42,19 +45,43 @@ function Recording({ found }: { found: Found }) {
 }
 
 function Plugin({ at, earlier, later, fixed }: { at: string; earlier?: Op[]; later?: Op[]; fixed: boolean }) {
-  const found = useFound(at)
+  const found = useFound(at), computer = useStudio(s => s.computer), open = useStudio(s => s.windows.includes(at)), kind = String((found?.value as Obj | undefined)?.plugin ?? '')
+  useEffect(() => { if (kind && computer) studio.describe(kind) }, [kind, computer])
   if (!found) return null
-  const plugin = found.value as Obj, shared = isObj(plugin.parameters) ? Object.keys(plugin.parameters) : [], words = wordsOf(found)
+  const plugin = found.value as Obj, shared = isObj(plugin.parameters) ? Object.keys(plugin.parameters) : [], words = wordsOf(found), off = plugin.bypass === true
+  const nameOf = (id: string) => resolve(project(), studio.state.catalogue!, `${at}/parameters/${id}`)?.name ?? id
   const more: MenuItem[] = [
     { label: 'Move earlier', disabled: !earlier, run: () => studio.edit(`Moved ${words} earlier`, earlier!) },
     { label: 'Move later', disabled: !later, run: () => studio.edit(`Moved ${words} later`, later!) },
-    '-', { label: 'Remove', disabled: fixed, run: () => { studio.select({ setting: null }); studio.edit(`Removed ${words}`, [{ op: 'remove', at }]) } },
+    { label: 'Remove', disabled: fixed, run: () => { studio.select({ setting: null }); studio.edit(`Removed ${words}`, [{ op: 'remove', at }]) } },
+    ...(shared.length ? [{ title: 'Take a setting off this card' }, ...shared.map((id): MenuItem => ({ label: nameOf(id), run: () => { studio.select({ setting: null }); studio.edit(`Took ${nameOf(id)} off ${words}`, [{ op: 'unset', at: `${at}/parameters/${id}` }]) } }))] : []),
   ]
-  return <section className="card effect" data-card={at} data-off={plugin.bypass === true || undefined}>
+  return <section className="card effect" data-card={at} data-off={off || undefined}>
     <header>
       <Power found={found} /><h3 className="grow">{found.name}</h3>
+      {computer !== null && <button className="button small" aria-pressed={open} disabled={!computer || off} title={computer ? 'It opens on the screen of the studio PC' : 'The studio PC is not connected'} onClick={() => studio.openWindow(at, !open)}>{open ? 'Close window' : 'Open window'}</button>}
       <button className="button quiet small" aria-haspopup="menu" aria-label={`More for ${found.name}`} onClick={e => openMenu(e.currentTarget, more, `More for ${found.name}`)}>•••</button>
     </header>
-    <div className="body">{shared.length ? <div className="knobs two">{shared.map(n => <Setting key={n} at={`${at}/parameters/${n}`} />)}</div> : <p className="soft note">This plugin shares no settings yet.</p>}</div>
+    <div className="body">
+      <div className="stack">
+        {open && <p className="soft note">Its window is open on the screen of the studio PC.</p>}
+        {shared.length > 0 && <div className="knobs two">{shared.map(n => <Setting key={n} at={`${at}/parameters/${n}`} />)}</div>}
+        {!shared.length && <p className="soft note">Its sound comes from its own window. Add a setting to change or move it here.</p>}
+      </div>
+      <button className="button small" aria-haspopup="menu" onClick={e => chooseSetting(e.currentTarget, at, words)}><Icon name="plus" size={11} />Setting</button>
+    </div>
   </section>
+}
+
+// Brings settings of the plugin to its card, where they can be changed and moved. Those that were just turned come first.
+function chooseSetting(place: Element, at: string, words: string) {
+  const { catalogue, moved, computer } = studio.state, plugin = resolve(project(), catalogue!, at)!.value as Obj, all = parametersOf(catalogue!, plugin), turned = moved[at] ?? {}
+  if (!all.length) return studio.tell(computer ? 'The studio PC is still reading the settings of this plugin' : 'The names of its settings come from the studio PC, which is not connected')
+  const has = isObj(plugin.parameters) ? plugin.parameters : {}, left = all.filter(p => !(p.id in has))
+  const item = (p: Parameter): MenuItem => ({ label: p.name || `Setting ${p.id}`, run: () => {
+    studio.edit(`Added ${p.name} to ${words}`, [{ op: 'set', at: `${at}/parameters/${p.id}`, value: turned[p.id] ?? p.value ?? p.initial }])
+    studio.select({ setting: `${at}/parameters/${p.id}` })
+  } })
+  const groups = Map.groupBy(left, p => p.group ?? ''), latest = left.filter(p => p.id in turned)
+  openMenu(place, [...(latest.length ? [{ title: 'Just turned in its window' }, ...latest.map(item)] : []), ...[...groups].flatMap(([name, list]) => [{ title: name || 'Settings' }, ...list.map(item)])], `Settings of ${words}`)
 }

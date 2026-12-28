@@ -20,6 +20,9 @@ export interface Player {
   peak(at: string): number               // in dB, of what is heard now
   reduction(at: string): number          // in dB, by how much a compressor or limiter holds back now
   baked?(): void                         // a plugin layer has a new recording
+  // What the studio PC plays right now is heard instead of the recording, from a sample of the layer, until `dropPieces`.
+  piece?(layer: string, from: number, frames: number, sound?: Float32Array): void
+  dropPieces?(layer: string): void
   close(): void
 }
 export type PlayerEvents = { mistake(message: string): void; playing(on: boolean): void }

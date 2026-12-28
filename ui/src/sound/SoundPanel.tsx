@@ -10,6 +10,7 @@ import { chain, type Found, layerName, resolve } from './address.ts'
 import { AddEffect, chooseEffect, EffectCard, LayersCard, OutputCard, PushPad, SourceCard } from './cards.tsx'
 import { nameAt, project } from './Choices.tsx'
 import { addLayer, duplicateLayer, newSources, removeLayer } from './edits.ts'
+import { pluginItems, pluginOf } from './plugins.ts'
 import { SettingColumn } from './SettingColumn.tsx'
 import { idOf, isObj, join, objects, type Obj } from './types.ts'
 import { useEdgeScroll } from './useEdgeScroll.ts'
@@ -39,7 +40,7 @@ function chooseLayer(place: Element, into: string) {
     return openMenu(place, [{ title: 'New pad' }, ...kit.map((p): MenuItem => ({ label: p.name ?? p.id, run: () => { const { id: _, ...pad } = p as unknown as Obj; add(String(pad.name ?? p.id), pad) } })), '-',
       ...newSources.filter(s => s.type !== 'synth').map((s): MenuItem => ({ label: s.name, run: () => add(s.name, { key, source: s.source }) }))], 'New pad')
   }
-  openMenu(place, [{ title: `New layer in ${nameAt(into)}` }, ...newSources.map((s): MenuItem => ({ label: s.name, run: () => add(s.name, { source: s.source }) })), '-', { label: 'Empty, to hold other layers', run: () => add('Layers', { children: [] }) }], 'New layer')
+  openMenu(place, [{ title: `New layer in ${nameAt(into)}` }, ...newSources.map((s): MenuItem => ({ label: s.name, run: () => add(s.name, { source: s.source }) })), ...pluginItems(place, 'instrument', p => add(p.name, { source: { type: 'plugin', plugins: [pluginOf(p)] } })), '-', { label: 'Empty, to hold other layers', run: () => add('Layers', { children: [] }) }], 'New layer')
 }
 
 function Head({ found }: { found: Found }) {

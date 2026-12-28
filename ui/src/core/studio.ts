@@ -2,8 +2,9 @@
 import { apply, untouched } from '../../../server/src/address.ts'
 import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
+import { startOf } from '../sound/clock.ts'
 import { type Bake, connect, type Link, readCatalogue } from './server.ts'
-import type { Catalogue, Edit, Obj, Op, Project } from './types.ts'
+import type { Catalogue, Edit, Obj, Op, Parameter, Plugin, Project } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
 // and `items` are clips and placements, such as "boom/clips/first" or "drums/source/placements/verse".
@@ -26,6 +27,10 @@ export type State = {
   message: string | null
   baking: { [key: string]: number }         // how far a recording is, from 0 to 1
   computer: boolean | null                  // whether the studio PC is there, once it is known
+  plugins: Plugin[]                         // what it has
+  searching: boolean                        // and whether it still looks for more
+  windows: string[]                         // the plugins whose window is open there
+  moved: { [at: string]: Record<string, number> }  // what was turned in such a window, by the address of the plugin
 }
 
 // A drag of a knob, a clip or a note: any number of updates, then one edit. Each update replaces the one before.
@@ -36,7 +41,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null,
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, plugins: [], searching: false, windows: [], moved: {},
 }
 
 export class Studio {
@@ -48,9 +53,12 @@ export class Studio {
   #pending: Pending[] = []           // edits on their way
   #hand: Op[] = []                   // what the present gesture changes
   #ref = 0
+  #parameters: Record<string, Parameter[]> = {}  // of plugins, which are the same in every project
   #due = 0
   #tried = 0
   #retry = 0
+  #previews = new Map<string, { ref: number; asked: number }>()  // of layers whose recording is not there yet
+  #described = new Set<string>()
   #quiet: ReturnType<typeof setTimeout> | undefined
 
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
@@ -64,14 +72,14 @@ export class Studio {
   open(id: string | null) {
     this.#link?.close()
     this.#link = this.#player = undefined
-    this.#confirmed = null; this.#pending = []; this.#hand = []
+    this.#confirmed = null; this.#pending = []; this.#hand = []; this.#previews.clear(); this.#described.clear()
     this.#set({ ...start, catalogue: this.state.catalogue, id, connection: id ? 'opening' : 'none' })
     if (id) this.#join(id)
   }
 
   #join(id: string) {
     const mine = () => this.state.id === id
-    if (!this.state.catalogue) readCatalogue().then(catalogue => this.#set({ catalogue }), e => this.tell(e.message))
+    if (!this.state.catalogue) readCatalogue().then(catalogue => this.#set({ catalogue: { ...catalogue, parameters: this.#parameters } }), e => this.tell(e.message))
     this.#link = connect(id, {
       player: player => { this.#player = player },
       project: (project, edits) => {
@@ -101,14 +109,24 @@ export class Studio {
       bakes: bakes => {
         const ready = (list: Bake[]) => list.filter(b => b.state === 'ready').map(b => b.key).join()
         if (ready(bakes) !== ready(this.state.bakes)) this.#player?.baked?.()
+        const before = new Set(this.state.bakes.map(b => b.key))
         const waits = new Set(bakes.filter(b => b.state !== 'ready').map(b => b.key))
         this.#set({ bakes, baking: Object.fromEntries(Object.entries(this.state.baking).filter(([key]) => waits.has(key))) })
+        for (const b of bakes) if (b.state === 'ready') this.#dropPreview(b.path); else if (!before.has(b.key)) this.#preview(b.path)
       },
       done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
       mistake: (message: string, ref?: number) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
-      computer: computer => this.#set({ computer }),
+      computer: (computer, plugins, searching) => { if (!computer) this.#described.clear(); this.#set({ computer, plugins, searching, ...(computer ? {} : { windows: [], baking: {} }) }) },
+      described: (plugin, from, parameters) => {
+        this.#parameters = { ...this.#parameters, [plugin.toUpperCase()]: [...(this.#parameters[plugin.toUpperCase()] ?? []).slice(0, from), ...parameters] }
+        if (this.state.catalogue) this.#set({ catalogue: { ...this.state.catalogue, parameters: this.#parameters } })
+      },
+      window: (at, open) => this.#set({ windows: [...this.state.windows.filter(w => w !== at), ...(open ? [at] : [])] }),
+      changed: (path, at, moved) => { this.#set({ moved: { ...this.state.moved, [at]: { ...this.state.moved[at], ...moved } } }); this.#preview(path) },
+      piece: (head, sound) => { if (this.#previews.get(head.path)?.ref === head.ref) this.#player?.piece?.(head.path, head.from, head.frames, sound) },
+      trouble: message => this.tell(message.charAt(0).toUpperCase() + message.slice(1)),
       lost: () => {
         if (!mine()) return
         this.#set({ connection: 'lost' })
@@ -195,10 +213,10 @@ export class Studio {
 
   // ----- playing -----
 
-  play() { this.#player?.play() }
+  play() { this.#player?.play(); this.#previewAll() }
   pause() { this.#player?.pause() }
   toggle() { if (this.state.playing) this.pause(); else this.play() }
-  seek(seconds: number) { this.#player?.seek(Math.min(Math.max(0, seconds), this.state.project?.length_seconds ?? 0)); for (const l of this.#listeners) l() }
+  seek(seconds: number) { this.#player?.seek(Math.min(Math.max(0, seconds), this.state.project?.length_seconds ?? 0)); for (const l of this.#listeners) l(); this.#previewAll() }
   now() { return this.#player?.now() ?? 0 }
   peak(at: string) { return this.#player?.peak(at) ?? -Infinity }
   reduction(at: string) { return this.#player?.reduction(at) ?? 0 }
@@ -213,6 +231,30 @@ export class Studio {
   }
   // Hear or silence some layers or clips, for yourself only. The project does not change.
   hear(listen: Listen) { this.#set({ listen }); this.#player?.listen(listen) }
+
+  // ----- the plugins of the studio PC -----
+
+  // While a recording is not there yet, the studio PC plays the layer from the playhead on.
+  #preview(path: string) {
+    const { playing, computer, project } = this.state, last = this.#previews.get(path), time = performance.now()
+    if (!playing || !computer || !project || !this.#link || (last && time - last.asked < 120)) return
+    const now = this.now(), from = Math.max(0, Math.floor((now - startOf(project, path, now)) * 48000)), ref = ++this.#ref
+    this.#previews.set(path, { ref, asked: time })
+    this.#player?.dropPieces?.(path)
+    this.#link.ask(ref, { do: 'render', path, from, to: from + 120 * 48000 })
+  }
+  #previewAll() { for (const b of this.state.bakes) if (b.state !== 'ready') this.#preview(b.path) }
+  #dropPreview(path: string) { if (this.#previews.delete(path)) this.#player?.dropPieces?.(path) }
+
+  // Asks for the names of the settings of a plugin, once.
+  describe(plugin: string) {
+    const name = plugin.toUpperCase()
+    if (!this.state.computer || this.#parameters[name] || this.#described.has(name)) return
+    this.#described.add(name)
+    this.#link?.ask(++this.#ref, { do: 'describe', plugin: name })
+  }
+  searchPlugins() { this.#link?.ask(++this.#ref, { do: 'scan' }) }
+  openWindow(at: string, open: boolean) { this.#link?.ask(++this.#ref, { do: 'window', at, open }) }
 
   // ----- looking -----
 

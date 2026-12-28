@@ -1,5 +1,6 @@
 // How a value sits on a knob, and how it is written. Frequencies and times turn in equal ratios, levels in decibels.
 import type { Spec } from '../core/types.ts'
+import { readAs, typedAs } from './reads.ts'
 
 const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x))
 
@@ -36,6 +37,8 @@ const number = (x: number, digits = places(x)) => x.toFixed(digits).replace(/^-(
 const isShare = (s: Spec) => s.unit === '' && s.high <= (s.depth ? 2 : 1) && s.low >= -s.high
 
 export function format(spec: Spec, value: number): string {
+  const words = spec.reads && readAs(spec.reads, spec.steps, value)
+  if (words !== undefined) return words
   switch (spec.unit) {
     case 'Hz': return Math.abs(value) >= 1000 ? `${number(value / 1000)} kHz` : `${number(value)} Hz`
     case 's': return Math.abs(value) < 1 ? `${number(value * 1000, value * 1000 >= 10 ? 0 : 1)} ms` : `${number(value)} s`
@@ -52,6 +55,8 @@ export function format(spec: Spec, value: number): string {
 
 // Reads what somebody typed: "800", "0.8k", "-12 dB", "1,5 s", "35 ms", "40 %". The unit can be left out.
 export function parse(spec: Spec, text: string): number | undefined {
+  const known = spec.reads && typedAs(spec.reads, spec.steps, text)
+  if (known !== undefined) return known
   const found = /^\s*([-−+]?\d*[.,]?\d+)\s*(k?hz|k|ms|s|%|°)?/i.exec(text)
   if (!found) return undefined
   let v = Number(found[1]!.replace('−', '-').replace(',', '.'))
