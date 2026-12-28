@@ -16,6 +16,7 @@ export type Env = {
   FILES: R2Bucket
   PAGES: Fetcher
   OFFSCREEN_PASSWORD?: string
+  OFFSCREEN_STORAGE?: string  // bytes in R2. It is free up to 10 GB, and costs money beyond
 }
 
 export default {
@@ -36,7 +37,7 @@ export class Studio extends DurableObject<Env> {
     this.#keep = new Keep(ctx.storage, env.FILES, (id, edit) => {
       const text = JSON.stringify({ type: 'edit', edit })
       for (const socket of ctx.getWebSockets(id)) try { socket.send(text) } catch { /* it is closing */ }
-    })
+    }, Number(env.OFFSCREEN_STORAGE ?? 9.5e9))
   }
 
   // Cloudflare only sends requests for the addresses of this Worker, so the address of the request is our own.
@@ -63,7 +64,12 @@ export class Studio extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const at = new URL(req.url), app = await this.#open(at.origin)
-    if (at.pathname !== '/live') return app.fetch(req)
+    if (at.pathname !== '/live') {
+      const answer = await app.fetch(req)
+      // Somebody who is logged in must read why a file is refused, and the connection breaks if its content is left unread.
+      if ([400, 409].includes(answer.status) && req.body && !req.bodyUsed) await req.body.pipeTo(new WritableStream()).catch(() => {})
+      return answer
+    }
     if (req.headers.get('upgrade') !== 'websocket') return new Response('this address is for live connections', { status: 426 })
     const project = await app.live(req)
     if (project instanceof Response) return project

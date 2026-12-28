@@ -29,7 +29,7 @@ npx wrangler dev --var OFFSCREEN_PASSWORD:only-for-this-test
 What is different there:
 
 - The live connection carries edits, not sound. Its first message says `"sound": "browser"`.
-- R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first.
+- R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first. When the storage is full, the oldest bakes that no project plays make room too. `OFFSCREEN_STORAGE` in `wrangler.jsonc` can set another limit, in bytes.
 - A render has 15 minutes at most, no separate files for each track, and 60 MB for the recordings it uses. The page has none of these limits.
 
 ## On a server
