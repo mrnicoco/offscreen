@@ -61,6 +61,14 @@ export function Timeline() {
     look()
   }, [zoom])
 
+  // A film of another length: whoever saw the whole of it sees the whole of it again.
+  const length = useRef(project.length_seconds)
+  useLayoutEffect(() => {
+    const el = scroll.current!, was = length.current
+    length.current = project.length_seconds
+    if (was !== project.length_seconds && Math.abs(was * view.state.zoom - (el.clientWidth - head - 40)) < 40) showTime(0, project.length_seconds)
+  }, [project.length_seconds])
+
   // Opens the groups around what was chosen elsewhere, and shows its row.
   const chosen = useStudio(s => s.selection.layer)
   useEffect(() => {
@@ -150,7 +158,7 @@ export function Timeline() {
       <div ref={scroll} className="scroll" onScroll={look} onPointerDown={press} onDoubleClick={twice} onContextMenu={context}
         onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}
         onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); void bring([...e.dataTransfer.files], snapped(secondsAt(e.clientX), e.metaKey)); view.set({ line: null }) }}>
-        <div className="film" style={{ width: head + width + 260 }}>
+        <div className="film" style={{ width: head + width + 260, minWidth: '100%' }}>
           <div className="top">
             <Corner add={e => openMenu(e, addMenu(() => files.current?.click()), 'New track')} />
             <Ruler width={width} />
@@ -163,7 +171,7 @@ export function Timeline() {
           <Marks />
         </div>
       </div>
-      <input ref={files} type="file" hidden multiple accept="audio/*" onChange={e => { const chosen = [...e.target.files ?? []]; e.target.value = ''; void bring(chosen, studio.now()) }} />
+      <input ref={files} data-recordings type="file" hidden multiple accept="audio/*" onChange={e => { const chosen = [...e.target.files ?? []]; e.target.value = ''; void bring(chosen, studio.now()) }} />
     </div>
   )
 }

@@ -92,10 +92,10 @@ async function addSound(file: File) {
 // ----- Measuring -----
 
 const small = { wide: 96, high: 54 }
-function reader(video: HTMLVideoElement, wide: number, high: number): () => Uint8Array {
+function reader(video: HTMLVideoElement, wide: number, high: number): (from?: CanvasImageSource) => Uint8Array {
   const canvas = new OffscreenCanvas(wide, high), c = canvas.getContext('2d', { willReadFrequently: true })!
-  return () => {
-    c.drawImage(video, 0, 0, wide, high)
+  return (from = video) => {
+    c.drawImage(from, 0, 0, wide, high)
     const { data } = c.getImageData(0, 0, wide, high), out = new Uint8Array(wide * high)
     for (let i = 0; i < out.length; ++i) out[i] = (data[4 * i]! * 77 + data[4 * i + 1]! * 150 + data[4 * i + 2]! * 29) >> 8
     return out
@@ -112,8 +112,13 @@ async function measure(video: HTMLVideoElement, fps: number, mine: () => boolean
   work.set({ doing: 'Looking for cuts and movement', share: 0 })
   const read = reader(video, small.wide, small.high), all: Measured[] = []
   let before: Uint8Array | undefined
-  const take = (at: number) => {
-    const grey = read()
+  const take = (time: number) => {
+    // While it plays fast, the picture can already be a later one than the browser says, so its own time counts.
+    let frame: VideoFrame | undefined
+    try { frame = new VideoFrame(video) } catch { /* an older browser */ }
+    const at = frame ? frame.timestamp / 1e6 : time, grey = read(frame)
+    frame?.close()
+    if (at <= (all.at(-1)?.at ?? -1)) return
     all.push({ at, change: before ? difference(before, grey) : 0, light: light(grey) })
     before = grey
   }
@@ -121,7 +126,7 @@ async function measure(video: HTMLVideoElement, fps: number, mine: () => boolean
   // Playing fast is much quicker than jumping from frame to frame. Left out frames do no harm.
   await new Promise<void>(done => {
     const next = (_: number, { mediaTime }: { mediaTime: number }) => {
-      if (mediaTime > (all.at(-1)?.at ?? -1)) take(mediaTime)
+      take(mediaTime)
       work.set({ share: mediaTime / video.duration })
       if (video.ended || !mine()) done(); else video.requestVideoFrameCallback(next)
     }
@@ -150,7 +155,7 @@ function keep(signals: Signal[]): Op[] {
 // The frame that begins the new scene, between two pictures of which one is before and one after the cut.
 async function exactly(video: HTMLVideoElement, read: () => Uint8Array, cut: { from: number; to: number }, fps: number): Promise<number> {
   const half = 0.5 / fps
-  let a = Math.round(cut.from * fps), b = Math.round(cut.to * fps)
+  let a = Math.max(0, Math.round((cut.from - 0.08) * fps)), b = Math.min(Math.round(video.duration * fps) - 1, Math.round((cut.to + 0.25) * fps))
   await goTo(video, a / fps + half); const first = read()
   await goTo(video, b / fps + half); const second = read()
   while (b - a > 1) {

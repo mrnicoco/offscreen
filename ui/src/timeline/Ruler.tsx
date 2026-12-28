@@ -1,18 +1,22 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { type MenuItem, openMenu } from '../controls/menu.tsx'
+import { pull } from '../core/drag.ts'
 import { onFrame } from '../core/frame.ts'
 import { useStore } from '../core/store.ts'
 import { studio } from '../core/studio.ts'
-import type { Marker } from '../core/types.ts'
+import type { Comment, Marker } from '../core/types.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { useTempo } from '../core/useTempo.ts'
+import { showComment } from '../talk/side.ts'
 import { lines } from './draw.ts'
 import { dragLoop, scrub } from './hands.ts'
 import { head, ruler, secondsAt, table, view } from './view.ts'
 
-const none: Marker[] = []
+const none: Marker[] = [], noComments: Comment[] = []
 
 export function Ruler({ width }: { width: number }) {
   const { zoom, from, to, grid } = useStore(view, s => s), loop = useStudio(s => s.loop), markers = useStudio(s => s.project!.markers) ?? none, length = useStudio(s => s.project!.length_seconds), tempo = useTempo()
+  const comments = useStudio(s => s.project!.comments) ?? noComments, [naming, setNaming] = useState<string | null>(null)
   const musical = grid !== 'frame' && grid !== 'off', scenes = markers.filter(m => m.kind !== 'cue').sort((a, b) => a.at_seconds - b.at_seconds)
   // Numbers need room, so only some of the lines carry one.
   const strong = lines(tempo, grid, zoom, from / zoom, Math.min(length, to / zoom)).filter(l => l[1]), gap = strong.length > 1 ? (strong[1]![0] - strong[0]![0]) * zoom : 99, room = musical ? 34 : 66
@@ -28,13 +32,50 @@ export function Ruler({ width }: { width: number }) {
         {loop.to <= loop.from && <span className="hint">Drag here to loop a part</span>}
       </div>
       <div className="times" onPointerDown={e => { if (e.button === 0) { e.preventDefault(); scrub(e) } }}>
-        {scenes.map((m, i) => <span key={m.id} className="scene cut" style={{ left: m.at_seconds * zoom, width: ((scenes[i + 1]?.at_seconds ?? length) - m.at_seconds) * zoom }} onDoubleClick={() => studio.setLoop({ from: m.at_seconds, to: scenes[i + 1]?.at_seconds ?? length, on: true })}>{m.name || `Scene ${i + 1}`}</span>)}
-        {markers.filter(m => m.kind === 'cue').map(m => <button key={m.id} className="cue" style={{ left: m.at_seconds * zoom }} title={m.name || 'Cue'} aria-label={`Go to ${m.name || 'the cue'}`} onPointerDown={e => { e.stopPropagation(); studio.seek(m.at_seconds) }} />)}
+        {scenes.map((m, i) => {
+          const to = scenes[i + 1]?.at_seconds ?? length, name = m.name || `Scene ${i + 1}`
+          return <span key={m.id} className="scene" style={{ left: m.at_seconds * zoom, width: (to - m.at_seconds) * zoom }} title={`${name}. Double-click to loop it, right-click for more.`}
+            onDoubleClick={() => studio.setLoop({ from: m.at_seconds, to, on: true })} onContextMenu={e => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, markerMenu(m, name, setNaming, to)) }}>
+            {i > 0 && <i title="Drag to move the start of the scene" onPointerDown={e => { if (e.button === 0) dragMarker(e, m, name) }} />}
+            {naming === m.id ? <Naming marker={m} name={name} close={() => setNaming(null)} /> : <span className="cut">{name}</span>}
+          </span>
+        })}
+        {markers.filter(m => m.kind === 'cue').map(m => {
+          const name = m.name || 'Cue'
+          return <span key={m.id} className="point" style={{ left: m.at_seconds * zoom }}>
+            <button className="cue" title={`${name}. Drag to move it, right-click for more.`} aria-label={`Go to ${name}`} onPointerDown={e => { if (e.button === 0) dragMarker(e, m, name) }} onContextMenu={e => { e.preventDefault(); openMenu({ x: e.clientX, y: e.clientY }, markerMenu(m, name, setNaming)) }} />
+            {naming === m.id && <Naming marker={m} name={name} close={() => setNaming(null)} />}
+          </span>
+        })}
+        {comments.filter(c => !c.done).map(c => <button key={c.id} className="said" style={{ left: c.at_seconds * zoom }} title={c.text} aria-label={`Comment: ${c.text}`} onPointerDown={e => { e.stopPropagation(); studio.seek(c.at_seconds); showComment(c.id) }} />)}
         {numbered.map(([s]) => <span key={s} className="tick" style={{ left: Math.round(s * zoom) }}>{musical ? tempo.bar(tempo.beats(s) + 1e-6).bar : tempo.code(s)}</span>)}
       </div>
     </div>
   )
 }
+
+// Scenes and cues sit on frames of the film. A click goes there.
+function dragMarker(e: React.PointerEvent, m: Marker, name: string) {
+  e.stopPropagation(); e.preventDefault()
+  const gesture = studio.gesture(), { zoom } = view.state
+  pull(e, {
+    move: dx => { const to = Math.min(studio.state.project!.length_seconds, Math.max(0, table.tempo.frame(m.at_seconds + dx / zoom))); gesture.update([{ op: 'set', at: `markers/${m.id}/at_seconds`, value: Number(to.toFixed(5)) }]); studio.seek(to) },
+    end: moved => { if (moved) gesture.commit(`Moved ${name}`); else { gesture.cancel(); studio.seek(m.at_seconds) } },
+    cancel: () => gesture.cancel(),
+  })
+}
+const markerMenu = (m: Marker, name: string, rename: (id: string) => void, to?: number): MenuItem[] => [
+  { label: 'Rename', run: () => rename(m.id) },
+  ...(to === undefined ? [] : [{ label: 'Loop it', hint: 'double-click', run: () => studio.setLoop({ from: m.at_seconds, to, on: true }) }]),
+  { label: 'Move it to the playhead', run: () => studio.edit(`Moved ${name}`, [{ op: 'set', at: `markers/${m.id}/at_seconds`, value: Number(studio.now().toFixed(5)) }]) },
+  '-', { label: m.kind === 'cue' ? 'Delete' : 'Join it with the scene before', run: () => studio.edit(`Removed ${name}`, [{ op: 'remove', at: `markers/${m.id}` }]) },
+]
+function Naming({ marker, name, close }: { marker: Marker; name: string; close: () => void }) {
+  const finish = (text: string) => { close(); if (text.trim() && text.trim() !== name) studio.edit(`Renamed ${name} to ${text.trim()}`, [{ op: 'set', at: `markers/${marker.id}/name`, value: text.trim() }]) }
+  return <input className="naming" autoFocus defaultValue={name} aria-label="Name" onFocus={e => e.currentTarget.select()} onPointerDown={e => e.stopPropagation()} onBlur={e => finish(e.currentTarget.value)}
+    onKeyDown={e => { if (e.key === 'Enter') finish(e.currentTarget.value); if (e.key === 'Escape') close() }} />
+}
+
 // How many bars there are between two lines.
 const strongStep = (strong: [number, boolean][], tempo: { bar(b: number): { bar: number }; beats(s: number): number }) =>
   strong.length < 2 ? 1 : tempo.bar(tempo.beats(strong[1]![0]) + 1e-6).bar - tempo.bar(tempo.beats(strong[0]![0]) + 1e-6).bar

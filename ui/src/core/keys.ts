@@ -22,7 +22,7 @@ export function nameOfKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'c
 }
 
 // How a shortcut is shown to people.
-export const written = (name: string) => name.split('+').map(part => ({
+export const written = (name: string) => name.split(/\+(?!$)/).map(part => ({
   mod: mac ? '⌘' : 'Ctrl', alt: mac ? '⌥' : 'Alt', shift: '⇧', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Enter: '↵', Escape: 'Esc',
 }[part] ?? (part.length === 1 ? part.toUpperCase() : part))).join(mac ? '' : ' ')
 
