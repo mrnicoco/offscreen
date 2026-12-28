@@ -8,6 +8,7 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include "awake.h"
 #include "net.h"
 #include "platform.h"
 #include "scan.h"
@@ -47,11 +48,13 @@ class Carrier {
 class Host {
  public:
   // `status` gets a line for the person each time the connection changes, and `searching` one about the search for
-  // plugins, with how far it is from 0 to 1. At the end that is 1.
-  Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching);
+  // plugins, with how far it is from 0 to 1. At the end that is 1. `awake` is in awake.h.
+  Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching,
+    std::function<void(const std::string&, bool)> awake = {});
   ~Host();
   void connect(const std::string& server);        // logs in if needed, and connects again whenever the line is cut
   void scan();                                    // looks for new plugins
+  Awake& awake() { return awake_; }
   Json plugins() const { return library_.list(); }
 
  private:
@@ -88,6 +91,7 @@ class Host {
   Progress progress_ {};                          // of the search
   Library library_;
   Settings settings_;
+  Awake awake_;
   Link link_;
   std::map<std::string, std::unique_ptr<Layer>> layers_;
   std::set<std::string> coming_;                  // files on their way

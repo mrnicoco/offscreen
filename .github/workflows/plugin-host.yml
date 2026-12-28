@@ -65,6 +65,12 @@ jobs:
           ./plugin-host/tests/picture.ps1 "$pwd/tour/search-over.png"
           if ($p.HasExited) { throw 'the program ended' }
           Stop-Process $p
+      - name: Keep the PC awake
+        timeout-minutes: 3
+        env:
+          OFFSCREEN_PLUGINS_DATA: ${{ github.workspace }}/awake
+          OFFSCREEN_PLUGINS_PATH: ${{ github.workspace }}/build/plugins
+        run: ./plugin-host/tests/awake.ps1 build/Release/offscreen-plugins.exe "$pwd/tour"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

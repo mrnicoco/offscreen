@@ -169,6 +169,8 @@ std::string randomBytes(size_t count) {
 }
 std::string sealed(const std::string& s) { return s; }
 std::string unsealed(const std::string& s) { return s; }
+Power power() { return {}; }
+bool keepAwake(bool) { return true; }
 void openInBrowser(const std::string& url) { std::printf("open %s\n", url.c_str()), std::fflush(stdout); }
 std::vector<std::string> arguments(int argc, char** argv) { return { argv + 1, argv + argc }; }
 
