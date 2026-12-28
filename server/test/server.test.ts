@@ -7,8 +7,10 @@ import { after, before, test } from 'node:test'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { WebSocket } from 'ws'
 import { apply, isObj, type Obj, type Op, read } from '../src/address.ts'
+import { Disk } from '../src/disk.ts'
 import { Meter } from '../src/loudness.ts'
 import { serve } from '../src/main.ts'
+import { Native } from '../src/native.ts'
 import { Projects } from '../src/projects.ts'
 
 const engine = process.env.OFFSCREEN_ENGINE ?? join(import.meta.dirname, '../../build/offscreen')
@@ -54,7 +56,7 @@ test('every operation can be taken back', async () => {
 })
 
 test('edits are kept, undone one by one, and survive a crash', async () => {
-  const projects = new Projects(join(folder, 'kept'), engine)
+  const disk = new Disk(join(folder, 'kept')), projects = new Projects(disk, new Native(engine, disk))
   const p = await projects.create('film', await example('patterns'))
   await p.edit('You', 'Louder bass', [{ op: 'set', at: 'bass/level_db', value: -6 }])
   await p.edit('Claude', 'An echo', [{ op: 'add', to: 'bass/inserts', item: { type: 'echo', time_s: 0.2 } }])
@@ -76,9 +78,9 @@ test('edits are kept, undone one by one, and survive a crash', async () => {
 
   // The history was written, but the project was not, and the next line was cut.
   const lost = { n: last + 1, at: '', by: 'You', label: 'Lost', ops: [{ op: 'set', at: 'bass/pan', value: -1 }], back: [] }
-  await appendFile(join(p.folder, 'history.jsonl'), JSON.stringify(lost) + '\n{"n": 28, "a')
+  await appendFile(join(disk.folder(p.id), 'history.jsonl'), JSON.stringify(lost) + '\n{"n": 28, "a')
   projects.close()
-  const again = new Projects(join(folder, 'kept'), engine), q = await again.get('film')
+  const again = new Projects(disk, new Native(engine, disk)), q = await again.get('film')
   assert.equal(read(q.data, 'bass/pan'), -1)
   await q.restore('You', 3)
   assert.equal(read(q.data, 'bass/level_db'), -6)
@@ -200,6 +202,24 @@ test('a browser hears the project and the edits of others', async () => {
   send({ do: 'seek', seconds: 17.5 })
   await until(() => told.some(m => m.type === 'ended'))
   socket.close()
+})
+
+test('files arrive whole or in parts, and are read from anywhere', async () => {
+  const cookie = await login(), at = `${server.url}/api/projects/beat/film/scene.mp4`, film = new Uint8Array(randomBytes(300_000))
+  const put = (path: string, body: Uint8Array<ArrayBuffer>) => fetch(path, { method: 'PUT', headers: { cookie }, body })
+  assert.equal((await fetch(at, { method: 'PUT', body: film })).status, 401)
+  const first = await put(`${at}?from=0&size=300000`, film.subarray(0, 100_000))
+  assert.deepEqual([first.status, await first.json()], [202, { file: 'film/scene.mp4', size: 100_000, whole: false }])
+  assert.equal((await fetch(`${server.url}/files/beat/film/scene.mp4`, { headers: { cookie } })).status, 404)  // not before it is complete
+  assert.equal((await put(`${at}?from=200000&size=300000`, film.subarray(200_000))).status, 409)
+  assert.deepEqual(await (await fetch(at, { headers: { cookie } })).json(), { file: 'film/scene.mp4', size: 100_000, whole: false })
+  assert.equal((await put(`${at}?from=100000&size=300000`, film.subarray(100_000))).status, 201)
+  assert.equal((await put(at, film)).status, 400)  // a file is never replaced
+  const part = await fetch(`${server.url}/files/beat/film/scene.mp4`, { headers: { cookie, range: 'bytes=99990-100009' } })
+  assert.equal(part.headers.get('content-range'), 'bytes 99990-100009/300000')
+  assert.ok(Buffer.from(await part.arrayBuffer()).equals(film.subarray(99_990, 100_010)))
+  assert.equal((await put(`${server.url}/api/projects/beat/film/page.html`, film)).status, 400)
+  assert.equal((await put(`${server.url}/api/projects/beat/film/..%2F..%2Fx.mp4`, film)).status, 400)
 })
 
 test('loudness follows the standard', () => {  // EBU Tech 3341: a 1 kHz tone at -23 dB on both sides is -23 LUFS

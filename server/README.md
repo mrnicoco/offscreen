@@ -63,11 +63,19 @@ All of it needs the login cookie, except on a server without a password.
 | `GET /api/projects/<id>` | The project and its last 200 edits |
 | `GET /api/catalogue` | Every source, effect and modulator with its settings |
 | `GET`, `POST /api/projects/<id>/midi` | Export, or import (`?name=&at=<seconds>&own_tempo=1`) |
-| `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems}`, all optional |
-| `PUT /api/projects/<id>/recordings/<name>.wav` | Add a recording, which the project then calls `recordings/<name>.wav` |
+| `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems}`, all optional. It answers with its address and measurements |
+| `PUT /api/projects/<id>/recordings/<name>.wav`, `.../film/<name>.mp4` | Add a recording or a film (also MOV or WebM), which the project then calls `recordings/<name>.wav` |
+| `GET` at the same address | Whether it has arrived: `{size, whole}` |
+| `GET /files/<id>/<folder>/<name>` | Read a file of `recordings`, `film`, `renders`, `baked` or `plugins`. Players can jump in it |
 | `WS /live?project=<id>` | Play, edit and hear. The messages are described in `src/live.ts` |
 
+A large file goes in parts, one after the other: `PUT ...?from=<bytes already sent>&size=<bytes of the whole file>`. Every part but the last has the same size, from 5 to 90 MB. After a cut, ask how much has arrived and go on from there.
+
 `try` in the live connection is for a knob that is being turned: you hear it at once and nothing is kept. Send `edit` when the knob is released.
+
+## How it is built
+
+`src/app.ts` answers the requests and knows nothing about the machine. What it needs from the machine is described in `src/store.ts`: a `Store` that keeps projects and files, and a `Sound` that runs the engine. On a computer these are `disk.ts` and `native.ts`, and `main.ts` puts them together.
 
 ## Tests
 
