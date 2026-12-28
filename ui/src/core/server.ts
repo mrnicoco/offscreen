@@ -25,21 +25,30 @@ export type LinkEvents = PlayerEvents & {
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
   baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
-  computer(online: boolean, searching: boolean, scan: Scan | null, name?: string, plugins?: Plugin[]): void  // whether the studio PC is there, and what it has, if the server knows it by now
+  computer(online: boolean, searching: boolean, scan: Scan | null, name?: string, plugins?: Plugin[], shows?: boolean): void  // whether the studio PC is there, and what it has, if the server knows it by now
   scanning(scan: Scan): void
   described(plugin: string, from: number, parameters: Parameter[]): void
   window(at: string, open: boolean): void
   changed(path: string, at: string, moved: Record<string, number>): void  // somebody turns a knob in the window of a plugin
   piece(head: Piece, sound: Float32Array | undefined): void
+  picture(head: Picture, files: Uint8Array<ArrayBuffer>): void  // of the window of a plugin
   trouble(message: string, path?: string): void
   lost(): void
 }
 export type Scan = { done: number; of: number; name: string }  // files that a search for plugins opens. `name` is the present one
 export type Piece = { path: string; ref: number | null; from: number; frames: number }
+// What changed in a window. The files of the parts follow each other. `whole` starts afresh, and otherwise the numbers have no gap.
+export type Area = { id: number; x: number; y: number; wide: number; high: number }
+export type Picture = { at: string; n: number; whole: boolean; panes: Area[]; parts: (Area & { size: number })[] }
+// What the person does there, in the pixels of the studio PC. `keys` are held: 1 for Shift, 2 for Control, 4 for Alt.
+export type HandEvent = { do: 'move'; x: number; y: number; keys: number } | { do: 'down'; x: number; y: number; button: number; keys: number } | { do: 'up'; button: number }
+  | { do: 'wheel'; x: number; y: number; across: number; down: number; keys: number } | { do: 'key'; key: string; keys: number }
+export type Hand = { seen?: number; whole?: boolean; over?: boolean; events?: HandEvent[] }
 // What server/src/plugins.ts does for a page.
 export type Wish = { do: 'window'; at: string; open: boolean } | { do: 'render'; path: string; from: number; to: number } | { do: 'describe'; plugin: string } | { do: 'scan' }
 export type Link = {
   ask(ref: number, wish: Wish): void
+  hand(at: string, hand: Hand): void
   edit(ref: number, label: string, ops: Op[]): void
   undo(ref: number, edit: number): void
   restore(ref: number, edit: number): void
@@ -70,7 +79,7 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
       case 'baking': return events.baking(m.key, m.done)
-      case 'plugins': return events.computer(m.online === true, m.searching === true, m.scan ?? null, m.computer, m.plugins)
+      case 'plugins': return events.computer(m.online === true, m.searching === true, m.scan ?? null, m.computer, m.plugins, m.shows)
       case 'scanning': return events.scanning({ done: m.done, of: m.of, name: m.name })
       case 'described': return events.described(m.plugin, m.from, m.parameters)
       case 'window': return events.window(m.at, m.open)
@@ -92,6 +101,8 @@ export function connect(id: string, events: LinkEvents): Link {
   socket.onclose = () => { quiet(); stream?.player.close(); if (!closed) events.lost() }
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') {
+      const mark = new DataView(data)
+      if (mark.getUint32(0, true) === 0xffffffff) { const start = 8 + mark.getUint32(4, true); return events.picture(JSON.parse(new TextDecoder().decode(new Uint8Array(data, 8, start - 8))), new Uint8Array(data, start)) }
       if (stream) return stream.hear(data)
       const size = new DataView(data).getUint32(0, true), sound = data.slice(4 + size)
       return events.piece(JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, size))), sound.byteLength ? new Float32Array(sound) : undefined)
@@ -103,6 +114,7 @@ export function connect(id: string, events: LinkEvents): Link {
   }
   return {
     ask: (ref, wish) => send({ ...wish, ref }),
+    hand: (at, hand) => send({ do: 'hand', at, ...hand }),
     edit: (ref, label, ops) => send({ do: 'edit', ref, label, ops }),
     undo: (ref, edit) => send({ do: 'undo', ref, edit }),
     restore: (ref, edit) => send({ do: 'restore', ref, edit }),

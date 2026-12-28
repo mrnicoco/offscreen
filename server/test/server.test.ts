@@ -275,7 +275,10 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   type Heard = { said: any[]; next(type: string, fits?: (m: any) => unknown): Promise<any>; send(m: object): void; piece(b: Buffer): void; ping(): void; close(): void }
   const open = async (path: string, headers: Record<string, string>): Promise<Heard> => {
     const socket = new WebSocket(at(path), { headers }), said: any[] = []
-    socket.on('message', (d, isBinary) => { if (!isBinary && String(d) !== 'pong') said.push(JSON.parse(String(d))) })
+    socket.on('message', (d: Buffer, isBinary) => {
+      if (isBinary && d.readUInt32LE(0) === 0xffffffff) { const n = 8 + d.readUInt32LE(4); return void said.push({ ...JSON.parse(String(d.subarray(8, n))), files: String(d.subarray(n)) }) }
+      if (!isBinary && String(d) !== 'pong') said.push(JSON.parse(String(d)))
+    })
     await new Promise((done, fail) => { socket.once('open', done); socket.once('error', fail) })
     return {
       said, send: m => socket.send(JSON.stringify(m)), piece: b => socket.send(b), ping: () => socket.send('ping'), close: () => socket.close(),
@@ -309,7 +312,7 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   page.send({ do: 'plugins' })  // a page that opens now sees it too
   assert.deepEqual((await page.next('plugins', m => m.scan)).scan, { done: 11, of: 87, name: 'Surge XT' })
   pc.send({ type: 'ready', computer: 'STUDIO', plugins })
-  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', searching: false, plugins })
+  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', shows: false, searching: false, plugins })
   pc.send({ type: 'baking', layer, project: 'window', key: job.key, done: 0.5 })
   assert.deepEqual(await page.next('baking'), { type: 'baking', path: 'strings/source', key: job.key, done: 0.5 })
   const bring = async (name: string) => {
@@ -340,6 +343,16 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   pc.send({ ...changed, moved: {}, holding: false, state })  // back where it was
   assert.deepEqual([(await pc.next('job', m => m.again)).key], [second.key])
   await bring(second.key)
+
+  // The picture of the window reaches the page, and the hand of the page the computer.
+  const shown = Buffer.from(JSON.stringify({ type: 'picture', layer, at: 'strings/source/synth', n: 1, whole: true, panes: [{ id: 5, x: 0, y: 0, wide: 9, high: 9 }], parts: [] })), length = Buffer.alloc(4)
+  length.writeUInt32LE(shown.length)
+  pc.piece(Buffer.concat([length, shown, Buffer.from('file')]))
+  const picture = await page.next('picture')
+  assert.deepEqual([picture.at, picture.layer, picture.files], ['strings/source/synth', undefined, 'file'])
+  const events = [{ do: 'down', x: 4, y: 5, button: 0, keys: 1 }, { do: 'up', button: 0 }]
+  page.send({ do: 'hand', at: 'strings/source/synth', seen: 1, events })
+  assert.deepEqual(await pc.next('hand'), { do: 'hand', layer, at: 'strings/source/synth', seen: 1, events })
 
   page.send({ do: 'render', path: 'strings/source', ref: 4, from: 48000, to: 96000 })
   assert.deepEqual(await pc.next('render'), { do: 'render', layer, ref: 4, from: 48000, to: 96000 })

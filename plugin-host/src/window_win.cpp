@@ -10,15 +10,13 @@ using namespace Steinberg;
 
 namespace {
 
-constexpr const wchar_t* kClass = L"OffscreenPlugin";
-
 class WinWindow : public Window, public U::ImplementsNonDestroyable<U::Directly<IPlugFrame>> {
  public:
   WinWindow(Plugin& plugin, const std::string& title, std::function<void()> closed, std::function<void()> left) : closed_(std::move(closed)), left_(std::move(left)), view_(plugin.view()) {
     if (!view_ || view_->isPlatformTypeSupported(kPlatformTypeHWND) != kResultTrue) throw Error(plugin.name() + " has no window");
     static bool known = [] {
       WNDCLASSW c {};
-      c.lpfnWndProc = heard, c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = kClass;
+      c.lpfnWndProc = heard, c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = kPluginWindow;
       c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.hbrBackground = HBRUSH(GetStockObject(BLACK_BRUSH));
       return RegisterClassW(&c) != 0;
     }();
@@ -26,7 +24,7 @@ class WinWindow : public Window, public U::ImplementsNonDestroyable<U::Directly<
     view_->setFrame(this);
     bool sizes = view_->canResize() == kResultTrue;
     style_ = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | (sizes ? WS_THICKFRAME | WS_MAXIMIZEBOX : 0);
-    window_ = CreateWindowExW(0, kClass, wide(title).c_str(), style_, CW_USEDEFAULT, CW_USEDEFAULT, 640, 480, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    window_ = CreateWindowExW(0, kPluginWindow, wide(title).c_str(), style_, CW_USEDEFAULT, CW_USEDEFAULT, 640, 480, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!window_) throw Error("Windows did not open a window");
     SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     scale();
@@ -46,6 +44,8 @@ class WinWindow : public Window, public U::ImplementsNonDestroyable<U::Directly<
     SetWindowPos(window_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     SetForegroundWindow(window_);
   }
+
+  std::shared_ptr<Screen> screen() override { return screenOf(window_); }
 
   tresult PLUGIN_API resizeView(IPlugView* view, ViewRect* r) override {
     if (!r || view != view_) return kInvalidArgument;

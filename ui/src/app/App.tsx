@@ -15,6 +15,7 @@ import { flip } from '../sound/edits.ts'
 import type { Obj } from '../sound/types.ts'
 import { writeComment } from '../talk/side.ts'
 import { SidePanel } from '../talk/SidePanel.tsx'
+import { PluginWindow } from '../window/PluginWindow.tsx'
 import { Timeline } from '../timeline/Timeline.tsx'
 import { lower } from './panels.tsx'
 import { calls } from './calls.ts'
@@ -92,6 +93,7 @@ function Studio() {
         </section>
       </main>
       <SidePanel />
+      <PluginWindow />
       <Windows />
     </div>
   )

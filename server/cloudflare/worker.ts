@@ -124,7 +124,7 @@ export class Studio extends DurableObject<Env> {
     try { w = wish.parse(JSON.parse(String(data))) } catch { return say({ type: 'mistake', message: 'this message was not understood' }) }
     try {
       const p = this.#follow(await (await this.#open(url)).projects.get(project))
-      if (isWish(w)) { await this.#plugins!.asked(p, w, socket); say({ type: 'done', ref: w.ref }) }
+      if (isWish(w)) { await this.#plugins!.asked(p, w, socket); if (w.do !== 'hand') say({ type: 'done', ref: w.ref }) }
       else say({ type: 'done', ref: w.ref, edit: (await carryOut(p, 'You', w)).n })
     }
     catch (e) {

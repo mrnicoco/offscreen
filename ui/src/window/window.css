@@ -1,0 +1,8 @@
+/* The window of a plugin of the studio PC. */
+.plugin-window { position: fixed; z-index: 20; left: 50%; top: 50%; border-radius: 8px; background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 18px 60px #0006; }
+.plugin-window > header { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 6px 0 12px; cursor: grab; touch-action: none; }
+.plugin-window .waits { padding: 32px 40px; }
+.plugin-window .live { position: relative; min-width: 200px; min-height: 60px; border-radius: 0 0 8px 8px; outline: none; touch-action: none; cursor: default; }
+.plugin-window .sheet { position: absolute; }
+.plugin-window .sheet[data-beside] { box-shadow: 0 0 0 1px #0008, 0 6px 20px #0006; }
+.plugin-window canvas { display: block; width: 100%; height: 100%; }

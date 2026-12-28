@@ -3,7 +3,7 @@ import { apply, untouched } from '../../../server/src/address.ts'
 import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
 import { startOf } from '../sound/clock.ts'
-import { type Bake, connect, type Link, readCatalogue, type Scan } from './server.ts'
+import { type Bake, connect, type Hand, type Link, type Picture, readCatalogue, type Scan } from './server.ts'
 import type { Catalogue, Edit, Obj, Op, Parameter, Plugin, Project } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
@@ -28,6 +28,7 @@ export type State = {
   baking: { [key: string]: number }         // how far a recording is, from 0 to 1
   computer: boolean | null                  // whether the studio PC is there, once it is known
   computerName: string
+  shows: boolean                            // whether it can show the windows of plugins here
   plugins: Plugin[]                         // what it has
   searching: boolean                        // and whether it still looks for more
   scan: Scan | null                         // how far that is
@@ -44,7 +45,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', shows: false, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
 }
 
 export class Studio {
@@ -122,9 +123,9 @@ export class Studio {
       mistake: (message: string, ref?: number) => { const at = this.#wishes.get(ref ?? 0); if (at) this.#set({ opening: this.state.opening.filter(w => w !== at) }); this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
-      computer: (computer, searching, scan, computerName = this.state.computerName, plugins = this.state.plugins) => {
+      computer: (computer, searching, scan, computerName = this.state.computerName, plugins = this.state.plugins, shows = this.state.shows) => {
         if (!computer) this.#described.clear()
-        this.#set({ computer, searching, scan, computerName, plugins, ...(computer ? {} : { computerName: '', plugins: [], windows: [], opening: [], baking: {} }) })
+        this.#set({ computer, searching, scan, shows, computerName, plugins, ...(computer ? {} : { computerName: '', plugins: [], shows: false, windows: [], opening: [], baking: {} }) })
       },
       scanning: scan => this.#set({ scan, searching: true }),
       described: (plugin, from, parameters) => {
@@ -134,6 +135,7 @@ export class Studio {
       window: (at, open) => this.#set({ opening: this.state.opening.filter(w => w !== at), windows: [...this.state.windows.filter(w => w !== at), ...(open ? [at] : [])] }),
       changed: (path, at, moved) => { this.#set({ moved: { ...this.state.moved, [at]: { ...this.state.moved[at], ...moved } } }); this.#preview(path) },
       piece: (head, sound) => { if (this.#previews.get(head.path)?.ref === head.ref) this.#player?.piece?.(head.path, head.from, head.frames, sound) },
+      picture: (head, files) => this.pictures?.(head, files),
       trouble: (message, path) => { this.#set({ opening: this.state.opening.filter(w => !path || !w.startsWith(`${path}/`)) }); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       lost: () => {
         if (!mine()) return
@@ -267,6 +269,10 @@ export class Studio {
     this.#wishes.set(++this.#ref, at)
     this.#link?.ask(this.#ref, { do: 'window', at, open })
   }
+
+  // Takes the pictures of the window that this page shows.
+  pictures: ((head: Picture, files: Uint8Array<ArrayBuffer>) => void) | undefined
+  hand(at: string, hand: Hand) { this.#link?.hand(at, hand) }
 
   // ----- looking -----
 

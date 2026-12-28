@@ -5,12 +5,18 @@
 //   {"do": "job", "id", "layer", "job", "paths": [a path for each plugin], "states": [a file or ""], "input": a file or ""}
 //   {"do": "render", "id", "from", "to"}      in samples. Goes on from the last one if it fits, without a new start
 //   {"do": "window", "index", "open"}
+//   {"do": "hand", "index", "seen", "whole", "over", "events"}
+//       from somebody who looks at the window elsewhere: the last picture that arrived there, and what they did since (screen.h).
+//       `whole` asks for all of it again, and `over` ends it, as 15 seconds without a word do
 // It says:
 //   {"type": "loaded", "id"}
 //   {"type": "piece", "id", "from", "frames", "end"}    and the sound: 32-bit float stereo, or nothing if it is silent
 //   {"type": "changed", "id", "index", "moved": {"<parameter>": value}, "holding"}
 //       and the new settings as a .vstpreset file, unless a knob is still held. What it renders from now on has the change
 //   {"type": "window", "index", "open"}
+//   {"type": "picture", "index", "n", "whole", "panes": [{"id", "x", "y", "wide", "high"}], "parts": [{"id", "x", "y", "wide", "high", "size"}]}
+//       what changed in the window, and in its menus and dialogs, whose places are counted from its corner. The pictures of the
+//       parts follow each other in the bytes. No more than three are on their way at once
 //   {"type": "problem", "id", "message"}
 #include <algorithm>
 #include <chrono>
@@ -23,6 +29,7 @@
 #include "commands.h"
 #include "platform.h"
 #include "player.h"
+#include "remote.h"
 #include "sha256.h"
 #include "window.h"
 
@@ -68,6 +75,10 @@ class Worker {
         m.bytes.resize(getSize(head + 4));
         if (!all(j.data(), j.size()) || !all(m.bytes.data(), m.bytes.size())) break;
         m.json = Json::parse(j);
+        if (m.json.value("do", "") == "hand") {   // at once, whatever the plugins do
+          try { remote_.hand(m.json); } catch (const Json::exception&) { /* nonsense moves nothing */ }
+          continue;
+        }
         { std::lock_guard guard(lock_); inbox_.push_back(std::move(m)); }
         loop_->wake();
       }
@@ -136,14 +147,20 @@ class Worker {
       if (j.at("id") == id_) wishes_.push_back({ j.at("from"), j.at("to") });
       return;
     }
+    if (what == "rested") {                // somebody who looks from elsewhere never goes to another window
+      auto index = j.at("index").get<size_t>();
+      if (index < slots_.size()) slots_[index].left = true, again_ = true;
+      return;
+    }
     if (what == "window") {
       auto index = j.at("index").get<size_t>();
       if (index >= slots_.size() || !slots_[index].plugin) throw Error("this plugin is not loaded");
       auto& slot = slots_[index];
       if (!j.at("open").get<bool>()) return close(slot, index);
-      if (slot.window) return slot.window->bringForward();
+      if (slot.window) return slot.window->bringForward(), say({ { "type", "window" }, { "index", index }, { "open", true } });
       slot.window = openWindow(*slot.plugin, slot.plugin->name() + " - " + layer_, [this, index] { slots_[index].closing = true; loop_->wake(); },
                                [this, index] { slots_[index].left = true; loop_->wake(); });
+      remote_.offer(index, slot.window->screen());
       slot.quietUntil = Clock::now() + std::chrono::milliseconds(500);
       say({ { "type", "window" }, { "index", index }, { "open", true } });
     }
@@ -152,6 +169,7 @@ class Worker {
   void close(Slot& slot, size_t index) {
     slot.closing = false;
     if (!slot.window) return;
+    remote_.withdraw(index);
     slot.window = nullptr;
     say({ { "type", "window" }, { "index", index }, { "open", false } });
   }
@@ -168,7 +186,7 @@ class Worker {
       bool same = known != old.end() && size_t(known - old.begin()) == i;
       if (known != old.end()) slots_.push_back(std::move(*known)), known->plugin = nullptr;
       else slots_.emplace_back();
-      if (!same) slots_[i].window = nullptr;   // its window would answer for another place in the chain
+      if (!same && slots_[i].window) remote_.withdraw(size_t(known - old.begin())), slots_[i].window = nullptr;   // its window would answer for another place in the chain
     }
     for (size_t i = 0; i < old.size(); ++i) if (old[i].window) close(old[i], i);
     old.clear();
@@ -304,6 +322,10 @@ class Worker {
   int id_ = 0;
   bool fresh_ = true, inside_ = false, again_ = false, delivered_ = true;
   Clock::time_point lastChange_ {};
+  Remote remote_ { [](Message m) { say(m.json, std::move(m.bytes)); }, [this](size_t index) {
+    { std::lock_guard guard(lock_); inbox_.push_back({ { { "do", "rested" }, { "index", index } }, {} }); }
+    loop_->wake();
+  } };
 
   std::mutex lock_;                        // for what the threads share
   std::condition_variable go_;

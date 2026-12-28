@@ -12,6 +12,7 @@ A **layer** is any text that names one place where plugins play. The server choo
 | `{"do": "render", layer, ref, from, to}` | Send this part now. Ask from the playhead after a change, and before `bake` |
 | `{"do": "bake", layer, after}` | Play the whole job, and put the file into the project under the key. If it is still on the PC, it is only sent. `after` waits for that many seconds, so that a row of changes makes one bake |
 | `{"do": "window", layer, index, open}` | Open or close the window of a plugin. `index` is its place in the `chain` of the job |
+| `{"do": "hand", layer, at, seen, whole, over, events}` | Somebody looks at an open window from elsewhere. See "A window on another computer" |
 | `{"do": "describe", plugin}` | List the parameters of a plugin |
 | `{"do": "list"}` | Send the list of plugins again |
 | `{"do": "scan"}` | Look for new plugins |
@@ -21,8 +22,8 @@ A **layer** is any text that names one place where plugins play. The server choo
 
 | | |
 | --- | --- |
-| `{"type": "hello", protocol, computer, plugins}` | First, on each connection. Nothing asked before it is remembered, except jobs |
-| `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over |
+| `{"type": "hello", protocol, shows, computer, plugins}` | First, on each connection. Nothing asked before it is remembered, except jobs |
+| `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over. `shows` is true if the program knows `hand` |
 | `{"type": "scanning", done, of, name}` | Before each file that a search opens: how many are done, of how many, and its name. The name is empty at the end |
 | `{"type": "described", plugin, from, of, parameters}` | Up to 500 at once: `id`, `name`, `initial`, `value`, and if known `unit`, `group`, `steps`, and `reads`, how evenly spaced values are written |
 | `{"type": "baking", layer, project, key, done}` | From 0 to 1, about twice a second |
@@ -40,6 +41,23 @@ Pieces of a `render` are binary: the size of the JSON as a 32-bit little-endian 
 While a knob is held, `changed` comes about six times a second with `"holding": true` and without a `state`. Ask for `render` again to hear it. A `render` always plays the plugin as it is now.
 
 Once it is released, `state` names a new file that is already in the project. The same happens after a preset is chosen, at the latest when the person goes to another window. The server makes one edit out of it: the new state, and the moved parameters that the project sets to a fixed number. The next job then has another key. If it has the same one, the server sends it with `again`.
+
+## A window on another computer
+
+A page sends `hand` while it shows the window: at once with `whole`, then for each group of events and each picture that arrived, and at least every five seconds. After 15 seconds of silence, or with `over`, the pictures stop. The window stays above the others meanwhile.
+
+The program answers in the binary form, with `{"type": "picture", layer, at, n, whole, panes, parts}`. The first of the `panes` is the window, and the others are menus and dialogs of the plugin, each with `id`, `x`, `y`, `wide` and `high`, in pixels from the corner of the window. `parts` are the places that changed, each with the `size` of its JPEG file. The files follow each other. `n` grows by one, and a page that misses one asks for `whole` again. No more than three pictures are on their way before `seen` names the last that arrived, so a slow line gets fewer. There are up to 16 in a second, 4 when nobody touched anything for 20 seconds, and none when nothing changes.
+
+| Event | |
+| --- | --- |
+| `{"do": "move", x, y, keys}` | `keys` are held: 1 for Shift, 2 for Control, 4 for Alt |
+| `{"do": "down", x, y, button, keys}`, `{"do": "up", button}` | 0 left, 1 middle, 2 right. Without a word for three seconds, everything is let go |
+| `{"do": "wheel", x, y, across, down, keys}` | In notches |
+| `{"do": "key", key, keys}` | A letter, or a name as browsers use it, such as `Enter` |
+
+The program moves the real mouse of the PC, because many plugins ask Windows for it. It only presses where a window of this plugin is, and only types while one is in front. The PC must be unlocked.
+
+Cloudflare counts 20 messages to the server as one request. With a hand that never rests, about 40 messages arrive in a second, or 7,000 requests in an hour, of the 100,000 that are free each day.
 
 ## Files
 

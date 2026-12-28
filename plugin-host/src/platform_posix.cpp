@@ -106,11 +106,46 @@ size_t pipeRead(char* to, size_t most) { auto n = read(in, to, most); return n >
 
 std::unique_ptr<Loop> makeLoop() { return std::make_unique<PosixLoop>(); }
 
+// A window that nobody sees: a grey area, a white square where the mouse is, and a menu as long as the right button is held.
+struct NoScreen : Screen {
+  void begin() override {}
+  void end() override {}
+  void release() override { menu = false; }
+  static Pane pane(int64_t id, Area at, uint32_t colour) { return { id, at, std::vector<uint32_t>(size_t(at.wide * at.high), colour) }; }
+  std::vector<Pane> look() override {
+    std::vector<Pane> out { pane(1, { 0, 0, 300, 200 }, 0x707070) };
+    for (int i = 0; i < 400; ++i)
+      if (int px = x + i % 20, py = y + i / 20; px >= 0 && px < 300 && py >= 0 && py < 200) out[0].pixels[size_t(py * 300 + px)] = 0xFFFFFF;
+    if (menu) out.push_back(pane(2, { 250, 150, 120, 90 }, 0x2060C0));
+    return out;
+  }
+  std::string picture(const Pane& p, const Area& a) override {  // a BMP file
+    size_t row = size_t(a.wide * 3 + 3) / 4 * 4;
+    std::string f = "BM";
+    putSize(f, 54 + row * size_t(a.high)), putSize(f, 0), putSize(f, 54), putSize(f, 40), putSize(f, size_t(a.wide)), putSize(f, size_t(a.high)), putSize(f, 1 | 24 << 16);
+    f.resize(54);
+    for (int r = a.high; r-- > 0; f.resize((f.size() - 54 + row - 1) / row * row + 54))
+      for (int c = 0; c < a.wide; ++c) {
+        auto v = p.pixels[size_t((a.y + r) * p.at.wide + a.x + c)];
+        f += char(v), f += char(v >> 8), f += char(v >> 16);
+      }
+    return f;
+  }
+  void act(const Json& e) override {
+    if (e.contains("x")) x = e["x"].get<int>(), y = e["y"].get<int>();
+    if (e.value("button", 0) == 2) menu = e["do"] == "down";
+    if (e["do"] == "key") x = y = 0;
+  }
+  int x = 0, y = 0;
+  bool menu = false;
+};
+
 // Only lets the tests go through the same steps. No window is shown. To open it again counts as leaving it.
 struct NoWindow : Window {
   NoWindow(Steinberg::IPtr<Steinberg::IPlugView> v, std::function<void()> l) : view(std::move(v)), left(std::move(l)) { view->attached(nullptr, Steinberg::kPlatformTypeX11EmbedWindowID); }
   ~NoWindow() override { view->removed(); }
   void bringForward() override { view->onFocus(false), left(); }
+  std::shared_ptr<Screen> screen() override { return std::make_shared<NoScreen>(); }
   Steinberg::IPtr<Steinberg::IPlugView> view;
   std::function<void()> left;
 };
