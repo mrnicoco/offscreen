@@ -191,7 +191,9 @@ test('Claude reads the parameters of a plugin and sees its window, without a pag
   })
   await new Promise(done => pc.once('open', done))
   tell({ type: 'hello', protocol: 1, ...about }); tell({ type: 'ready', ...about })
-  assert.match((await say('list_plugins', { search: 'native' })).text, new RegExp(`1 of 2 plugins on STUDIO\\nKomplete Kontrol \\(Native Instruments\\): ${kontrol}, instrument`))
+  let listed = ''
+  for (let i = 0; i < 100 && (!listed || /still searching/.test(listed)); ++i) listed = (await say('list_plugins', { search: 'native' })).text  // it may ask between the two messages
+  assert.match(listed, new RegExp(`1 of 2 plugins on STUDIO\\nKomplete Kontrol \\(Native Instruments\\): ${kontrol}, instrument`))
   assert.match((await say('read_plugin_parameters', { plugin: 'komplete kontrol' })).text, /^600 parameters, 600 fit, 100 shown/)
   const found = (await say('read_plugin_parameters', { project: 'window', address: at, search: 'cutoff' })).text.split('\n')
   assert.deepEqual([found.length, JSON.parse(found[1])], [2, { number: '7', name: 'Filter Cutoff', group: 'Filter', default: 0.5, reads: ['0', '1'], in_project: 0.25 }])
