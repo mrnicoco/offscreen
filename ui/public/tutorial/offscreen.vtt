@@ -1,0 +1,121 @@
+WEBVTT
+
+1
+00:00:00.500 --> 00:00:03.881
+Bienvenue dans Offscreen, ton studio pour le son de tes films.
+
+2
+00:00:04.366 --> 00:00:10.406
+On part d'un petit film muet. À la fin, il aura sa musique, ses effets, et un fichier prêt pour le montage.
+
+3
+00:00:12.500 --> 00:00:16.878
+Sur la page d'accueil, donne un nom à ton film, puis clique sur New project.
+
+4
+00:00:17.466 --> 00:00:25.752
+Voici le studio. En haut à droite, l'image. Au centre, les pistes, au fil du temps. Et en bas, l'atelier : le son, les notes et le mixage.
+
+5
+00:00:26.100 --> 00:00:29.955
+Dépose ton film dans le cadre noir, ou clique dessus pour le choisir.
+
+6
+00:00:30.566 --> 00:00:34.352
+Offscreen reprend sa durée, et repère tout seul les changements de scène.
+
+7
+00:00:36.566 --> 00:00:40.423
+Pour ajouter une piste, clique sur Track. On commence par une batterie.
+
+8
+00:00:40.899 --> 00:00:44.708
+Démarre un motif, puis clique dans la grille. Chaque case est un coup.
+
+9
+00:00:48.733 --> 00:00:50.686
+La barre d'espace lance la lecture.
+
+10
+00:00:52.233 --> 00:00:55.849
+Pour répéter le motif, tire son bord droit jusqu'à la fin du film.
+
+11
+00:00:58.066 --> 00:01:03.485
+Même principe pour une mélodie. Ajoute une piste Synth, démarre un motif, et donne-lui deux mesures.
+
+12
+00:01:04.599 --> 00:01:09.073
+Ici, la hauteur donne la note. Clique et tire vers la droite pour la faire durer.
+
+13
+00:01:15.066 --> 00:01:16.647
+On écoute les deux ensemble.
+
+14
+00:01:26.700 --> 00:01:30.630
+L'onglet Sound montre tout ce qui fabrique ce son, de gauche à droite.
+
+15
+00:01:33.500 --> 00:01:38.655
+Pendant que ça joue, tire un bouton vers le haut ou vers le bas. Tu entends le changement tout de suite.
+
+16
+00:01:41.399 --> 00:01:47.245
+Avec le bouton Effect, ajoute une réverbération pour donner de l'espace, puis baisse Mix pour la doser.
+
+17
+00:01:54.166 --> 00:02:02.660
+Le vrai plaisir, c'est de caler le son sur l'image. Place la lecture au changement de scène, et ajoute un effet sonore. Il tombe juste sur la coupe.
+
+18
+00:02:07.766 --> 00:02:14.523
+L'image peut aussi piloter le son. Choisis Follow a point, et clique sur la lumière. Offscreen la suit dans tout le plan.
+
+19
+00:02:14.933 --> 00:02:19.160
+Prends ensuite sa position, et dépose-la sur le bouton Position du synthé.
+
+20
+00:02:19.666 --> 00:02:25.645
+Maintenant, le son traverse l'écran avec la lumière. Avec un casque, tu l'entends passer de gauche à droite.
+
+21
+00:02:29.866 --> 00:02:35.533
+Dans l'onglet Mixer, toutes les pistes sont côte à côte. Déplace les curseurs pour trouver l'équilibre.
+
+22
+00:02:36.933 --> 00:02:39.945
+M coupe une piste, et S la fait entendre toute seule.
+
+23
+00:02:44.666 --> 00:02:50.061
+Tu n'es pas obligé de tout régler à la main. Laisse un commentaire, avec tes mots, à l'endroit qui te gêne.
+
+24
+00:02:52.500 --> 00:02:57.807
+Demande ensuite à Claude de traiter tes commentaires. Ses changements arrivent ici, en direct.
+
+25
+00:02:58.200 --> 00:03:02.901
+Tout est gardé dans l'onglet History. Chaque étape peut être annulée, même longtemps après.
+
+26
+00:03:14.200 --> 00:03:21.311
+Quand le résultat te plaît, clique sur Export, puis enregistre le son en WAV. Tu peux aussi sortir un fichier par piste.
+
+27
+00:03:23.066 --> 00:03:29.339
+Deux raccourcis à retenir. Commande K, ou contrôle K sur PC, trouve n'importe quel réglage par son nom.
+
+28
+00:03:29.966 --> 00:03:32.552
+Et le point d'interrogation affiche toutes les touches.
+
+29
+00:03:34.199 --> 00:03:35.589
+Voilà ce que ça donne.
+
+30
+00:03:44.266 --> 00:03:45.224
+À toi de jouer.

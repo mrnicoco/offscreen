@@ -33,6 +33,10 @@ cd ui && npm ci && npm run dev       # http://localhost:5173, passes the rest on
 - Keys act on the panel under the mouse first. A panel gives its keys to `useKeys()`, and the list of all keys (press `?`) is made from that.
 - What can be carried from one panel to another, such as a pattern or a point in the film, is in `core/drag.ts`.
 
+## The tutorial
+
+The film behind `?` is `public/tutorial/offscreen.mp4`, with its subtitles beside it. A new film needs its chapters in `app/Tutorial.tsx`, and must stay below 25 MB, which is the most that Cloudflare takes for one file.
+
 ## The look
 
 - Offscreen is an instrument: calm surfaces, one yellow, and round things for all that can be turned. The mark in `app/Logo.tsx` is the O of the name, drawn as a knob that has left the screen. Below 40 pixels it goes without its scale.
