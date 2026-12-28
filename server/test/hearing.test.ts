@@ -56,6 +56,8 @@ test('the note that sounds alone is chosen, and its attack is measured', () => {
   assert.ok(Math.abs(a.attack_ms! - 80) <= a.attack_precision_ms!, `${a.attack_ms}`)  // 10 to 90 % of 100 ms
   const alone = analyse(during(0.5, 1.5, 0.1, tone(110, saw)), 2)  // nobody wrote it down
   assert.ok(alone.written_note === null && Math.abs(alone.attack_ms! - 80) <= alone.attack_precision_ms!)
+  const short = analyse(sum(...[0, 0.75, 1.5].map(at => during(at, at + 0.25, 0.02, tone(110, saw)))), 2)  // over before the half second ends
+  assert.ok(short.note === 'A2' && Math.abs(short.attack_ms! - 16) <= short.attack_precision_ms!, JSON.stringify(short))
   assert.equal(analyse(tone(110, saw), 1, [[9, 3, 45]], 10).attack_ms, null)  // the render begins inside the note
   assert.equal(analyse(tone(220, saw), 1, [[0, 1, 45]]).cents_from_written, 1200)
 })

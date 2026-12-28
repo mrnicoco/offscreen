@@ -206,14 +206,14 @@ export class Ear {
       const tone = toneOf(take.left, take.right, take.to - take.from)
       if (tone && (!best || tone.sure > best.tone.sure)) best = { take, tone }
     }
-    const loudest = () => { let at = 0; this.#levels.forEach((p, i) => { if (p > this.#levels[at]) at = i }); return at }
+    const loudest = (from = 0, to = this.#levels.length) => { let at = from; for (let i = from; i < to; ++i) if (this.#levels[i] > this.#levels[at]) at = i; return at }
     if (!best) {
       const attack = this.#attack(10, loudest())
       return { ...out, ...attack.found, ...(attack.at ? { analysed: { from: seconds(attack.at.from), to: seconds(attack.at.to) } } : {}),
         remark: `${this.#written && !this.#takes.length ? 'no note sounds by itself' : 'no single pitch was found: a chord, a mix, noise, or a sound that is too short'}. Choose "from" and "to" around one note${this.#written ? '' : ', or one track'}. The attack is that of the loudest moment` }
     }
     const { take, tone } = best, f = tone.hz, named = nameOf(f)
-    const attack = take.pitch === undefined ? this.#attack(Math.min(50, Math.max(5, Math.ceil(1000 / f))), Math.floor((take.from + take.to) / 2 / millisecond))
+    const attack = take.pitch === undefined ? this.#attack(Math.min(50, Math.max(5, Math.ceil(1000 / f))), loudest(Math.floor(take.from / millisecond), Math.floor(take.to / millisecond)))
       : take.clean ? this.#attack(Math.min(50, Math.max(5, Math.ceil(1000 / f))), undefined, take) : {}
     return {
       ...out, ...attack.found, analysed: { from: seconds(take.from), to: seconds(take.to) }, fundamental_hz: Math.round(f * 100) / 100, note: named, harmonics_db: tone.harmonics,
@@ -227,13 +227,13 @@ export class Ear {
     const levels = this.#levels, half = Math.floor(smooth / 2), level = (i: number) => { let sum = 0; for (let k = i - half; k <= i - half + smooth - 1; ++k) sum += levels[k] ?? 0; return Math.sqrt(sum / smooth) }
     let from: number, to: number, most = 0
     if (take) { from = Math.floor(take.from / millisecond) - smooth; to = Math.ceil(take.to / millisecond) }
-    else { from = Math.max(-smooth, peak! - 10_000); to = Math.min(levels.length, peak! + 250) }
+    else { from = Math.max(-smooth, peak! - 10_000); to = peak! + 1 }
     const line = Array.from({ length: Math.max(0, to - from) }, (_, i) => level(from + i))
     let start = 0
     if (take) most = Math.max(...line)
     else {
-      for (let i = Math.max(0, peak! - from - 250); i < line.length; ++i) most = Math.max(most, line[i])
-      for (start = Math.min(line.length - 1, peak! - from); start > 0 && line[start] >= 0.1 * most; --start) most = Math.max(most, line[start])
+      most = line[line.length - 1]
+      for (start = line.length - 1; start > 0 && line[start] >= 0.1 * most; --start) most = Math.max(most, line[start])
     }
     if (!(line[start] < 0.1 * most) || (from + start < 0 && this.#from > 0 && !take)) return {}
     const crossing = (goal: number, after: number) => { let i = after; while (i < line.length && line[i] < goal) ++i; return i ? i - 1 + (goal - line[i - 1]) / (line[i] - line[i - 1]) : 0 }
