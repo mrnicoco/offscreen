@@ -77,8 +77,6 @@ jobs:
           Start-Sleep 5
           ./plugin-host/tests/picture.ps1 "$pwd/tour/installer.png"
           Get-Process offscreen-plugins-setup* | Stop-Process
-          Add-Type -AssemblyName System.Drawing
-          foreach ($n in 'installer', 'search-now') { $i = [System.Drawing.Image]::FromFile("$pwd/tour/$n.png"); $i.Save("$pwd/$n.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg); $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/$n.jpg")); for ($k = 0; $k -lt $b.Length; $k += 4000) { "PIC-$n " + $b.Substring($k, [Math]::Min(4000, $b.Length - $k)) } }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
