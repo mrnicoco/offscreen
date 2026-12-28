@@ -67,12 +67,18 @@ Then ask for what you want to hear, for example "make the boom darker when the d
 
 | Claude can | With |
 | --- | --- |
-| Find and create projects | `list_projects`, `create_project`, `read_project` |
+| Find, create and copy projects | `list_projects`, `create_project`, `copy_project`, `read_project` |
 | Learn how a project is written | `read_format`, `read_catalogue` |
 | Edit, and go back | `edit_project`, `read_history`, `undo_edit`, `restore_version` |
-| Exchange notes | `import_midi`, `export_midi` |
-| Render and measure | `render` |
+| Write and exchange notes | `write_pattern`, `read_pattern`, `import_midi`, `export_midi` |
+| Render and measure | `render`, `measure_tracks` |
 | Use the plugins of your PC | `list_plugins`, `read_plugin_parameters`, `see_plugin_window` |
+
+The skills in [`agent-kit/`](agent-kit/README.md) teach Claude to compose, design sound effects and mix with these commands. In Claude Code:
+
+```sh
+claude plugin marketplace add mrnicoco/offscreen && claude plugin install offscreen@offscreen
+```
 
 ## Use your VST 3 plugins
 
@@ -96,6 +102,7 @@ A project is one JSON file, and every part of it has an address, such as `boom/b
 | --- | --- | --- |
 | [`engine/`](engine/README.md) | Calculates the sound of a project file, as a program or as WebAssembly. Its guide describes the project format | C++20 |
 | [`server/`](server/README.md) | Keeps the projects and their history, and answers the browser, Claude and the plugin program | TypeScript, on Node or Cloudflare Workers |
+| [`agent-kit/`](agent-kit/README.md) | The skills for Claude, with instruments and effects that are ready to add | Markdown, JSON |
 | [`ui/`](ui/README.md) | The studio in the browser: timeline, film, notes, sound, mixer | TypeScript, React |
 | [`plugin-host/`](plugin-host/README.md) | Plays the VST 3 plugins of a Windows PC. Its messages are in [`PROTOCOL.md`](plugin-host/PROTOCOL.md) | C++20 |
 

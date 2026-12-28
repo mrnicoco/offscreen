@@ -121,6 +121,18 @@ test('recordings and films are kept, in parts too, and the engine plays them', a
   assert.ok(Buffer.from(await part.arrayBuffer()).equals(film.subarray(half - 5, half + 5)))
 })
 
+test('Claude copies a project with its recordings', async () => {
+  const { call, client } = await claude()
+  assert.match((await call('copy_project', { project: 'tone', new_id: 'tone-2', name: 'Copy' })).content[0].text, /Copied/)
+  const [one, two] = [await json('/api/projects/tone'), await json('/api/projects/tone-2')]
+  assert.deepEqual(two.project.tracks, one.project.tracks)
+  const files = [...JSON.stringify(one.project).matchAll(/"((?:recordings|film)\/[^"]+)"/g)].map(m => m[1])
+  assert.ok(files.length)
+  for (const f of files) assert.ok(Buffer.from(await (await ask(`/files/tone-2/${f}`)).arrayBuffer()).equals(Buffer.from(await (await ask(`/files/tone/${f}`)).arrayBuffer())), f)
+  assert.ok(JSON.parse((await call('render', { project: 'tone-2', to: 2 })).content[0].text).loudness_lufs > -60)
+  await client.close()
+})
+
 test('Claude hears one track, and sees its spectrum', async () => {
   const notes = [{ start: 1, length: 2, pitch: 34 }, { start: 21, length: 1, pitch: 46 }, { start: 21, length: 1, pitch: 50 }]
   const project = { offscreen: 1, name: 'Brass', length_seconds: 24, master: { inserts: [{ type: 'limiter' }], level_db: -30 }, tracks: [
@@ -140,6 +152,11 @@ test('Claude hears one track, and sees its spectrum', async () => {
   assert.match((await call('render', { project: 'brass', track: 'horns' })).content[0].text, /no track, group, bus or layer that plays at "horns"/)
   assert.match((await call('render', { project: 'brass', stems: true })).content[0].text, /one "track" at a time/)
   assert.deepEqual(await json('/api/projects/brass'), before)
+  const table = await call('measure_tracks', { project: 'brass', tracks: ['brass/tuba', 'mix'], sections: [{ name: 'first', from: 1, to: 3 }, { name: 'rest', from: 4, to: 20 }, { name: 'chord', from: 21, to: 22 }] })
+  const rows = table.content[0].text.split('\n').map((l: string) => l.split('|').map(c => c.trim()).slice(1, -1))
+  assert.ok(rows[2][0] === 'brass/tuba' && Number(rows[2][1]) < 0 && rows[2][2] === '-' && Number(rows[2][3]) < 0 && Number(rows[3][2]) < 0, table.content[0].text)
+  const together = await Promise.all([1, 2, 3].map(to => call('render', { project: 'brass', to })))
+  assert.deepEqual(together.map(r => JSON.parse(r.content[0].text).seconds), [1, 2, 3])
   await client.close()
 })
 

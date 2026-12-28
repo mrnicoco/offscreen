@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -145,7 +145,7 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
     const r = await client.callTool({ name, arguments: args as Record<string, unknown> })
     return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text, content: r.content as { resource?: { blob: string } }[] }
   }
-  assert.equal((await client.listTools()).tools.length, 15)
+  assert.equal((await client.listTools()).tools.length, 19)
   assert.match((await call('list_projects', {})).text, /beat: One beat/)
   assert.match((await call('read_project', { project: 'beat' })).text, /bass: synth, 2 placements; level_db -12/)
   assert.match((await call('read_format', {})).text, /Drum pads/)
@@ -176,6 +176,50 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
   const part = await fetch(loud.listen, { headers: { cookie, range: 'bytes=0-43' } })
   assert.equal(part.status, 206)
   assert.equal(Buffer.from(await part.arrayBuffer()).toString('latin1', 0, 4), 'RIFF')
+  await client.close()
+})
+
+test('Claude writes patterns, measures tracks by section, and copies a project with its files', async () => {
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await connect()}` } } }))
+  const call = async (name: string, args: object) => { const r = await client.callTool({ name, arguments: args as Record<string, unknown> }); return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text } }
+  const key = 'a'.repeat(64), drums = { id: 'drums', source: { type: 'drums' }, children: [{ id: 'kick', key: 36, source: { type: 'tone', hz: 50, decay_s: 0.3 } }] }
+  const project = await server.projects.create('scene', { offscreen: 1, name: 'Scene', length_seconds: 8, tempo: [{ beat: 0, bpm: 60 }], master: { inserts: [{ type: 'limiter' }] }, tracks: [drums, { id: 'lead', level_db: -12, source: { type: 'synth' } }],
+    markers: [{ id: 'one', at_seconds: 0, name: 'Quiet', kind: 'scene' }, { id: 'hit', at_seconds: 3, kind: 'cue' }, { id: 'two', at_seconds: 4, name: 'Loud', kind: 'scene' }] })
+
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:2@.3 E4 | F4:4@1'] })).text, /1\. Write the pattern theme .*\npatterns\/theme: 8 beats, 3 notes/s)
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'beat', voices: ['kick:1 kick kick kick |'], drums: 'drums' })).text, /4 beats, 4 notes/)
+  await project.edit('You', 'A bend', [{ op: 'add', to: 'patterns/theme/controls', item: { id: 'cc1', points: [[0, 0.5]] } }])
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:4@.3 | D4:4@1 |'], gate: 0.5 })).text, /Rewrite the pattern theme/)
+  assert.equal((await call('read_pattern', { project: 'scene', pattern: 'theme' })).text, 'theme: 8 beats, moves cc1\nD4:2@.3 r | D4@1')
+  assert.equal((await call('read_pattern', { project: 'scene', pattern: 'beat', drums: 'drums' })).text, 'beat: 4 beats\nkick kick kick kick |')
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:3 |'] })).text, /This bar has 3/)
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:9'], beats: 8 })).text, /only 8/)
+  await project.edit('You', 'Play', [{ op: 'add', to: 'lead/source/placements', item: { id: 'a', pattern: 'theme', beat: 0 } }, { op: 'add', to: 'drums/source/placements', item: { id: 'a', pattern: 'beat', beat: 4 } }])
+
+  const rows = (await call('measure_tracks', { project: 'scene' })).text.split('\n').map(l => l.split('|').map(c => c.trim()).slice(1, -1))
+  assert.deepEqual([rows[0], rows.slice(2).map(r => r[0])], [['LUFS', 'Quiet (0-4 s)', 'Loud (4-8 s)', 'peak dB'], ['mix', 'drums', 'lead']])
+  assert.equal(rows[3][1], '-')
+  const alone = JSON.parse((await call('render', { project: 'scene', track: 'lead', from: 4, to: 8 })).text)
+  assert.ok(Math.abs(Number(rows[4][2]) - alone.loudness_lufs) < 0.2 && Number(rows[4][1]) < Number(rows[4][2]) - 6, JSON.stringify(rows))
+  assert.match((await call('measure_tracks', { project: 'scene', sections: [{ name: 'x', from: 1, to: 1.5 }] })).text, /less than 1 second/)
+  const later = await server.projects.measure(project, ['drums', 'lead'], [{ from: 0, to: 2 }], -1)
+  assert.deepEqual([later.found.map(f => f.track), later.left], [['drums'], ['lead']])
+  assert.ok(!(await readdir(join(folder, 'served/scene/renders'))).some(f => f.startsWith('measure')))
+
+  const sound = Buffer.concat([wavHead(48000), Buffer.alloc(48000 * 6, 7)]), put = (name: string, data: Buffer) => server.projects.store.write('scene', name, new Blob([Uint8Array.from(data)]).stream(), { from: 0, length: data.length })
+  await put('recordings/rain.wav', sound); await put(`plugins/${key}.vstpreset`, Buffer.from('preset')); await put('film/scene.mp4', Buffer.from('film'))
+  await project.edit('You', 'Files', [{ op: 'add', to: 'tracks', item: { id: 'rain', source: { type: 'file', file: 'recordings/rain.wav' } } }, { op: 'set', at: 'film', value: { file: 'film/scene.mp4' } },
+    { op: 'add', to: 'tracks', item: { id: 'strings', source: { type: 'plugin', plugins: [{ id: 'synth', plugin: 'AB'.repeat(16), state: `plugins/${key}.vstpreset` }], notes: [{ start: 0, length: 1, pitch: 60 }] } } }])
+  const bake = (await server.projects.sound.check('scene', project.data))[0], old = structuredClone(project.data)
+  await put(`baked/${bake.key}.wav`, sound); await put('baked/index.json', Buffer.from(JSON.stringify({ [bake.path]: bake.key })))
+  assert.match((await call('copy_project', { project: 'scene', new_id: 'scene-2', name: 'Scene, darker' })).text, /Copied scene to scene-2/)
+  const copy = await server.projects.get('scene-2'), content = ({ history, name, ...rest }: Obj) => rest
+  assert.deepEqual([content(copy.data), copy.data.name, copy.edits.map(e => e.label)], [content(old), 'Scene, darker', ['Copy of Scene']])
+  assert.deepEqual((await server.projects.sound.check('scene-2', copy.data)).map(b => b.state), ['ready'])
+  for (const file of ['recordings/rain.wav', `plugins/${key}.vstpreset`, 'film/scene.mp4']) assert.ok((await readFile(join(folder, 'served/scene-2', file))).equals(await readFile(join(folder, 'served/scene', file))))
+  assert.deepEqual(project.data, old)
+  assert.match((await call('copy_project', { project: 'scene', new_id: 'scene-2', name: 'Again' })).text, /already a project/)
   await client.close()
 })
 
