@@ -1,0 +1,32 @@
+# Asks Cloudflare what the token may do. It only reads, and prints no names, because the logs of this repository are public.
+name: cloudflare check
+on:
+  push:
+    branches: [claude/cloudflare]
+    paths: [.github/workflows/cloudflare-check.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+        run: |
+          [ -n "$TOKEN" ] || { echo "there is no CLOUDFLARE_TOKEN secret"; exit 1; }
+          ask() { curl -s -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4$1"; }
+          show() { echo "$1: $(ask "$2" | jq -c "{success, errors: [.errors[]?.code], $3}" 2>/dev/null || echo unreadable)"; }
+          show "token" /user/tokens/verify 'status: .result.status'
+          show "accounts" /accounts 'count: (.result | length)'
+          account=$(ask /accounts | jq -r '.result[0].id // empty')
+          [ -n "$account" ] || exit 0
+          echo "::add-mask::$account"
+          show "web address" "/accounts/$account/workers/subdomain" 'exists: (.result.subdomain != null)'
+          show "workers" "/accounts/$account/workers/scripts" 'readable: (.result != null)'
+          show "workers plan" "/accounts/$account/workers/account-settings" 'model: .result.default_usage_model'
+          show "subscriptions" "/accounts/$account/subscriptions" 'plans: [.result[]?.rate_plan.id]'
+          show "storage" "/accounts/$account/r2/buckets" 'readable: (.result != null)'
+          show "containers" "/accounts/$account/containers/applications" 'readable: (.result != null)'
+          show "durable objects" "/accounts/$account/workers/durable_objects/namespaces" 'readable: (.result != null)'
+          show "domains" "/zones" 'count: (.result | length)'
