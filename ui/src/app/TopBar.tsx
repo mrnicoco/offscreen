@@ -1,19 +1,22 @@
 import { useEffect, useRef } from 'react'
+import { openMenu } from '../controls/menu.tsx'
 import { Icon } from '../controls/Icon.tsx'
 import { Meter } from '../controls/Meter.tsx'
 import { onFrame } from '../core/frame.ts'
 import { written } from '../core/keys.ts'
 import { studio } from '../core/studio.ts'
+import { choices, look, setTheme } from '../core/theme.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { useTempo } from '../core/useTempo.ts'
 import { openWindow } from '../find/find.ts'
+import { Mark, Word } from './Logo.tsx'
 import { StudioPc } from './StudioPc.tsx'
 
 export function TopBar() {
   const name = useStudio(s => s.project?.name || s.id), playing = useStudio(s => s.playing), loop = useStudio(s => s.loop.on), lost = useStudio(s => s.connection === 'lost')
   return (
     <header>
-      <button className="wordmark" onClick={() => openProject(null)} title="All projects">Offscreen</button>
+      <button className="wordmark" onClick={() => openProject(null)} title="All projects"><Mark size={26} /><Word height={15} /></button>
       <button className="button quiet" style={{ flex: '0 1 auto', fontWeight: 500, minWidth: 60, maxWidth: 200, marginLeft: -10 }} onClick={() => openWindow('project')} title="Name, length and tempo"><span className="cut">{name}</span></button>
       <div style={{ display: 'flex', gap: 4 }}>
         <button className="button" onClick={() => studio.seek(0)} aria-label="Back to the start" title="Back to the start (Home)"><Icon name="start" /></button>
@@ -30,6 +33,7 @@ export function TopBar() {
         <button className="button" onClick={() => studio.redo()} aria-label="Redo" title={`Redo (${written('mod+shift+z')})`}><Icon name="redo" /></button>
       </div>
       <button className="button" onClick={() => openWindow('export')} title="The finished sound, the score and the project as files">Export</button>
+      <button className="button quiet" onClick={e => openMenu(e.currentTarget, choices.map(c => ({ label: c.name, checked: look.state.choice === c.choice, run: () => setTheme(c.choice) })), 'Light or dark')} title="Light or dark" aria-label="Light or dark" aria-haspopup="menu"><Icon name="theme" /></button>
       <button className="button quiet" onClick={() => openWindow('keys')} title="Keys and gestures (?)" aria-label="Keys and gestures" style={{ fontWeight: 600, marginInline: -8 }}>?</button>
       <button className="button quiet" onClick={() => { studio.select({ layer: 'master', setting: null, items: [] }); studio.show('sound') }} title="Open the master" aria-label="Open the master">
         <Meter at="master" flat style={{ width: 96, height: 8 }} />

@@ -1,4 +1,5 @@
 // The note editor, the drum editor and the library of patterns. The three show the pattern that is on the table.
+import { families } from '../core/colour.ts'
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { openMenu, type MenuItem } from '../controls/menu.tsx'
 import { keep as remember, kept } from '../core/keep.ts'
@@ -19,7 +20,7 @@ import { padLetters, pianoLetters, Recorder } from './recorder.ts'
 import { Surface, type Draft } from './Surface.tsx'
 import './notes.css'
 
-const none: Note[] = [], nobody: Picked = new Set(), plain = '#54647c'
+const none: Note[] = [], nobody: Picked = new Set(), plain = families.score
 const addressOf = (track: string, p: Placement) => `${track}/source/placements/${p.id}`
 
 let clipboard: Note[] = []

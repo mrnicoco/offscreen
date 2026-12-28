@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
+import { solid } from '../core/colour.ts'
 import { onFrame } from '../core/frame.ts'
 import { pull } from '../core/drag.ts'
 import { useStore } from '../core/store.ts'
@@ -17,7 +18,7 @@ export function Overview({ rows, parts, width }: { rows: Row[]; parts: Record<st
     c.scale(sharp, sharp)
     const tracks = rows.filter(r => r.kind === 'track'), row = Math.min(6, (h - 4) / Math.max(1, tracks.length))
     tracks.forEach((r, i) => {
-      c.fillStyle = r.colour
+      c.fillStyle = solid(r.colour)
       for (const p of parts[r.at] ?? []) { c.globalAlpha = p.mute ? 0.25 : 0.8; c.fillRect(p.start / length * w, 2 + i * row, Math.max(1, (p.end - p.start) / length * w - 0.5), Math.max(1, row - 1)) }
     })
   }, [rows, parts, length, to])
