@@ -51,8 +51,8 @@ export function Overview({ rows, parts, width }: { rows: Row[]; parts: Record<st
     })
   }
   return (
-    <div className="overview" onPointerDown={press} onDoubleClick={() => showTime(0, length)} title="The whole film. Drag the frame to move, or its edges to zoom. Double-click for everything.">
-      <div className="strip" ref={strip}>
+    <div className="whole" onPointerDown={press} onDoubleClick={() => showTime(0, length)} title="The whole film. Drag the frame to move, or its edges to zoom. Double-click for everything.">
+      <div className="map" ref={strip}>
         <canvas ref={canvas} aria-hidden="true" />
         <div ref={frame} className="frame"><i data-edge="a" /><i data-edge="b" /></div>
         <div ref={line} className="now" />

@@ -69,7 +69,7 @@ const PartBox = memo(function PartBox({ part: p, zoom, chosen }: { part: Part; z
   const width = Math.max(3, (p.end - p.start) * zoom - 1), roomy = width > 40
   const times = useStudio(s => (p.pattern ? uses(s.project!, p.pattern.id).length : 1))
   return (
-    <div className={chosen ? 'part chosen' : 'part'} data-part={p.at} style={{ left: p.start * zoom, width }} role="button" aria-pressed={chosen} aria-label={p.name || 'Layer'} title={p.name}>
+    <div className={chosen ? 'clip chosen' : 'clip'} data-part={p.at} style={{ left: p.start * zoom, width }} role="button" aria-pressed={chosen} aria-label={p.name || 'Layer'} title={p.name}>
       <span className="name cut">{p.name}{times > 1 && width > 70 && <b title="This pattern is used in several places, and an edit changes all of them">{times}×</b>}{p.gain !== 0 && width > 90 && <i>{p.gain > 0 ? '+' : '−'}{Math.abs(p.gain).toFixed(1)} dB</i>}</span>
       {width > 16 && <><span className="edge start" data-handle="start" title="Drag to trim" /><span className="edge end" data-handle="end" title={p.kind === 'placement' ? 'Drag to repeat or to trim' : 'Drag to trim'} /></>}
       {roomy && p.name !== '' && <>

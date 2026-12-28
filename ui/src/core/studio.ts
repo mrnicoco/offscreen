@@ -69,7 +69,8 @@ export class Studio {
   #join(id: string) {
     const mine = () => this.state.id === id
     if (!this.state.catalogue) readCatalogue().then(catalogue => this.#set({ catalogue }), e => this.tell(e.message))
-    const { link, player } = connect(id, {
+    this.#link = connect(id, {
+      player: player => { this.#player = player },
       project: (project, edits) => {
         if (!mine()) return
         const first = !this.#confirmed
@@ -103,8 +104,6 @@ export class Studio {
         setTimeout(() => { if (mine() && this.state.connection === 'lost') this.#join(id) }, Math.min(10_000, 500 * 2 ** this.#retry++))
       },
     })
-    this.#link = link
-    this.#player = player
   }
 
   // The project as the person sees it: what is kept, what is on its way, and what is in hand.

@@ -1,10 +1,4 @@
-// Whether two values made of JSON are equal. It stands in for node:util, which the server's address.ts imports.
-export function isDeepStrictEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false
-  const x = a as Record<string, unknown>, y = b as Record<string, unknown>, keys = Object.keys(x)
-  return keys.length === Object.keys(y).length && keys.every(k => Object.hasOwn(y, k) && isDeepStrictEqual(x[k], y[k]))
-}
+export { same as isDeepStrictEqual } from '../../../server/src/address.ts'
 
 // A new version of a value that keeps every part of the old one that did not change, so that React can skip those parts.
 export function share<T>(old: unknown, now: T): T {
