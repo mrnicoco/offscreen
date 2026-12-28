@@ -1,0 +1,27 @@
+// What the studio can do, for the find box.
+import { studio } from '../core/studio.ts'
+import type { Call } from '../find/things.ts'
+import { openWindow } from '../find/find.ts'
+import { addMarker } from '../picture/Picture.tsx'
+import { side, writeComment } from '../talk/side.ts'
+import { addMenu } from '../timeline/actions.ts'
+import { showTime } from '../timeline/view.ts'
+
+// A new window can only open after the find box has closed.
+const next = (run: () => void) => () => { setTimeout(run) }
+export const calls: (Call & { run: () => void })[] = [
+  ...addMenu(() => document.querySelector<HTMLInputElement>('[data-recordings]')?.click()).flatMap(i => (typeof i === 'object' && 'run' in i ? [{ name: `New track: ${i.label.replace('…', '')}`, hint: i.hint, words: 'add create make', run: i.run }] : [])),
+  { name: 'Export the sound', words: 'render wav stems download bounce mix', run: next(() => openWindow('export')) },
+  { name: 'Project settings', hint: 'name, length, frames, tempo, bars', words: 'fps bpm signature film duration', run: next(() => openWindow('project')) },
+  { name: 'Keys and gestures', words: 'shortcuts help keyboard mouse', run: next(() => openWindow('keys')) },
+  { name: 'Write a comment', hint: 'about what is chosen', words: 'note claude', run: next(writeComment) },
+  { name: 'New cue at the playhead', words: 'add marker', run: () => addMarker('cue') },
+  { name: 'New scene at the playhead', words: 'add marker cut', run: () => addMarker('scene') },
+  { name: 'Show the whole film', words: 'zoom fit all', run: () => showTime(0, studio.state.project!.length_seconds) },
+  { name: 'Loop on or off', words: 'repeat', run: () => studio.setLoop({ on: !studio.state.loop.on }) },
+  { name: 'Play or pause', words: 'start stop', run: () => studio.toggle() },
+  { name: 'Undo', hint: 'your last change', words: 'back', run: () => studio.undo() },
+  { name: 'Redo', words: 'again', run: () => studio.redo() },
+  { name: 'Show the history', words: 'changes versions restore', run: () => side.set({ tab: 'history' }) },
+  { name: 'Open the mixer', words: 'faders levels', run: () => studio.show('mixer') },
+]

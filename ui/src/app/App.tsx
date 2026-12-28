@@ -5,12 +5,21 @@ import { keep, kept } from '../core/keep.ts'
 import { startKeys } from '../core/keys.ts'
 import { studio } from '../core/studio.ts'
 import { useKeys } from '../core/useKeys.ts'
+import { useStore } from '../core/store.ts'
 import { useStudio } from '../core/useStudio.ts'
+import { openWindow, windows } from '../find/find.ts'
+import { Find } from '../find/Find.tsx'
+import { addMarker } from '../picture/Picture.tsx'
 import { layers, resolve } from '../sound/address.ts'
 import { flip } from '../sound/edits.ts'
 import type { Obj } from '../sound/types.ts'
+import { writeComment } from '../talk/side.ts'
+import { SidePanel } from '../talk/SidePanel.tsx'
 import { Timeline } from '../timeline/Timeline.tsx'
 import { lower } from './panels.tsx'
+import { calls } from './calls.ts'
+import { Keys } from './Keys.tsx'
+import { ExportWindow, ProjectWindow } from './ProjectWindow.tsx'
 import { Projects } from './Projects.tsx'
 import { TopBar } from './TopBar.tsx'
 
@@ -54,10 +63,14 @@ function Studio() {
     3: { does: 'Mixer', run: () => studio.show('mixer') },
     'mod+z': { does: 'Undo your last change', run: () => studio.undo() },
     'mod+shift+z': { does: 'Redo', run: () => studio.redo() },
+    'mod+k': { does: 'Find, set or do anything', run: () => openWindow('find') },
+    'shift+c': { does: 'Comment on what is chosen', run: writeComment },
+    'shift+m': { does: 'New cue in the film', run: () => addMarker('cue') },
+    '?': { does: 'This list', run: () => openWindow('keys') },
   })
   return (
     <div className="studio">
-      <TopBar find={() => {}} />
+      <TopBar />
       <main>
         <section className="upper" aria-label="Timeline"><Timeline /></section>
         <div className="divider" role="separator" aria-label="Drag to resize the lower panel" title="Drag to resize. Double-click for the first size."
@@ -73,9 +86,16 @@ function Studio() {
           <div role="tabpanel" aria-label={lower.find(p => p.id === tab)!.name}><Panel /></div>
         </section>
       </main>
-      <aside />
+      <SidePanel />
+      <Windows />
     </div>
   )
+}
+
+function Windows() {
+  const open = useStore(windows, s => s.open), close = () => openWindow(null)
+  useEffect(() => close, [])
+  return open === 'find' ? <Find calls={calls} close={close} /> : open === 'keys' ? <Keys close={close} /> : open === 'project' ? <ProjectWindow close={close} /> : open === 'export' && <ExportWindow close={close} />
 }
 
 function step(by: number) {

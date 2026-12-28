@@ -11,7 +11,7 @@ import { useStudio } from '../core/useStudio.ts'
 import { startOf } from '../sound/clock.ts'
 import { addMovement, listenTargets, type Movement } from '../sound/edits.ts'
 import type { Found } from '../sound/address.ts'
-import type { Obj } from '../sound/types.ts'
+import type { Obj, Op } from '../sound/types.ts'
 import { baseOf, isMoved, mover, reach } from '../sound/evaluate.ts'
 import { layerName } from '../sound/address.ts'
 import { openMenu } from './menu.tsx'
@@ -48,19 +48,23 @@ function Control({ found, look, label }: { found: Found; look: Look; label: stri
     accepts: what => what.kind === 'modulator' || what.kind === 'signal',
     over: () => `Move ${label}`,
     drop: (what, e) => {
-      const add = (type: Movement, own: Obj, track?: string) => {
-        const { ops, at } = addMovement(found, type, track ? { track } : {})
+      const add = (type: Movement, own: Obj, options: { track?: string; signal?: string } = {}, first: Op[] = []) => {
+        const { ops, at } = addMovement(found, type, options)
         for (const op of ops) if (op.op === 'add') Object.assign(op.item as Obj, own)
-        studio.edit(`Move ${full}`, ops)
+        studio.edit(`Move ${full}`, [...first, ...ops])
         studio.select({ layer: found.layer, setting: at.slice(0, at.lastIndexOf('/')) })
       }
-      if (what.kind === 'signal') return add('follow', { type: 'signal', signal: what.id })
+      if (what.kind === 'signal') {
+        // A thing that crosses the picture takes its sound with it, from one side to the other.
+        if (found.at.endsWith('/pan') && what.id.endsWith('-x')) return add('signal', { depth: 1.4 }, { signal: what.id }, [{ op: 'set', at: found.at, value: -0.7 }])
+        return add('signal', {}, { signal: what.id })
+      }
       if (what.kind !== 'modulator') return
       const own = what.settings as Obj
       if (what.type !== 'follow' || own.track) return add(what.type as Movement, own)
       openMenu({ x: e.clientX, y: e.clientY }, [
         { title: 'Follow the level of' },
-        ...listenTargets(studio.state.project as unknown as Obj, found.layer).map(r => ({ label: layerName(r.layer), run: () => add('follow', own, r.at) })),
+        ...listenTargets(studio.state.project as unknown as Obj, found.layer).map(r => ({ label: layerName(r.layer), run: () => add('follow', own, { track: r.at }) })),
       ])
     },
   })

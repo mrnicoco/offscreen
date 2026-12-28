@@ -36,7 +36,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; border: 2px solid var(--desk); }
 ::-webkit-scrollbar-corner { background: var(--desk); }
 
-.button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 30px; padding: 0 10px; background: var(--field); white-space: nowrap; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 30px; padding: 0 10px; border-radius: var(--round); background: var(--field); white-space: nowrap; }
 .button:hover:not(:disabled) { background: var(--hover); }
 .button.quiet { background: none; padding: 0 7px; height: 28px; }
 .button.quiet:hover:not(:disabled) { background: var(--hover); }
@@ -90,3 +90,37 @@ html[data-cursor=grab] *, html[data-carrying] * { cursor: grabbing !important; }
 .projects li button { width: 100%; display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; text-align: left; border-radius: 0; font-size: 15px; }
 .projects li button:hover { background: #fff; }
 .projects li + li { border-top: 1px solid var(--desk); }
+
+dialog { border: 0; padding: 0; border-radius: 10px; background: var(--panel); color: var(--ink); box-shadow: 0 18px 50px rgb(17 18 20 / .35); max-width: none; overflow: hidden; }
+dialog:focus-visible { outline: none; }
+dialog::backdrop { background: rgb(17 18 20 / .28); }
+dialog h2 { font-size: 17px; }
+dialog.find { width: 680px; margin-top: 60px; }
+dialog.find > div { display: flex; flex-direction: column; max-height: min(640px, 100vh - 120px); }
+dialog.find input { flex: none; height: 54px; border: 0; border-bottom: 1px solid #cfd3d8; background: #fff; padding: 0 18px; font-size: 17px; outline: none; }
+dialog.find p { flex: none; padding: 9px 18px; line-height: 1.4; }
+dialog.find [role=listbox] { overflow: auto; padding: 0 8px 8px; }
+dialog.find [role=option] { display: flex; align-items: center; gap: 12px; width: 100%; height: 34px; padding: 0 10px; text-align: left; }
+dialog.find [role=option] b { font-weight: 500; max-width: 360px; }
+dialog.find [aria-selected=true] { background: #dfe3e8; }
+dialog.sheet { width: min(1020px, 100vw - 60px); }
+dialog.sheet > div { max-height: calc(100vh - 80px); overflow: auto; padding: 22px 26px 10px; columns: 3 270px; column-gap: 30px; }
+dialog.sheet section { break-inside: avoid; padding-bottom: 18px; }
+dialog.sheet h3 { margin-bottom: 7px; font-size: 14px; }
+dialog.sheet p { display: grid; grid-template-columns: 104px 1fr; gap: 10px; padding: 3px 0; line-height: 1.4; align-items: start; }
+dialog.sheet kbd { justify-self: start; }
+dialog.settings { width: 460px; }
+dialog.settings > div, dialog.settings form { display: flex; flex-direction: column; gap: 14px; }
+dialog.settings > div { padding: 20px 22px; }
+dialog.settings label:not(.tick) { display: grid; grid-template-columns: 74px 1fr; align-items: center; font-weight: 500; }
+dialog.settings label > span { display: flex; align-items: center; gap: 9px; }
+dialog.settings label > span > .field { width: 92px; flex: none; }
+dialog.settings i { font-style: normal; font-weight: 400; line-height: 1.35; }
+dialog.settings [aria-invalid=true] { border-color: var(--move); background: var(--move-pale); }
+dialog.settings footer { display: flex; justify-content: flex-end; gap: 6px; }
+dialog.settings .tick { display: flex; align-items: center; gap: 9px; }
+dialog.settings .tick input { width: 16px; height: 16px; accent-color: var(--ink); }
+dialog.settings .made { display: flex; flex-wrap: wrap; gap: 6px; }
+dialog.settings .made p { width: 100%; line-height: 1.45; }
+a.button { color: inherit; text-decoration: none; }
+a.button.primary { color: #fff; }
