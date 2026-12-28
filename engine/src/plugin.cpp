@@ -1,9 +1,7 @@
 #include "plugin.h"
-#include <filesystem>
-#include <fstream>
 #include <map>
 #include <mutex>
-#include "wav.h"
+#include "files.h"
 
 namespace offscreen {
 namespace {
@@ -66,16 +64,6 @@ Json movement(Setting& s, const std::string& written, const std::vector<double>&
 
 }  // namespace
 
-std::shared_ptr<const Recording> recordingAt(const std::string& path) {
-  static std::mutex lock;
-  static std::map<std::string, std::weak_ptr<const Recording>> known;
-  std::lock_guard guard(lock);
-  if (auto r = known[path].lock()) return r;
-  auto r = readWav(path);
-  known[path] = r;
-  return r;
-}
-
 void Plugin::prepare(const std::string& folder, const Tempo& tempo, double start) {
   double end = recording ? double(recording->length()) / recording->rate : 0;
   for (auto& n : notes) end = std::max(end, n.start + n.length);
@@ -111,14 +99,13 @@ void Plugin::prepare(const std::string& folder, const Tempo& tempo, double start
   auto file = [&](const std::string& k) { return folder + "/baked/" + k + ".wav"; };
   state = State::ready;
   if (seconds == 0 || job["chain"].empty()) { player_.recording = recording; if (!recording) player_.recording = std::make_shared<Recording>(); }
-  else if (std::filesystem::exists(file(key))) player_.recording = recordingAt(file(key));
+  else if (hasFile(file(key))) player_.recording = recordingAt(file(key));
   else {
     state = State::missing;
     try {
-      std::ifstream in(folder + "/baked/index.json");
-      if (in) {
-        auto last = Json::parse(in).value(path, "");
-        if (!last.empty() && std::filesystem::exists(file(last))) player_.recording = recordingAt(file(last)), state = State::old;
+      if (auto index = readFile(folder + "/baked/index.json")) {
+        auto last = Json::parse(*index).value(path, "");
+        if (!last.empty() && hasFile(file(last))) player_.recording = recordingAt(file(last)), state = State::old;
       }
     } catch (const std::exception&) {}  // it is only a help while the new one is on its way
   }

@@ -1,6 +1,7 @@
 // Measures the engine on small projects. Every check prints what was measured.
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -396,12 +397,9 @@ static void players() {
 }
 
 static void midi() {
-  auto folder = std::filesystem::temp_directory_path();
-  auto file = (folder / "offscreen-test.mid").string();
   auto piece = fullPiece();
   piece["signatures"] = parse(R"([{"beat": 0, "beats": 6, "unit": 8}])");
-  writeMidi(file, piece, ".");
-  auto back = readMidi(file);
+  auto back = readMidi(writeMidi(piece, ".").data);
   auto fresh = newProject(back, "copy");
   auto before = Engine(piece, ".").melodies(), after = Engine(fresh, ".").melodies();
   double worst = before.size() == after.size() ? 0 : 1e9;
@@ -422,18 +420,15 @@ static void midi() {
     for (size_t k = 0; k < added[i].notes.size(); ++k) worst = std::max(worst, std::abs(added[i].notes[k].start - after[i].notes[k].start - 1.3));
   check(added.size() == after.size() && worst < 0.0005, "a file added with its own tempo keeps its timing (biggest shift in seconds)", worst);
 
-  std::ifstream in(file, std::ios::binary);
-  std::string good((std::istreambuf_iterator<char>(in)), {});
+  auto good = writeMidi(piece, ".").data;
   std::mt19937 random(7);
   int read = 0, refused = 0;
   for (int i = 0; i < 3000; ++i) {
     auto bad = good;
     if (i % 3 == 0) bad.resize(random() % bad.size());
     else for (unsigned k = 0; k <= random() % 4; ++k) bad[i % 3 == 1 ? random() % 60 : random() % bad.size()] = char(random());
-    { std::ofstream(file, std::ios::binary) << bad; }
-    try { readMidi(file), ++read; } catch (const Error&) { ++refused; }
+    try { readMidi(bad), ++read; } catch (const Error&) { ++refused; }
   }
-  std::filesystem::remove(file);
   check(read + refused == 3000 && refused > 500, "damaged MIDI files are read or refused, never a crash (refused, of 3000)", refused);
 }
 
@@ -460,6 +455,101 @@ static void remote() {
   for (size_t i = 0; i < 49000 && d < 1e9; ++i) d = std::max({ d, double(std::abs(sound[2 * i] - expected[0][i])), double(std::abs(sound[2 * i + 1] - expected[1][i])) });
   bool errors = replies.size() == 6 && replies[0].contains("error") && replies[3].contains("error") && replies[4].contains("error") && replies[5]["position"] > 1.02;
   check(errors && d == 0, "another program hears the same sound, and mistakes do not stop it (difference)", d);
+}
+
+static void loops() {
+  // A click on every beat at 120 bpm, through a reverb and a limiter that delays the sound.
+  auto p = project(parse(R"([{"id": "hat", "source": {"type": "synth", "release_s": 0.01, "placements": [{"pattern": "beat", "beats": 64}]}},
+      {"id": "wet", "children": [{"id": "hum", "source": {"type": "tone", "hz": 97}, "level_db": -30}], "inserts": [{"type": "limiter"}]}])"), 30, parse(R"({"inserts": [{"type": "limiter"}]})"));
+  p["patterns"] = parse(R"([{"id": "beat", "beats": 1, "notes": [{"beat": 0, "beats": 0.1, "pitch": 80}]}])");
+  auto starts = [](const Sound& s) {  // the moments where sound comes after silence
+    std::vector<double> out;
+    for (size_t i = 1000, quiet = 1e6; i < s[0].size(); ++i) {
+      if (std::abs(s[0][i]) > 0.1f) { if (quiet > 4800) out.push_back(double(i) / kRate); quiet = 0; } else ++quiet;
+    }
+    return out;
+  };
+  Studio studio(p, ".", 1);
+  studio.seek(1.9), studio.loop(2, 3.5);
+  Sound s;
+  for (auto& c : s) c.resize(size_t(8 * kRate));
+  double backwards = 0;
+  for (size_t i = 0; i < s[0].size(); i += 700) {
+    double before = studio.position();
+    studio.render(&s[0][i], &s[1][i], std::min<size_t>(700, s[0].size() - i));
+    backwards += studio.position() < before;
+  }
+  auto all = starts(s);
+  double worst = all.size() < 10 ? 1e9 : 0;
+  for (size_t i = 1; i < all.size(); ++i) worst = std::max(worst, std::abs(all[i] - all[i - 1] - 0.5));
+  check(worst < 0.0005 && backwards == 5, "a loop of 3 beats keeps the beat over every turn (biggest shift in seconds)", worst);
+  check(studio.position() >= 2 && studio.position() < 3.5, "and stays inside its part (position)", studio.position());
+
+  auto hum = project(Json::array({ tone(97), tone(131, -20, parse(R"([{"type": "limiter"}, {"type": "reverb", "mix": 0.3}])"), "b") }), 30);
+  Engine e(hum, ".", 1.0);
+  e.loop(1.02, 1.51);
+  auto turning = biggestStep(take(e, 4)), straight = biggestStep(play(hum, 4, 512, 1.0));
+  check(turning < 30 * straight, "a held sound makes no click when it goes back (a jump would give over 1000)", turning / straight);
+  auto wet = project(parse(R"([{"id": "n", "source": {"type": "noise", "hold_s": 0.1, "decay_s": 0.01}, "inserts": [{"type": "reverb", "decay_s": 3, "mix": 1}]}])"), 9);
+  Engine ring(wet, ".", 0);
+  ring.loop(0, 1);
+  auto rings = take(ring, 3.02);
+  check(rmsDb(rings, 1, 1.015) > rmsDb(rings, 0.0, 0.015) + 10, "a reverb rings on into the next turn (dB)", rmsDb(rings, 1, 1.015));
+}
+
+static void pieces() {
+  auto p = fullPiece();
+  auto ask = [session = std::make_shared<Session>(1)](Json j, std::string& data) { return session->ask(j, "", data); };
+  std::string data;
+  auto kit = project(Json::array({ { { "id", "drums" }, { "source", { { "type", "drums" }, { "placements", Json::array({ { { "pattern", "a" } } }) } } }, { "sends", parse(R"([{"to": "room"}])") }, { "level_db", -6 }, { "children", Json::array({ starterPad(36), starterPad(42) }) } }, { { "id", "room" }, { "kind", "bus" } } }), 4);
+  kit["patterns"] = parse(R"([{"id": "a", "beats": 4, "notes": [{"beat": 1, "pitch": 36}, {"beat": 2, "pitch": 42}]}])");
+  auto pad = kit["tracks"][0]["children"][0]["id"].get<std::string>();
+  ask({ { "do", "sound" }, { "project", kit }, { "at", "drums/" + pad }, { "velocity", 1 }, { "seconds", 0.5 } }, data);
+  auto direct = kit;
+  direct["patterns"][0]["notes"] = parse(R"([{"beat": 0, "pitch": 36, "velocity": 1, "beats": 1}])"), direct["tracks"][0].erase("sends");
+  auto expected = play(direct, 0.5);
+  double d = data.size() == 24000 * 8 ? 0 : 1e9;
+  for (size_t i = 0; i < 24000 && d < 1e9; ++i) { float x; std::memcpy(&x, &data[8 * i], 4); d = std::max(d, double(std::abs(x - expected[0][i]))); }
+  check(d < 1e-6, "one pad sounds as it does in its track (difference)", d);
+  auto drawn = ask({ { "do", "waveform" }, { "project", kit }, { "at", "drums/" + pad } }, data)["peaks"];
+  size_t first = 0;
+  while (first < drawn.size() && drawn[first] == 0) ++first;
+  check(first == 50 && drawn.size() < 200, "a waveform shows a pad where it is hit (first peak, 50 expected)", double(first));
+  int fine = 0;
+  std::function<void(const Json&, const std::string&)> every = [&](const Json& list, const std::string& at) {
+    for (auto& t : list) {
+      auto here = at + t["id"].get<std::string>();
+      ask({ { "do", "sound" }, { "project", p }, { "at", here }, { "pitch", 60 }, { "seconds", 0.1 } }, data);
+      ask({ { "do", "waveform" }, { "project", p }, { "at", here } }, data), ++fine;
+      if (t.contains("children")) every(t["children"], here + "/");
+    }
+  };
+  every(p["tracks"], "");
+  check(fine > 5, "every layer of a full piece can be played and drawn by itself (layers)", fine);
+
+  auto one = writeMidi(kit, ".", "", "a"), track = writeMidi(kit, ".", "drums");
+  auto back = midiEdit(kit, readMidi(one.data), "a copy", { 1, false, "drums" });
+  bool good = back.size() == 2 && back[0]["to"] == "patterns" && back[0]["item"]["notes"].size() == 2 && back[1]["to"] == "drums/source/placements" && back[1]["item"]["beat"] == 2.0;
+  check(good && readMidi(track.data).patterns[0]["notes"].size() == 2, "a pattern goes out as MIDI and comes back onto a track (changes)", double(back.size()));
+}
+
+static void movers() {
+  auto level = [](Json modulator) { return project(Json::array({ { { "id", "t" }, { "source", { { "type", "tone" }, { "hz", 1000 } } }, { "level_db", { { "value", -20 }, { "modulators", Json::array({ modulator }) } } } } }), 6); };
+  auto db = [](const Sound& s, double at) { return rmsDb(s, at, at + 0.02); };
+  auto p = level(parse(R"({"type": "lfo", "shape": "square", "every_beats": 2, "depth": 10})"));
+  p["tempo"] = parse(R"([{"beat": 0, "bpm": 120}, {"beat": 4, "bpm": 60}])");
+  auto s = play(p, 6);
+  check(std::abs(db(s, 0.2) - db(s, 0.7) - 20) < 0.1 && std::abs(db(s, 2.5) - db(s, 3.5) - 20) < 0.1, "an LFO in beats slows down with the tempo (dB between its halves)", db(s, 2.5) - db(s, 3.5));
+  p = level(parse(R"({"type": "lfo", "shape": "square", "every_frames": 12, "depth": 10, "fade_in_s": 4})"));
+  s = play(p, 6);
+  check(std::abs(db(s, 1.05) - db(s, 1.3) - 5.6) < 1 && std::abs(db(s, 5.05) - db(s, 5.3) - 20) < 0.1, "an LFO in frames, faded in (dB between its halves)", db(s, 5.05) - db(s, 5.3));
+  p = level(parse(R"({"type": "signal", "signal": "motion", "depth": 10, "floor": 0.5, "smooth_ms": 0})"));
+  p["signals"] = parse(R"([{"id": "motion", "rate": 1, "values": [0, 0, 1, 1, 0.75, 0.75, 0.75]}])");
+  s = play(p, 6);
+  check(std::abs(db(s, 0.5) - db(s, 2.5) + 10) < 0.1 && std::abs(db(s, 4.5) - db(s, 2.5) + 5) < 0.1, "a signal from the film moves a level (dB, 10 expected)", db(s, 2.5) - db(s, 0.5));
+  p["tracks"][0]["level_db"]["modulators"][0]["bypass"] = true;
+  s = play(p, 6);
+  check(std::abs(db(s, 0.5) - db(s, 2.5)) < 0.01, "a modulator can be switched off (dB)", db(s, 2.5) - db(s, 0.5));
 }
 
 static void plugins() {
@@ -590,7 +680,7 @@ static void speed() {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), plugins(), mistakes(), abuse(), speed();
+  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), loops(), pieces(), movers(), plugins(), mistakes(), abuse(), speed();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

@@ -38,6 +38,4 @@ struct Plugin : Source, Score {
   Player player_;
 };
 
-std::shared_ptr<const Recording> recordingAt(const std::string& path);  // shared, so an edit does not read the file again
-
 }  // namespace offscreen

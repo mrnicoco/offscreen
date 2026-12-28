@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include "engine.h"
+#include "files.h"
 #include "live.h"
 #include "midi.h"
 #include "wav.h"
@@ -135,7 +136,9 @@ int importMidi(const std::vector<std::string>& args) {
   if (at < 0) throw Error("--at can't be before the start of the project");
   bool same = !into.empty() && fs::exists(output) && fs::equivalent(output, into);
   if (fs::exists(output) && !same) throw Error(output + " exists already. Choose another name");
-  auto midi = readMidi(input);
+  auto data = readFile(input);
+  if (!data) throw Error("cannot open " + input);
+  auto midi = readMidi(*data);
   auto name = fs::path(input).stem().string();
   auto project = into.empty() ? newProject(midi, name) : addMidi(load(into), midi, name, at, ownTempo);
   Engine engine(project, folderOf(output));  // refuses a project that could not be opened again
@@ -154,7 +157,11 @@ int importMidi(const std::vector<std::string>& args) {
 
 int exportMidi(const std::vector<std::string>& args) {
   if (args.size() != 2) throw Error("give a project and a MIDI file to write");
-  auto remarks = writeMidi(args[1], load(args[0]), folderOf(args[0]));
+  auto [data, remarks] = writeMidi(load(args[0]), folderOf(args[0]));
+  std::ofstream out(args[1], std::ios::binary);
+  out.write(data.data(), std::streamsize(data.size()));
+  out.close();
+  if (!out) throw Error("cannot write " + args[1]);
   std::printf("%s\n", args[1].c_str());
   for (auto& r : remarks) std::printf("- %s\n", r.c_str());
   return 0;

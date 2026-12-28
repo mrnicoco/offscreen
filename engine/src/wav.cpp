@@ -1,7 +1,5 @@
 #include "wav.h"
 #include <cstring>
-#include <fstream>
-#include <iterator>
 
 namespace offscreen {
 namespace {
@@ -17,17 +15,15 @@ float sampleAt(const unsigned char* p, int bits, bool isFloat) {
 }
 }  // namespace
 
-std::shared_ptr<const Recording> readWav(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) throw Error("cannot open the recording " + path);
-  std::vector<unsigned char> d((std::istreambuf_iterator<char>(in)), {});
-  if (d.size() < 12 || std::memcmp(&d[0], "RIFF", 4) || std::memcmp(&d[8], "WAVE", 4))
+std::shared_ptr<const Recording> readWav(const std::string& data, const std::string& path) {
+  auto* d = reinterpret_cast<const unsigned char*>(data.data());
+  if (data.size() < 12 || std::memcmp(&d[0], "RIFF", 4) || std::memcmp(&d[8], "WAVE", 4))
     throw Error(path + " is not a WAV file. Convert it first, for example with: ffmpeg -i file.mp3 file.wav");
   int format = 0, channels = 0, bits = 0;
   auto out = std::make_shared<Recording>();
-  for (size_t at = 12; at + 8 <= d.size();) {
+  for (size_t at = 12; at + 8 <= data.size();) {
     size_t size = little(&d[at + 4], 4), body = at + 8;
-    size = std::min(size, d.size() - body);
+    size = std::min(size, data.size() - body);
     if (!std::memcmp(&d[at], "fmt ", 4) && size >= 16) {
       format = int(little(&d[body], 2)), channels = int(little(&d[body + 2], 2));
       out->rate = int(little(&d[body + 4], 4)), bits = int(little(&d[body + 14], 2));

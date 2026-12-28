@@ -23,16 +23,42 @@ void Node::skip(int64_t ticks) {
   for (auto* s : inputs) if (!s->route) move(s->level, -s->from->delayOut - s->from->start);
 }
 
-void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts) {
+void Node::goBack(int64_t now, int64_t ticks) {
+  shift += ticks;
+  for (auto* l : listeners) l->start += ticks;
+  auto again = [](auto& s) { s.restart(); };
+  if (source) source->restart();
+  for (auto& i : inserts) Setting::restartAll(*i);
+  again(level), again(pan);
+  for (auto* s : inputs) if (!s->route) again(s->level);
+  skip(now - shift);
+  if (!source) return;
+  // The source runs a little before it is heard, because its filters start empty.
+  constexpr int kBefore = 64;
+  int64_t local = now - shift - delayIn - start;
+  source->restart();
+  source->skip(std::min<int64_t>(0, local - kBefore), local - kBefore - std::min<int64_t>(0, local - kBefore));
+  float peak = 0;
+  for (int i = kBefore; i > 0; --i) {
+    float l[kTick] {}, r[kTick] {};
+    source->run(double(local - i) * kTickSeconds, l, r);
+    peak = 0;
+    for (int k = 0; k < kTick; ++k) peak = std::max({ peak, std::abs(l[k]), std::abs(r[k]) });
+  }
+  rising = peak > 1e-4f ? 0.f : 1.f;
+}
+
+void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts, const Loop& loop) {
   if (parts) for (auto& p : *parts) p.resize(p.size() + size_t(2 * kTick * ticks));
   for (int j = 0; j < ticks; ++j, ++now) {
     const int offset = j * kTick;
+    while (turns < loop.turns.size() && now >= loop.turns[turns].now + delayIn) goBack(now, loop.turns[turns].back), ++turns;
     float l[kTick] {}, r[kTick] {};
     bool sound = false;
     for (size_t input = 0; input < inputs.size(); ++input) {
       auto* s = inputs[input];
       const Node& from = *s->from;
-      if (!s->route) s->level.tick(double(now - from.delayOut - from.start) * kTickSeconds);
+      if (!s->route) s->level.tick(double(now - from.delayOut - from.start - shift) * kTickSeconds);
       const auto& given = s->beforeFader ? from.before : from.out;
       bool live = from.awake[size_t(j)] && !from.muted;
       if (!live && s->active == 0) continue;
@@ -53,8 +79,20 @@ void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts) {
       sound = true;
     }
 
-    int64_t local = now - delayIn - start;
-    if (source) sound |= source->run(double(local) * kTickSeconds, l, r);
+    int64_t local = now - delayIn - start - shift;
+    if (source) {
+      constexpr int kFade = 15;   // ticks, so 5 ms
+      int64_t left = loop.to > loop.from ? loop.to - (local + start) : kFade + 1;
+      if (left <= 0) left = kFade + 1;  // it plays after the loop
+      if (rising < 1 || left <= kFade) {
+        float a[kTick] {}, b[kTick] {};
+        sound |= source->run(double(local) * kTickSeconds, a, b);
+        auto falling = [&](int64_t ticksLeft) { return std::min(1.f, float(ticksLeft) / kFade); };
+        float from = rising * falling(left), to = std::min(1.f, rising + 1.f / kFade) * falling(left - 1);
+        for (int i = 0; i < kTick; ++i) { float g = from + (to - from) * (float(i + 1) / kTick); l[i] += a[i] * g, r[i] += b[i] * g; }
+        rising = std::min(1.f, rising + 1.f / kFade);
+      } else sound |= source->run(double(local) * kTickSeconds, l, r);
+    }
     quiet = sound ? 0 : quiet + kTickSeconds;
     bool wasAwake = awake[size_t(j ? j - 1 : lastTick)];
     bool isAwake = awake[size_t(j)] = sound || quiet < tail();
@@ -118,10 +156,15 @@ void Engine::goTo(double seconds) {
 
 void Engine::calculate(int ticks) {
   int64_t block = ++block_, now = now_;
+  if (loop_.to > loop_.from) {
+    int64_t back = 0;
+    for (auto& t : loop_.turns) back += t.back;
+    for (int64_t next; (next = loop_.to + back) < now + ticks && next >= now;) loop_.turns.push_back({ next, loop_.to - loop_.from }), back += loop_.to - loop_.from;
+  }
   auto job = [&](int i) {
     Node& n = *nodes_[size_t(i)];
     for (auto* o : n.needs) for (int tries = 0; o->done.load(std::memory_order_acquire) != block;) Workers::pause(tries);
-    n.run(now, ticks, &n == master_ ? captured_ : nullptr);
+    n.run(now, ticks, &n == master_ ? captured_ : nullptr, loop_);
     n.done.store(block, std::memory_order_release);
   };
   if (workers_ && nodes_.size() > 8) workers_->each(int(nodes_.size()), job);
@@ -141,6 +184,18 @@ void Engine::render(float* left, float* right, size_t frames) {
   }
 }
 
+double Engine::position() const {
+  int64_t p = position_;
+  for (auto& t : loop_.turns) if (t.now * kTick <= position_) p -= t.back * kTick;
+  return double(p) / kRate;
+}
+
+void Engine::loop(double from, double to) {
+  loop_.from = std::llround(from / kTickSeconds), loop_.to = std::llround(to / kTickSeconds);
+  if (loop_.from == 0 && loop_.to == 0) return;
+  if (from < 0 || loop_.to - loop_.from < 150) throw Error("a loop lasts at least 0.05 seconds");
+}
+
 void Engine::set(const std::string& path, float value) {
   auto it = settings_.find(path);
   if (it == settings_.end()) throw Error("there is no setting at " + path);
@@ -156,6 +211,13 @@ std::vector<SettingInfo> Engine::settings() const {
 std::map<std::string, float> Engine::peaks() const {
   std::map<std::string, float> out;
   for (auto& n : nodes_) out[n->path] = std::max(out[n->path], n->loudest);
+  return out;
+}
+
+std::map<std::string, float> Engine::reductions() const {
+  std::map<std::string, float> out;
+  for (auto& n : nodes_)
+    for (auto& i : n->inserts) if (float db = i->reduction(); db < -0.05f) out[n->path + "/" + i->id] = std::min(out[n->path + "/" + i->id], db);
   return out;
 }
 
@@ -250,6 +312,7 @@ void Studio::replace(const Json& project) {
   change(std::move(next));
 }
 void Studio::seek(double seconds) { change(std::make_unique<Engine>(project_, folder_, seconds, &workers_)); }
-void Studio::change(std::unique_ptr<Engine> next) { leaving_ = std::move(current_), current_ = std::move(next), faded_ = 0; }
+void Studio::change(std::unique_ptr<Engine> next) { leaving_ = std::move(current_), current_ = std::move(next), faded_ = 0, current_->loop(loopFrom_, loopTo_); }
+void Studio::loop(double from, double to) { current_->loop(from, to), loopFrom_ = from, loopTo_ = to; }
 
 }  // namespace offscreen

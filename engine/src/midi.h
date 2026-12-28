@@ -10,7 +10,7 @@ struct MidiFile {
   std::vector<std::string> remarks;          // what a person should know about the import
 };
 
-MidiFile readMidi(const std::string& path);
+MidiFile readMidi(const std::string& data);
 
 Json newProject(const MidiFile& midi, const std::string& name);
 
@@ -18,7 +18,14 @@ Json newProject(const MidiFile& midi, const std::string& name);
 // or sound exactly as in the file if `ownTempo` is true.
 Json addMidi(Json project, const MidiFile& midi, const std::string& name, double seconds, bool ownTempo);
 
-// Writes every synth that is heard. Returns remarks about what MIDI could not hold.
-std::vector<std::string> writeMidi(const std::string& path, const Json& project, const std::string& folder);
+// An import as the operations of an edit, which the server keeps in the history. With `track`, the notes become one
+// pattern on that track. Otherwise they become new tracks, and an empty project also takes the tempo of the file.
+struct MidiPlace { double seconds = 0; bool ownTempo = false; std::string track; };
+Json midiEdit(const Json& project, const MidiFile& midi, const std::string& name, const MidiPlace& place);
+
+// Every track that is heard, or only the one at `track` with all that is inside it. The notes of a project are also
+// those of its pattern if `pattern` is not empty. The remarks tell what MIDI could not hold.
+struct MidiOut { std::string data; std::vector<std::string> remarks; };
+MidiOut writeMidi(const Json& project, const std::string& folder, const std::string& track = "", const std::string& pattern = "");
 
 }  // namespace offscreen

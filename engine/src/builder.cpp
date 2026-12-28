@@ -1,5 +1,6 @@
 // Turns a project file into an engine, and explains what is wrong with it if it can't.
 #include "builder.h"
+#include "files.h"
 #include "kit.h"
 #include "plugin.h"
 #include "score.h"
@@ -32,6 +33,16 @@ class Builder {
     engine_.length_ = project.value("length_seconds", 0.0);
     if (engine_.length_ <= 0) throw Error("project: \"length_seconds\" must be above 0");
 
+    std::set<std::string> used;
+    for (auto& s : project.value("signals", Json::array())) {
+      auto id = identity(s, "signals", "", used), at = "signal " + id;
+      only(s, at, { "id", "name", "rate", "values" });
+      auto values = std::make_shared<std::vector<float>>(s.value("values", std::vector<float>()));
+      if (values->empty() || s.value("rate", 24.0) <= 0) throw Error(at + ": \"values\" is a list of numbers, and \"rate\" tells how many there are per second");
+      signals_[id] = { values, s.value("rate", 24.0) };
+    }
+    fps_ = project.value("fps", 24.0);
+
     auto master = std::make_unique<Node>();
     Node* m = engine_.master_ = master.get();
     m->path = "master";
@@ -50,7 +61,7 @@ class Builder {
 
  private:
   static const Json& checked(const Json& project) {
-    only(project, "project", { "offscreen", "name", "fps", "length_seconds", "tempo", "signatures", "patterns", "master", "tracks", "about", "history" });
+    only(project, "project", { "offscreen", "name", "fps", "length_seconds", "tempo", "signatures", "patterns", "master", "tracks", "about", "history", "film", "signals", "comments" });
     if (project.value("offscreen", 0) != 1) throw Error("project: \"offscreen\": 1 is missing, so the version of the file is unknown");
     return project;
   }
@@ -96,12 +107,17 @@ class Builder {
     auto type = m.is_object() ? m.value("type", "") : "";
     auto at = path + "/" + identity(m, path, type, used);
     std::unique_ptr<Modulator> out;
-    std::set<std::string> known { "id", "type" };
-    switch (choose<int>(at, type, { { "lfo", 0 }, { "envelope", 1 }, { "follow", 2 } })) {
+    std::set<std::string> known { "id", "type", "bypass" };
+    switch (choose<int>(at, type, { { "lfo", 0 }, { "envelope", 1 }, { "follow", 2 }, { "signal", 3 } })) {
       case 0: {
         auto lfo = std::make_unique<Lfo>();
         lfo->shape = choose(at, m.value("shape", "sine"), kLfoShapes), lfo->seed = m.value("seed", uint64_t(1));
-        known.insert({ "shape", "seed" });
+        known.insert({ "shape", "seed", "every_beats", "every_frames" });
+        double beats = m.value("every_beats", 0.0), frames = m.value("every_frames", 0.0), start = owner_ ? double(owner_->start) * kTickSeconds : 0;
+        if (int(m.contains("every_beats")) + int(m.contains("every_frames")) + int(m.contains("rate_hz")) > 1) throw Error(at + ": choose one of \"rate_hz\", \"every_beats\" and \"every_frames\"");
+        if (beats < 0 || frames < 0 || (beats == 0 && m.contains("every_beats")) || (frames == 0 && m.contains("every_frames"))) throw Error(at + ": the length of a cycle must be above 0");
+        if (beats > 0) lfo->turns = [this_ = tempo_, start, beats, first = tempo_.beats(start)](double t) { return (this_.beats(start + t) - first) / beats; };
+        if (frames > 0) lfo->turns = [speed = fps_ / frames](double t) { return t * speed; };
         out = std::move(lfo);
         break;
       }
@@ -115,6 +131,16 @@ class Builder {
         out = std::move(envelope);
         break;
       }
+      case 3: {
+        auto signal = std::make_unique<SignalModulator>();
+        auto found = signals_.find(m.value("signal", ""));
+        if (found == signals_.end()) throw Error(at + ": there is no signal called \"" + m.value("signal", "") + "\"");
+        signal->values = found->second.first, signal->rate = found->second.second, signal->hit = hit_;
+        signal->start = owner_ ? double(owner_->start) * kTickSeconds : 0, signal->prepare();
+        known.insert("signal");
+        out = std::move(signal);
+        break;
+      }
       default: {
         auto follower = std::make_unique<Follower>();
         links_.push_back({ at, m.value("track", ""), &follower->listener, owner_ });
@@ -123,6 +149,7 @@ class Builder {
         out = std::move(follower);
       }
     }
+    out->bypassed = m.value("bypass", false);
     fill(m, at, *out, known);
     return out;
   }
@@ -447,6 +474,7 @@ class Builder {
     for (auto& [at, name, listener, owner] : links_) {
       auto& to = named(at, name);
       listener->track = &to.loud, listener->start = owner->start;
+      owner->listeners.push_back(listener);
       owner->listensTo.push_back(&to);
     }
     for (auto& [at, name, send] : targets_) send->to = &named(at, name);
@@ -502,6 +530,8 @@ class Builder {
   Sequencer sequencer_;
   Tempo tempo_;
   std::string folder_;
+  double fps_ = 24;
+  std::map<std::string, std::pair<std::shared_ptr<const std::vector<float>>, double>> signals_;
   std::vector<std::unique_ptr<Node>> pool_;
   std::vector<std::unique_ptr<Effect>> spare_;
   std::map<std::string, Node*> names_;
@@ -527,7 +557,7 @@ Json Engine::catalogue() {
     return out;
   };
   Json out;
-  Tone tone; Noise noise; Synth synth; Oscillator oscillator; Player player; Lfo lfo; EnvelopeModulator envelope; Follower follower; Node node; Send send; Equaliser::Band band;
+  Tone tone; Noise noise; Synth synth; Oscillator oscillator; Player player; Lfo lfo; EnvelopeModulator envelope; Follower follower; SignalModulator signal; Node node; Send send; Equaliser::Band band;
   out["layer"] = list(node), out["send"] = list(send);
   out["sources"] = { { "tone", list(tone) }, { "noise", list(noise) }, { "synth", list(synth) }, { "file", list(player) }, { "drums", Json::object() }, { "plugin", Json::object() } };
   out["oscillator"] = list(oscillator);
@@ -535,7 +565,18 @@ Json Engine::catalogue() {
   out["drum_kit"] = Json::array();
   for (int key : { 36, 38, 37, 39, 42, 44, 46, 41, 45, 48, 49, 51 }) out["drum_kit"].push_back(starterPad(key));
   out["equaliser_band"] = list(band);
-  out["modulators"] = { { "lfo", list(lfo) }, { "envelope", list(envelope) }, { "follow", list(follower) } };
+  out["modulators"] = { { "lfo", list(lfo) }, { "envelope", list(envelope) }, { "follow", list(follower) }, { "signal", list(signal) } };
+  auto names = [](auto& options) { Json all = Json::array(); for (auto& o : options) all.push_back(o.first); return all; };
+  auto yes = Json { false, true };
+  Json wave { { "wave", names(kWaves) } }, oscillatorWave = wave;
+  oscillatorWave["wave"].push_back("noise");
+  // What is chosen from a list instead of set to a number. The first one is the standard.
+  out["choices"] = { { "layer", { { "mute", yes }, { "solo", yes } } }, { "pad", { { "gated", yes } } }, { "send", { { "before_fader", yes } } },
+    { "sources", { { "tone", wave }, { "noise", { { "colour", { "white", "pink" } } } }, { "file", { { "loop", yes } } } } }, { "oscillator", oscillatorWave },
+    { "effects", Json::object() }, { "equaliser_band", { { "shape", names(kBandShapes) } } },
+    { "modulators", { { "lfo", { { "shape", names(kLfoShapes) }, { "bypass", yes } } }, { "envelope", { { "every_note", yes }, { "bypass", yes } } }, { "follow", { { "bypass", yes } } }, { "signal", { { "bypass", yes } } } } } };
+  for (auto& [name, create] : kEffects) out["choices"]["effects"][name] = { { "bypass", yes } };
+  for (auto* name : { "lowpass", "highpass", "bandpass" }) out["choices"]["effects"][name]["slope"] = { 12, 24 };
   return out;
 }
 
