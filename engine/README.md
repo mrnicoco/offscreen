@@ -31,10 +31,25 @@ build/offscreen render engine/examples/orbit-ring.json ring.wav --stems stems
 
 - **Every setting** is a number, or an object with a `value`, a `curve` and `modulators`. The three are added together. The settings of a modulator work the same way, at any depth.
 - **Curves** are lists of `[seconds, offset]`. A third item, `"hold"` or `"smooth"`, says how to reach the next point.
-- **Modulators** are `lfo`, `envelope` (once, or on `every_note`) and `follow`, which tracks how loud another track is.
+- **Modulators** are `lfo`, `envelope` (once, or on `every_note`), `follow`, which tracks how loud another track is, and `signal`, which follows a signal of the film. `"bypass": true` switches one off.
+- **An LFO** has a `rate_hz`, or turns once `every_beats` or `every_frames` of the film, counted from its layer. `fade_in_s` lets it start slowly.
 - **Times inside a layer** count from the start of that layer, so moving it moves its notes, curves and LFOs too.
 - **Clips** place the same sound at several moments. They share all settings, and each clip can choose which layers play. A clip can also have an `offset` into the sound, a `length`, a `gain_db` and fades.
 - **Addresses** are the ids from the outside in: `boom/body/compressor/threshold_db/wobble/rate_hz`. An item without an id is called by its type, and a send by `to-` and its target.
+
+### The film
+
+```json
+{
+  "fps": 24, "film": { "file": "film/scene.mp4", "offset_s": 0 },
+  "signals": [{ "id": "light", "name": "Light in the window", "rate": 24, "values": [0.1, 0.1, 0.4, 0.9] }],
+  "markers": [{ "id": "door", "at_seconds": 12.5, "name": "The door opens", "kind": "cue" }],
+  "comments": [{ "id": "c1", "at_seconds": 12.5, "address": "boom", "text": "Too early?", "by": "You" }]
+}
+```
+
+- **Signals** are measured from the picture: one value for each moment, `rate` times a second from the start of the film, with straight lines between them. A `signal` modulator goes from 0 at `floor` to `depth` at `full`, and `smooth_ms` evens it out: `{ "type": "signal", "signal": "light", "floor": 0.1, "full": 0.9, "depth": 12 }`.
+- **Markers** are a `scene` or a `cue`. Markers, comments and the film itself make no sound, so the engine only keeps them.
 
 Mistakes are refused with the address of the problem and the values that are allowed.
 
@@ -102,6 +117,20 @@ An import makes one track and one pattern for each track and channel, with the t
 
 An export writes the notes that are not muted, with the repeats written out. MIDI holds no sound, so effects, fades and the settings of a synth stay behind.
 
+## In a web page
+
+`wasm/build.sh` compiles the engine to WebAssembly with Emscripten, into `wasm/dist` (0.3 MB when compressed). It has no threads and no file system, and gives the same sound.
+
+| | |
+| --- | --- |
+| `wasm/engine.ts` | The commands of `src/live.h` as one object, for a page, a worker, Node or Cloudflare |
+| `browser/player.ts` | Plays a project in a page: play, seek, loop, hear a part alone, turn knobs, strike single keys, draw waveforms, meters. The engine runs in the background, so the page stays smooth |
+
+```sh
+cd engine/wasm && OFFSCREEN_ENGINE=../../build/offscreen node --test     # compares it with the program
+cd engine/browser && node --test                                         # compares what Chrome plays, needs Playwright
+```
+
 ## Order inside a layer
 
 Source and children, then inserts from top to bottom, then level and pan, then the sends and the parent. A send with `before_fader` leaves before the level. Paths with different delays are lined up automatically, and so are side chains and `follow`. Tracks that listen to each other in a circle are refused.
@@ -118,4 +147,4 @@ An LFO whose own speed moves can't jump, and neither can a note whose pitch it b
 
 ## Not there yet
 
-Plugin tracks, reading formats other than WAV and surround sound. Drum tracks ignore controls.
+Reading formats other than WAV and surround sound. Drum tracks ignore controls.

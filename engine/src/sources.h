@@ -228,6 +228,7 @@ struct Hits : Source {
     }
     return sound;
   }
+  void restart() override { for (size_t i = 0; i < voices.size(); ++i) voices[i]->next = i, voices[i]->hit = nullptr; }
   void skip(int64_t tick, int64_t count) override {
     int64_t end = tick + count;
     for (auto& v : voices) {

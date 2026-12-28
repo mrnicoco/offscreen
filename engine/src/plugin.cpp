@@ -64,6 +64,55 @@ Json movement(Setting& s, const std::string& written, const std::vector<double>&
 
 }  // namespace
 
+void Preview::put(int64_t from, const float* stereo, size_t frames) {
+  for (size_t k = 0; k < frames; ++k) {
+    int64_t i = from + int64_t(k);
+    if (i < 0) continue;
+    auto& page = pages_[i / kPage];
+    auto at = size_t(i % kPage);
+    page.sound[2 * at] = stereo ? stereo[2 * k] : 0, page.sound[2 * at + 1] = stereo ? stereo[2 * k + 1] : 0, page.known[at] = true;
+  }
+}
+
+void Preview::add(int64_t from, float gainFrom, float gainTo, float* l, float* r) const {
+  for (int k = 0; k < kTick; ++k) {
+    auto page = pages_.find((from + k) / kPage);
+    if (page == pages_.end()) continue;
+    auto at = size_t((from + k) % kPage);
+    float g = gainFrom + (gainTo - gainFrom) * (float(k + 1) / kTick);
+    l[k] += page->second.sound[2 * at] * g, r[k] += page->second.sound[2 * at + 1] * g;
+  }
+}
+
+std::shared_ptr<Preview> previewAt(const std::string& name) {
+  static std::mutex lock;
+  static std::map<std::string, std::shared_ptr<Preview>> all;
+  std::lock_guard guard(lock);
+  auto& p = all[name];
+  if (!p) p = std::make_shared<Preview>();
+  return p;
+}
+
+bool Plugin::run(double t, float* l, float* r) {
+  if (t < 0) return false;
+  constexpr int kFade = 15;  // ticks, so 5 ms
+  auto from = std::llround(t * kRate);
+  // Fades out before the last known piece ends.
+  float goal = preview_->covers(from, from + kTick * (kFade + 1)) ? 1 : 0;
+  if (shown_ < 0) shown_ = goal;
+  float before = shown_;
+  shown_ = std::clamp(goal, shown_ - 1.f / kFade, shown_ + 1.f / kFade);
+  if (before == 0 && shown_ == 0) return state != State::missing && player_.run(t, l, r);
+  float a[kTick] {}, b[kTick] {};
+  if (state != State::missing) player_.run(t, a, b);  // it goes on, so that it is in the right place afterwards
+  for (int i = 0; i < kTick; ++i) {
+    float g = 1 - (before + (shown_ - before) * (float(i + 1) / kTick));
+    l[i] += a[i] * g, r[i] += b[i] * g;
+  }
+  preview_->add(from, before, shown_, l, r);
+  return true;
+}
+
 void Plugin::prepare(const std::string& folder, const Tempo& tempo, double start) {
   double end = recording ? double(recording->length()) / recording->rate : 0;
   for (auto& n : notes) end = std::max(end, n.start + n.length);
@@ -109,6 +158,7 @@ void Plugin::prepare(const std::string& folder, const Tempo& tempo, double start
       }
     } catch (const std::exception&) {}  // it is only a help while the new one is on its way
   }
+  preview_ = previewAt(folder + "/" + path);
   player_.visit([](const char*, Setting& s, Spec spec) { s.start(spec, spec.initial); });
 }
 

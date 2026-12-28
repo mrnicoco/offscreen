@@ -85,7 +85,10 @@ All of it needs the login cookie, except on a server without a password.
 | `GET /api/projects`, `POST /api/projects` | List, or create from `{id, project}` |
 | `GET /api/projects/<id>` | The project and its last 200 edits |
 | `GET /api/catalogue` | Every source, effect and modulator with its settings |
-| `GET`, `POST /api/projects/<id>/midi` | Export, or import (`?name=&at=<seconds>&own_tempo=1`) |
+| `GET /api/projects/<id>/midi` | Export everything, or `?track=<address>` or `?pattern=<id>` |
+| `POST /api/projects/<id>/midi` | Import (`?name=&at=<seconds>&own_tempo=1`), as new tracks or onto `&track=<address>` |
+| `GET /api/projects/<id>/sound` | One drum pad, key or layer as a WAV file: `?at=<address>&pitch=60&velocity=0.8&seconds=2`. On Cloudflare the page calculates it |
+| `GET /api/projects/<id>/waveform?at=<address>` | The peaks of a layer, 100 a second. On Cloudflare the page calculates them |
 | `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems}`, all optional. It answers with its address and measurements |
 | `PUT /api/projects/<id>/recordings/<name>.wav`, `.../film/<name>.mp4` | Add a recording or a film (also MOV or WebM), which the project then calls `recordings/<name>.wav` |
 | `GET` at the same address | Whether it has arrived: `{size, whole}` |
@@ -94,7 +97,7 @@ All of it needs the login cookie, except on a server without a password.
 
 A large file goes in parts, one after the other: `PUT ...?from=<bytes already sent>&size=<bytes of the whole file>`. Every part but the last has the same size, from 5 to 90 MB. After a cut, ask how much has arrived and go on from there.
 
-`try` in the live connection is for a knob that is being turned: you hear it at once and nothing is kept. Send `edit` when the knob is released.
+`try` in the live connection is for knobs that are being turned: you hear the operations at once and nothing is kept. Send `edit` when the knob is released.
 
 ## How it is built
 

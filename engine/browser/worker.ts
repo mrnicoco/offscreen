@@ -7,6 +7,7 @@ import { Engine, EngineMistake } from '../wasm/engine.ts'
 export type Order =
   | { do: 'start'; files: string; speaker?: MessagePort }  // the address of the project's files
   | { do: 'load'; project: Obj }
+  | { do: 'piece'; layer: string; from?: number; frames?: number; sound?: Float32Array }
   | { do: 'baked' }                                        // a plugin layer has a new recording
   | { do: 'play'; on: boolean; seconds: number; jump: number }
   | { do: 'loop'; from: number; to: number }
@@ -122,6 +123,11 @@ onmessage = async ({ data }: MessageEvent<Order>) => {
         engine = await Engine.start()
         return follow()
       case 'load': wanted = data.project; return follow()
+      case 'piece': {
+        const { sound, ...command } = data
+        engine?.ask({ ...command, folder }, sound && new Uint8Array(sound.buffer, sound.byteOffset, sound.byteLength))
+        return
+      }
       case 'baked': absent.clear(); given.delete('baked/index.json'); anew = true; wanted ??= loaded; return follow()
       case 'play':
         jump = data.jump; waiting = 0; playing = data.on

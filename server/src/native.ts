@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import type { Obj, Op } from './address.ts'
 import type { Disk } from './disk.ts'
 import { command, Engine } from './engine.ts'
-import { wavHead } from './files.ts'
+import { jobAt, wavHead } from './files.ts'
 import { measure } from './loudness.ts'
 import type { Bake, MidiPart, RenderOptions, Sound } from './store.ts'
 
@@ -19,6 +19,10 @@ export class Native implements Sound {
   constructor(program: string, disk: Disk) { this.program = resolve(program); this.#disk = disk; this.#checker = new Engine(this.program, 1); this.#striker = new Engine(this.program, 1) }
 
   async check(id: string, project: Obj) { return ((await this.#checker.ask({ do: 'check', project, folder: this.#disk.folder(id) })).reply.bakes ?? []) as Bake[] }
+  async job(id: string, project: Obj, path: string) {
+    const { reply } = await this.#checker.ask({ do: 'check', jobs: true, project, folder: this.#disk.folder(id) })
+    return jobAt(reply.bakes as Bake[] | undefined, path)
+  }
   catalogue() { return (this.#catalogue ??= command(this.program, ['catalogue']).then(t => JSON.parse(t) as Obj)) }
 
   async #inWork<T>(id: string, job: (work: string) => Promise<T>): Promise<T> {

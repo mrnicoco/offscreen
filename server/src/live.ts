@@ -32,7 +32,7 @@ const rate = 48000, frames = 4800, ahead = 0.5  // seconds of sound kept in the 
 
 export async function listen(socket: WebSocket, project: Project, program: string, folder: string) {
   const engine = new Engine(program)
-  let playing = false, counter = 0, position = 0, sent = 0, began = 0, busy = false, loop = { from: 0, to: 0 }
+  let playing = false, counter = 0, position = 0, sent = 0, began = 0, busy = false, jumps = 0, loop = { from: 0, to: 0 }
   let tried: Op[] = [], only: Only = {}, loaded: Obj | undefined, wanted = false, following: Promise<void> | undefined
   const say = (message: object) => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message)) }
   const failed = (e: unknown) => { say({ type: 'mistake', message: e instanceof Mistake ? e.message : 'the engine stopped' }); if (!(e instanceof Mistake)) socket.close(1011) }
@@ -59,14 +59,14 @@ export async function listen(socket: WebSocket, project: Project, program: strin
 
   const flush = () => { ++counter; sent = 0; began = performance.now(); say({ type: 'flush', counter, position }) }
   const clock = setInterval(async () => {
-    if (!playing || busy) return
+    if (!playing || busy || jumps) return
     busy = true
     try {
-      while (playing && sent - (performance.now() - began) / 1000 < ahead && socket.bufferedAmount < 1 << 20) {
+      while (playing && !jumps && sent - (performance.now() - began) / 1000 < ahead && socket.bufferedAmount < 1 << 20) {
         if (loop.to && Math.abs(position - loop.to) < 1e-6) position = loop.from
         const now = counter, untilTurn = position < loop.to ? Math.round((loop.to - position) * rate) : Infinity
         const { reply, data } = await engine.ask({ do: 'render', frames: Math.max(1, Math.min(frames, untilTurn)) })
-        if (now !== counter) continue  // it was calculated before a jump
+        if (now !== counter || jumps) continue  // it was calculated before a jump
         const out = Buffer.alloc(12 + data.length / 2)
         out.writeUInt32LE(counter, 0); out.writeDoubleLE(position, 4)
         for (let i = 0; i < data.length / 4; ++i) out.writeInt16LE(Math.round(Math.max(-1, Math.min(1, data.readFloatLE(4 * i))) * 32767), 12 + 2 * i)
@@ -89,7 +89,10 @@ export async function listen(socket: WebSocket, project: Project, program: strin
       switch (w.do) {
         case 'play': if (!playing) { flush(); playing = true } break
         case 'pause': playing = false; break
-        case 'seek': position = Number((await engine.ask({ do: 'seek', seconds: w.seconds })).reply.position); flush(); break
+        case 'seek':
+          ++jumps
+          try { position = Number((await engine.ask({ do: 'seek', seconds: w.seconds })).reply.position); flush() } finally { --jumps }
+          break
         case 'loop':
           await engine.ask({ do: 'loop', from: w.from, to: w.to })
           loop = { from: Math.round(w.from * 3000) / 3000, to: Math.round(w.to * 3000) / 3000 }  // the engine counts in steps of 16 samples

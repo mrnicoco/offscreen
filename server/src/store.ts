@@ -33,6 +33,7 @@ export type MidiPart = { track?: string; pattern?: string }
 
 export interface Sound {
   check(id: string, project: Obj): Promise<Bake[]>             // throws a Mistake that explains what is wrong
+  job(id: string, project: Obj, path: string): Promise<Bake>   // of a plugin layer, with its job, also if its bake is ready
   catalogue(): Promise<Obj>
   importMidi(id: string, project: Obj, name: string, midi: Uint8Array, options: { seconds: number; ownTempo: boolean; track?: string }): Promise<{ ops: Op[]; remarks: string }>
   exportMidi(id: string, project: Obj, part?: MidiPart): Promise<Uint8Array>

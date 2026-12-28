@@ -71,6 +71,11 @@ export class Player {
   // A plugin layer has a new recording.
   baked() { this.#struck.clear(); for (const w of [this.#band, this.#helper]) this.#order(w, { do: 'baked' }) }
 
+  // What the other computer plays right now, before its bake is finished: float stereo, or nothing for silence, from a sample
+  // that counts from the start of the layer. It is heard instead of the bake until `dropPieces`.
+  piece(layer: string, from: number, frames: number, sound?: Float32Array) { this.#order(this.#band, { do: 'piece', layer, from, frames, ...(sound ? { sound } : {}) }) }
+  dropPieces(layer: string) { this.#order(this.#band, { do: 'piece', layer }) }
+
   #send(helperToo: boolean) {
     if (!this.#project) return
     try {

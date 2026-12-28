@@ -263,6 +263,9 @@ test('a plugin layer waits for its bake', async () => {
   await writeFile(join(baked, `${key}.wav`), Buffer.concat([wavHead(4800, true), Buffer.alloc(38400)]))
   await project.recheck()
   assert.deepEqual(said, ['strings/source missing', 'strings/source ready'])
+  assert.equal(project.bakes![0].job, undefined)
+  assert.deepEqual((await server.projects.sound.job('plugins', project.data, 'strings/source')).job, job)
+  await assert.rejects(server.projects.sound.job('plugins', project.data, 'strings'), /no plugins/)
 })
 
 test('files arrive whole or in parts, and are read from anywhere', async () => {
