@@ -149,6 +149,8 @@ export async function createApp({ url, password, store, sound, readme, page }: S
       if (!known(req) || !req.headers.has('origin') || !ownPage(req) || !access.person(req)) return send(403, { error: 'log in first' })
       return projects.get(new URL(req.url).searchParams.get('project') ?? '').catch(() => send(404, { error: 'there is no such project' }))
     },
+    // Whether this is the program that plays plugins, with its key. A page of another site can't pretend to be it.
+    computer(req: Request): boolean { return known(req) && !req.headers.has('origin') && access.connector(req) !== undefined },
     close() { projects.close() },
   }
 }

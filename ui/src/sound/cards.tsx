@@ -1,19 +1,21 @@
 // The cards of a layer in the order that the sound takes: what it holds, its source, its effects, and where it goes.
 import { type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Icon } from '../controls/Icon.tsx'
-import { openMenu } from '../controls/menu.tsx'
+import { type MenuItem, openMenu } from '../controls/menu.tsx'
 import { Setting, Typed } from '../controls/Setting.tsx'
 import { useFound } from '../controls/useFound.ts'
 import { type Carried, pull, startDrag } from '../core/drag.ts'
 import { studio } from '../core/studio.ts'
 import { useDrop } from '../core/useDrop.ts'
 import { useStudio } from '../core/useStudio.ts'
-import { type Found, layerName, settingsOf, title } from './address.ts'
+import { type Found, layerName, resolve, settingsOf, title } from './address.ts'
 import { Choices, layerItems, nameAt, Power, project } from './Choices.tsx'
 import { EffectGraph, hasGraph } from './EffectGraph.tsx'
-import { addEffect, addSend, flip, fresh, moveEffect, newSources, sendTargets } from './edits.ts'
+import { addEffect, addSend, flip, fresh, moveEffect, sendTargets } from './edits.ts'
 import { partsOf, push } from './feel.ts'
 import { PluginCard } from './PluginCard.tsx'
+import { pluginItems, pluginOf } from './plugins.ts'
+import { sourceItems } from './sources.ts'
 import { idOf, isObj, join, objects, type Obj } from './types.ts'
 import { wordsOf } from './words.ts'
 
@@ -93,16 +95,8 @@ export function SourceCard({ at }: { at: string }) {
   if (!found) return null
   const source = found.value as Obj, type = String(source.type)
   if (type === 'plugin') return <PluginCard found={found} />
-  // Another kind of source keeps the notes, because they are not part of the sound.
-  const change = (to: (typeof newSources)[number]) => {
-    const kept = to.type === 'synth' ? Object.fromEntries(['notes', 'placements', 'controls'].filter(k => source[k] !== undefined).map(k => [k, source[k]])) : {}
-    studio.edit(`Made ${nameAt(at)} with a ${to.name.toLowerCase()}`, [{ op: 'set', at: `${at}/source`, value: { ...to.source, ...kept } }])
-    studio.select({ setting: null })
-  }
-  const plays = objects(source.notes).length + objects(source.placements).length > 0
-  const others = newSources.filter(s => !plays || s.type === 'synth')
   const kind = type === 'drums' ? <h3>Drum pads</h3>
-    : <button className="kind" aria-haspopup="menu" title="Make this sound with something else" onClick={e => openMenu(e.currentTarget, [{ title: 'Make this sound with' }, ...others.map(s => ({ label: s.name, checked: s.type === type, run: () => { if (s.type !== type) change(s) } }))], 'Source')}>{found.name}<Icon name="open" size={9} /></button>
+    : <button className="kind" aria-haspopup="menu" title="Make this sound with something else" onClick={e => openMenu(e.currentTarget, sourceItems(e.currentTarget, at, source), 'Source')}>{found.name}<Icon name="open" size={9} /></button>
   if (type === 'drums') return null
   return <Card name={kind} head={typeof source.file === 'string' && <span className="soft cut">{lastOf(source.file)}</span>}>
     <div className="stack"><Choices found={found} /><Knobs found={found} /></div>
@@ -140,12 +134,23 @@ const families = [
 export function chooseEffect(place: Element, layer: string, before?: string) {
   const catalogue = studio.state.catalogue!, known = new Set(families.flatMap(f => f.types)), more = Object.keys(catalogue.effects).filter(t => !known.has(t))
   const groups = [...families, ...(more.length ? [{ title: 'More', types: more }] : [])]
-  openMenu(place, groups.flatMap(g => [{ title: g.title }, ...g.types.filter(t => catalogue.effects[t]).map(type => ({ label: title(type), run: () => {
+  openMenu(place, groups.flatMap((g): MenuItem[] => [{ title: g.title }, ...g.types.filter(t => catalogue.effects[t]).map(type => ({ label: title(type), run: () => {
     const { ops, at } = addEffect(project(), catalogue, layer, type, before)
     studio.edit(`Added ${/^[aeiou]/.test(type) ? 'an' : 'a'} ${title(type).toLowerCase()} to ${nameAt(layer)}`, ops)
     studio.select({ layer, setting: null, items: [] })
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector(`[data-card="${CSS.escape(at)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })))
-  } }))]), 'Add an effect')
+  } }))]).concat(pluginEffects(place, layer)), 'Add an effect')
+}
+// Plugins can only stand right behind a plugin or a recording, because the studio PC plays them together, ahead of time.
+function pluginEffects(place: Element, layer: string): MenuItem[] {
+  const source = resolve(project(), studio.state.catalogue!, `${layer}/source`)?.value as Obj | undefined
+  if (source?.type !== 'plugin' && !(source?.type === 'file' && Object.keys(source).every(k => k === 'type' || k === 'file'))) return []
+  return pluginItems(place, 'effect', p => {
+    const said = `Added ${p.name} to ${nameAt(layer)}`
+    studio.edit(said, source.type === 'plugin' ? [{ op: 'add', to: `${layer}/source/plugins`, item: pluginOf(p, objects(source.plugins)) }]
+      : [{ op: 'set', at: `${layer}/source`, value: { type: 'plugin', file: source.file!, plugins: [pluginOf(p)] } }])
+    studio.select({ layer, setting: null, items: [] })
+  })
 }
 
 // An effect that is dropped goes before this one, or to the end. With Alt, the first one stays where it was.

@@ -64,6 +64,13 @@ test('a project without a master has one that stays the same', () => {
   assert.equal(resolve(project, catalogue, 'master')!.value, resolve(project, catalogue, 'master')!.value)
 })
 
+test('a setting of a plugin has the name and the first value that the studio PC tells', () => {
+  const project: Obj = { tracks: [{ id: 'pad', source: { type: 'plugin', plugins: [{ id: 'synth', plugin: 'ab12', parameters: { 48: 0.7 } }] } }] }, at = 'pad/source/synth/parameters/48'
+  assert.equal(resolve(project, catalogue, at)!.name, 'Setting 48')
+  const found = resolve(project, { ...catalogue, parameters: { AB12: [{ id: '48', name: 'Cutoff', initial: 0.5, unit: 'Hz', reads: ['20', '20000'] }] } }, at)!
+  assert.deepEqual([found.name, found.value, found.spec!.initial, found.spec!.reads], ['Cutoff', 0.7, 0.5, ['20 Hz', '20000 Hz']])
+})
+
 test('a synth without oscillators has its standard one', () => {
   const project: Obj = { offscreen: 1, tracks: [{ id: 'keys', source: { type: 'synth' } }] }
   assert.equal(resolve(project, catalogue, 'keys/source/main/level_db')!.kind, 'setting')

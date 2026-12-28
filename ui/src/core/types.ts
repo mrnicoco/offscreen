@@ -47,13 +47,17 @@ export type Project = {
 // A step of the history. The server sends the operations of new steps only.
 export type Edit = { n: number; at: string; by: string; label: string; ops?: Op[]; undoes?: number[] }
 
-export type Spec = { initial: number; low: number; high: number; unit: string; depth?: true }  // a depth counts both ways from zero
+export type Spec = { initial: number; low: number; high: number; unit: string; depth?: true; reads?: string[]; steps?: number }  // a depth counts both ways from zero
 export type Specs = Record<string, Spec>
 export type Catalogue = {
   layer: Specs; send: Specs; sources: Record<string, Specs>; oscillator: Specs; effects: Record<string, Specs>
   equaliser_band: Specs; modulators: Record<string, Specs>; drum_kit: Layer[]
   choices?: Choices
+  parameters?: Record<string, Parameter[]>  // of the plugins that the studio PC described, by their class
 }
+// A plugin of the studio PC, and one of its settings, from 0 to 1. `reads` is how a few evenly spaced values are written.
+export type Plugin = { plugin: string; name: string; maker?: string; version?: string; instrument?: boolean; problem?: string }
+export type Parameter = { id: string; name: string; initial: number; value?: number; unit?: string; group?: string; steps?: number; reads?: string[] }
 // What is chosen from a list instead of set to a number, by the name of the setting. The first one is the standard.
 export type Options = Record<string, (string | number | boolean)[]>
 export type Choices = { layer: Options; pad: Options; send: Options; oscillator: Options; equaliser_band: Options; sources: Record<string, Options>; effects: Record<string, Options>; modulators: Record<string, Options> }

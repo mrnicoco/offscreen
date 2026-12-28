@@ -17,11 +17,12 @@ export class Engine {
   constructor(program: string, threads = 0) { this.#program = program; this.#threads = threads }
 
   // Answers arrive in the order of the questions. A mistake in a project becomes an error with the engine's explanation.
-  ask(command: Obj): Promise<Answer> {
+  ask(command: Obj, data?: Uint8Array): Promise<Answer> {
     const process = this.#process ?? this.#start()
     return new Promise((done, fail) => {
       this.#waiting.push({ done, fail })
-      process.stdin.write(JSON.stringify(command) + '\n')
+      process.stdin.write(JSON.stringify(data ? { ...command, bytes: data.length } : command) + '\n')
+      if (data) process.stdin.write(data)
     })
   }
 

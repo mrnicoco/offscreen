@@ -1,7 +1,7 @@
 // The Offscreen server: its projects, and the live link that keeps this page and everybody else's in step.
 import type { Player, PlayerEvents } from './player.ts'
 import { streamed } from './streamed.ts'
-import type { Catalogue, Edit, Op, Project } from './types.ts'
+import type { Catalogue, Edit, Op, Parameter, Plugin, Project } from './types.ts'
 
 export async function get<T>(path: string, options?: RequestInit): Promise<T> {
   const r = await fetch(path, options)
@@ -25,10 +25,19 @@ export type LinkEvents = PlayerEvents & {
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
   baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
-  computer(online: boolean): void         // whether the studio PC is there
+  computer(online: boolean, plugins: Plugin[], searching: boolean): void  // whether the studio PC is there, and what it has
+  described(plugin: string, from: number, parameters: Parameter[]): void
+  window(at: string, open: boolean): void
+  changed(path: string, at: string, moved: Record<string, number>): void  // somebody turns a knob in the window of a plugin
+  piece(head: Piece, sound: Float32Array | undefined): void
+  trouble(message: string): void
   lost(): void
 }
+export type Piece = { path: string; ref: number | null; from: number; frames: number }
+// What server/src/plugins.ts does for a page.
+export type Wish = { do: 'window'; at: string; open: boolean } | { do: 'render'; path: string; from: number; to: number } | { do: 'describe'; plugin: string } | { do: 'scan' }
 export type Link = {
+  ask(ref: number, wish: Wish): void
   edit(ref: number, label: string, ops: Op[]): void
   undo(ref: number, edit: number): void
   restore(ref: number, edit: number): void
@@ -59,7 +68,11 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
       case 'baking': return events.baking(m.key, m.done)
-      case 'plugins': return events.computer(m.online === true)
+      case 'plugins': return events.computer(m.online === true, m.plugins ?? [], m.searching === true)
+      case 'described': return events.described(m.plugin, m.from, m.parameters)
+      case 'window': return events.window(m.at, m.open)
+      case 'changed': return events.changed(m.path, m.at, m.moved)
+      case 'trouble': return events.trouble(m.message)
       default: return stream?.hear(m)
     }
   }
@@ -70,13 +83,18 @@ export function connect(id: string, events: LinkEvents): Link {
 
   socket.onclose = () => { stream?.player.close(); if (!closed) events.lost() }
   socket.onmessage = ({ data }) => {
-    if (typeof data !== 'string') return stream?.hear(data)
+    if (typeof data !== 'string') {
+      if (stream) return stream.hear(data)
+      const size = new DataView(data).getUint32(0, true), sound = data.slice(4 + size)
+      return events.piece(JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, size))), sound.byteLength ? new Float32Array(sound) : undefined)
+    }
     const m = JSON.parse(data)
     if (m.type === 'project') ready = choose(import.meta.env.DEV && new URLSearchParams(location.search).get('sound') || m.sound).catch(e => events.mistake(e.message))
     // Everything after the first message waits for the player, and stays in order.
     if (stream) read(m); else void ready?.then(() => { if (!closed) read(m) })
   }
   return {
+    ask: (ref, wish) => send({ ...wish, ref }),
     edit: (ref, label, ops) => send({ do: 'edit', ref, label, ops }),
     undo: (ref, edit) => send({ do: 'undo', ref, edit }),
     restore: (ref, edit) => send({ do: 'restore', ref, edit }),

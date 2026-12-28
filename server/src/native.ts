@@ -25,22 +25,12 @@ export class Native implements Sound {
   }
   catalogue() { return (this.#catalogue ??= command(this.program, ['catalogue']).then(t => JSON.parse(t) as Obj)) }
 
-  async #inWork<T>(id: string, job: (work: string) => Promise<T>): Promise<T> {
-    const work = join(this.#disk.folder(id), `.work-${randomUUID()}`)
-    await mkdir(work)
-    try { return await job(work) } finally { await rm(work, { recursive: true, force: true }) }
+  async importMidi(id: string, project: Obj, name: string, midi: Uint8Array, { seconds, ownTempo, track }: { seconds: number; ownTempo: boolean; track?: string }) {
+    const { reply } = await this.#checker.ask({ do: 'import-midi', project, folder: this.#disk.folder(id), name, seconds, own_tempo: ownTempo, ...(track ? { track } : {}) }, midi)
+    return { ops: reply.ops as unknown as Op[], remarks: ((reply.remarks ?? []) as string[]).join('\n') }
   }
 
-  importMidi(id: string, project: Obj, name: string, midi: Uint8Array, { seconds, ownTempo, track }: { seconds: number; ownTempo: boolean; track?: string }) {
-    return this.#inWork(id, async work => {
-      const file = join(work, `${name}.mid`)
-      await writeFile(file, midi)
-      const { reply } = await this.#checker.ask({ do: 'import-midi', project, folder: this.#disk.folder(id), name, file, seconds, own_tempo: ownTempo, ...(track ? { track } : {}) })
-      return { ops: reply.ops as unknown as Op[], remarks: ((reply.remarks ?? []) as string[]).join('\n') }
-    })
-  }
-
-  // The engine looks for the files of a project next to its project file, so these two stay out of the work folder.
+  // The engine looks for the files of a project next to its project file.
   async #beside<T>(id: string, project: Obj, job: (path: string) => Promise<T>): Promise<T> {
     const path = join(this.#disk.folder(id), `.work-${randomUUID()}.json`)
     try { await writeFile(path, JSON.stringify(project)); return await job(path) } finally { await rm(path, { force: true }) }

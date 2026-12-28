@@ -6,7 +6,7 @@
 //   {"do": "try", "ops": [...]}                              heard by this browser only, until an edit or a try without ops
 //   {"do": "listen", "solo": ["boom"], "mute": [...]}        the same for hearing some layers, clips or placements alone
 //   {"do": "edit", "label": "...", "ops": [...]}, {"do": "undo", "edit": 7, "force": false}, {"do": "restore", "edit": 3}
-// A "ref" comes back with the answer.
+// and what plugins.ts lists. A "ref" comes back with the answer.
 // It receives JSON ("project", "edit", "bakes", "done", "mistake", "meters", "flush", "ended") and sound: a 32-bit counter
 // that grows when older sound must be thrown away, the position as a 64-bit float, then 16-bit stereo at 48 kHz, little-endian.
 import type { WebSocket } from 'ws'
@@ -15,6 +15,7 @@ import { apply, Mistake, type Obj, type Op } from './address.ts'
 import { Engine } from './engine.ts'
 import { glides, heard, type Only } from './heard.ts'
 import { bakesOf, carryOut, changes, opening, operation, ref } from './messages.ts'
+import { isWish, type Line, type Plugins, unpacked, wishes } from './plugins.ts'
 import type { Project } from './projects.ts'
 import type { Bake, Edit } from './store.ts'
 
@@ -25,15 +26,22 @@ const wish = z.discriminatedUnion('do', [
   z.object({ do: z.literal('loop'), from: z.number().min(0).default(0), to: z.number().min(0).default(0), ref }),
   z.object({ do: z.literal('try'), ops: z.array(operation).max(10000), ref }),
   z.object({ do: z.literal('listen'), solo: parts, mute: parts, ref }),
-  ...changes,
+  ...changes, ...wishes,
 ])
 
 const rate = 48000, frames = 4800, ahead = 0.5  // seconds of sound kept in the browser, so an edit is heard after about that long
 
-export async function listen(socket: WebSocket, project: Project, program: string, folder: string) {
+export async function listen(socket: WebSocket, project: Project, program: string, folder: string, plugins: Plugins, pages: Map<Line, string>) {
   const engine = new Engine(program)
   let playing = false, counter = 0, position = 0, sent = 0, began = 0, busy = false, jumps = 0, loop = { from: 0, to: 0 }
   let tried: Op[] = [], only: Only = {}, loaded: Obj | undefined, wanted = false, following: Promise<void> | undefined
+  const previews = new Map<string, unknown>()  // the last "ref" for each layer that this browser asked to hear
+  const drop = (path: string) => { if (previews.delete(path)) engine.ask({ do: 'piece', layer: path }).catch(failed) }
+  const line: Line = { send(m) {  // the engine of this browser plays the pieces of a preview
+    if (typeof m === 'string') return void (socket.readyState === socket.OPEN && socket.send(m))
+    const { head, sound } = unpacked(m)
+    if (previews.has(head.path) && previews.get(head.path) === head.ref) engine.ask({ do: 'piece', layer: head.path, from: head.from, frames: head.frames }, sound.length ? sound : undefined).catch(failed)
+  } }
   const say = (message: object) => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message)) }
   const failed = (e: unknown) => { say({ type: 'mistake', message: e instanceof Mistake ? e.message : 'the engine stopped' }); if (!(e instanceof Mistake)) socket.close(1011) }
 
@@ -55,7 +63,7 @@ export async function listen(socket: WebSocket, project: Project, program: strin
   }
 
   const onEdit = (edit: Edit) => { say({ type: 'edit', edit }); tried = []; void follow() }
-  const onBakes = (bakes: Bake[]) => { say(bakesOf(bakes)); loaded = undefined; void follow() }
+  const onBakes = (bakes: Bake[]) => { say(bakesOf(bakes)); for (const b of bakes) if (b.state === 'ready') drop(b.path); loaded = undefined; void follow() }
 
   const flush = () => { ++counter; sent = 0; began = performance.now(); say({ type: 'flush', counter, position }) }
   const clock = setInterval(async () => {
@@ -78,7 +86,7 @@ export async function listen(socket: WebSocket, project: Project, program: strin
     } catch (e) { playing = false; failed(e) } finally { busy = false }
   }, 40)
 
-  const close = () => { clearInterval(clock); project.off('edit', onEdit); project.off('bakes', onBakes); engine.close() }
+  const close = () => { clearInterval(clock); pages.delete(line); project.off('edit', onEdit); project.off('bakes', onBakes); engine.close() }
   socket.on('close', close)
   socket.on('error', close)
   socket.on('message', async data => {
@@ -103,7 +111,12 @@ export async function listen(socket: WebSocket, project: Project, program: strin
           tried = w.ops; void follow(); break
         }
         case 'listen': only = { solo: w.solo, mute: w.mute }; void follow(); break
-        default: result = { edit: (await carryOut(project, 'You', w)).n }
+        default:
+          if (isWish(w)) {
+            if (w.do === 'render') { drop(w.path); previews.set(w.path, w.ref ?? null) }
+            await plugins.asked(project, w, line); break
+          }
+          result = { edit: (await carryOut(project, 'You', w)).n }
       }
       say({ type: 'done', ref: w.ref, ...result })
     } catch (e) {
@@ -115,6 +128,8 @@ export async function listen(socket: WebSocket, project: Project, program: strin
   project.on('bakes', onBakes)
   say(opening(project, 'server'))
   if (project.bakes?.length) say(bakesOf(project.bakes))
+  pages.set(line, project.id)
+  plugins.greet(line)
   await follow()
   void project.recheck().catch(failed)
 }
