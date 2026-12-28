@@ -16,7 +16,7 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S plugin-host -B build -A x64 -DOFFSCREEN_TEST_PLUGINS=ON
+      - run: cmake -S plugin-host -B build -A x64 -DOFFSCREEN_TEST_PLUGINS=ON "-DOFFSCREEN_VERSION=$(git log -1 --format=%cs) $(git rev-parse --short HEAD)"
       - run: cmake --build build --config Release --parallel
       - run: ./build/tests/Release/host_tests.exe "$pwd/build/plugins"
         timeout-minutes: 3
@@ -41,6 +41,20 @@ jobs:
       - name: Play every plugin and open its window
         timeout-minutes: 15
         run: ./build/tests/Release/tour.exe "$pwd/tour" "pwsh -File $pwd/plugin-host/tests/picture.ps1"
+      - name: Take pictures of the program while it searches
+        timeout-minutes: 3
+        env:
+          OFFSCREEN_PLUGINS_DATA: ${{ github.workspace }}/fresh
+          OFFSCREEN_TEST_SLOW: 15  # seconds that the test plugin takes to open, as some real ones do
+          OFFSCREEN_PLUGINS_PATH: ${{ github.workspace }}/build/plugins
+        run: |
+          $p = Start-Process build/Release/offscreen-plugins.exe -PassThru
+          Start-Sleep 8
+          ./plugin-host/tests/picture.ps1 "$pwd/tour/search-now.png"
+          Start-Sleep 20
+          ./plugin-host/tests/picture.ps1 "$pwd/tour/search-over.png"
+          if ($p.HasExited) { throw 'the program ended' }
+          Stop-Process $p
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -113,7 +113,7 @@ void Library::keep() const {
   fs::rename(draft, pathFrom(file_), e);
 }
 
-void Library::scan(const std::atomic<bool>& stop, const std::function<void(const std::string&)>& found) {
+void Library::scan(const std::atomic<bool>& stop, const std::function<void(const Progress&)>& progress, const std::function<void()>& found) {
   auto paths = VST3::Hosting::Module::getModulePaths();
   std::set<std::string> here(paths.begin(), paths.end());
   if (auto* more = std::getenv("OFFSCREEN_PLUGINS_PATH")) {  // one more folder, for the tests
@@ -124,13 +124,17 @@ void Library::scan(const std::atomic<bool>& stop, const std::function<void(const
     std::lock_guard guard(lock_);
     for (auto it = known_.begin(); it != known_.end();) it = here.count(it.key()) ? std::next(it) : known_.erase(it);
   }
+  std::vector<std::pair<std::string, std::string>> fresh;  // path and stamp
   for (auto& path : here) {
     if (stop) return;
     auto stamp = stampOf(path);
-    {
-      std::lock_guard guard(lock_);
-      if (known_.contains(path) && known_[path].value("stamp", "") == stamp) continue;
-    }
+    std::lock_guard guard(lock_);
+    if (!known_.contains(path) || known_[path].value("stamp", "") != stamp) fresh.push_back({ path, stamp });
+  }
+  for (size_t i = 0; i < fresh.size(); ++i) {
+    auto& [path, stamp] = fresh[i];
+    if (stop) return;
+    progress({ i, fresh.size(), utf8(pathFrom(path).stem()) });
     auto plugins = read(path, stop);
     if (stop) return;
     {
@@ -138,8 +142,9 @@ void Library::scan(const std::atomic<bool>& stop, const std::function<void(const
       known_[path] = { { "stamp", stamp }, { "plugins", plugins } };
       keep();
     }
-    found(path);
+    found();
   }
+  if (!fresh.empty()) progress({ fresh.size(), fresh.size(), "" });
   std::lock_guard guard(lock_);
   keep();
 }
@@ -156,6 +161,12 @@ std::string Library::pathOf(const std::string& uid) const {
   std::lock_guard guard(lock_);
   for (auto& [path, file] : known_.items()) for (auto& p : file["plugins"]) if (p.value("plugin", "") == uid) return path;
   return {};
+}
+
+std::string Library::nameOf(const std::string& uid) const {
+  std::lock_guard guard(lock_);
+  for (auto& [path, file] : known_.items()) for (auto& p : file["plugins"]) if (p.value("plugin", "") == uid) return p.value("name", uid);
+  return uid;
 }
 
 Json Library::parameters(const std::string& uid) const {

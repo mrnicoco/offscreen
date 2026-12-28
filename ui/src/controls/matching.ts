@@ -1,6 +1,8 @@
+import type { State } from '../core/studio.ts'
+
 export type MenuItem =
   | { label: string; run: () => void; hint?: string; checked?: boolean; disabled?: boolean }
-  | { title: string }
+  | { title: string; live?: (s: State) => string }  // `live` keeps the title up to date while the menu is open
   | '-'
 
 // The entries with every typed word in their label or hint, below their titles.

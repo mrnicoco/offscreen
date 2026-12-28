@@ -149,10 +149,11 @@ export function addMenu(files: () => void, place?: Element): MenuItem[] {
     } })),
     { label: 'Recording…', hint: 'or drop a file', run: files },
     ...(place ? pluginItems(place, 'instrument', p => {
-      const { project, selection } = studio.state, { ops, at } = addTrack(project!, { name: p.name, kind: 'track', source: { type: 'plugin', plugins: [pluginOf(p)], placements: [] } } as unknown as Omit<Layer, 'id'>, homeOf(project!, selection.layer, 'Synth'))
+      const { project, selection } = studio.state, plugin = pluginOf(p), { ops, at } = addTrack(project!, { name: p.name, kind: 'track', source: { type: 'plugin', plugins: [plugin], placements: [] } } as unknown as Omit<Layer, 'id'>, homeOf(project!, selection.layer, 'Synth'))
       studio.edit(`New track: ${p.name}`, ops)
       studio.select({ layer: at, setting: null, items: [] })
-      studio.show('notes')
+      studio.show('sound')  // whose card tells that the window opens
+      return `${at}/source/${plugin.id}`
     }) : []),
   ]
 }

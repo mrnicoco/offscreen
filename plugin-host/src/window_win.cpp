@@ -14,7 +14,7 @@ constexpr const wchar_t* kClass = L"OffscreenPlugin";
 
 class WinWindow : public Window, public U::ImplementsNonDestroyable<U::Directly<IPlugFrame>> {
  public:
-  WinWindow(Plugin& plugin, const std::string& title, std::function<void()> closed) : closed_(std::move(closed)), view_(plugin.view()) {
+  WinWindow(Plugin& plugin, const std::string& title, std::function<void()> closed, std::function<void()> left) : closed_(std::move(closed)), left_(std::move(left)), view_(plugin.view()) {
     if (!view_ || view_->isPlatformTypeSupported(kPlatformTypeHWND) != kResultTrue) throw Error(plugin.name() + " has no window");
     static bool known = [] {
       WNDCLASSW c {};
@@ -73,6 +73,7 @@ class WinWindow : public Window, public U::ImplementsNonDestroyable<U::Directly<
     auto* self = reinterpret_cast<WinWindow*>(GetWindowLongPtrW(w, GWLP_USERDATA));
     if (!self) return DefWindowProcW(w, m, a, b);
     if (m == WM_CLOSE) return self->closed_(), 0;   // it goes once its last change is kept
+    if (m == WM_ACTIVATE && LOWORD(a) == WA_INACTIVE) self->left_();
     if (m == WM_DPICHANGED) self->scale();
     if (m == WM_SIZE && !self->fitting_ && a != SIZE_MINIMIZED) {
       ViewRect r { 0, 0, LOWORD(b), HIWORD(b) };
@@ -95,7 +96,7 @@ class WinWindow : public Window, public U::ImplementsNonDestroyable<U::Directly<
     return DefWindowProcW(w, m, a, b);
   }
 
-  std::function<void()> closed_;
+  std::function<void()> closed_, left_;
   IPtr<IPlugView> view_;
   HWND window_ = nullptr;
   DWORD style_ = 0;
@@ -104,8 +105,8 @@ class WinWindow : public Window, public U::ImplementsNonDestroyable<U::Directly<
 
 }  // namespace
 
-std::unique_ptr<Window> openWindow(Plugin& plugin, const std::string& title, std::function<void()> closed) {
-  return std::make_unique<WinWindow>(plugin, title, std::move(closed));
+std::unique_ptr<Window> openWindow(Plugin& plugin, const std::string& title, std::function<void()> closed, std::function<void()> left) {
+  return std::make_unique<WinWindow>(plugin, title, std::move(closed), std::move(left));
 }
 
 }  // namespace offscreen

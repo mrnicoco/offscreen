@@ -5,7 +5,7 @@ import { type App, createApp } from '../src/app.ts'
 import { Mistake } from '../src/address.ts'
 import * as z from 'zod'
 import { bakesOf, carryOut, changes, opening } from '../src/messages.ts'
-import { isWish, Plugins, wishes } from '../src/plugins.ts'
+import { isWish, Plugins, silence, wishes } from '../src/plugins.ts'
 import type { Project } from '../src/projects.ts'
 import { Keep } from './keep.ts'
 import type { Renderer } from './renderer.ts'
@@ -40,6 +40,7 @@ export class Studio extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))  // answers without waking this object
     this.#keep = new Keep(ctx.storage, env.FILES, (id, edit) => {
       const text = JSON.stringify({ type: 'edit', edit })
       for (const socket of ctx.getWebSockets(id)) try { socket.send(text) } catch { /* it is closing */ }
@@ -70,7 +71,11 @@ export class Studio extends DurableObject<Env> {
   #isComputer(socket: WebSocket) { return this.ctx.getTags(socket).includes(computers) }
   #computer(): WebSocket | undefined {  // the one that connected last
     const since = (s: WebSocket) => (s.deserializeAttachment() as { since: number }).since
-    return this.ctx.getWebSockets(computers).filter(s => s.readyState === WebSocket.OPEN).sort((a, b) => since(b) - since(a))[0]
+    const awake = (s: WebSocket) => {  // an older program never sends a "ping"
+      const last = this.ctx.getWebSocketAutoResponseTimestamp(s)
+      return !last || Date.now() - last.getTime() < silence
+    }
+    return this.ctx.getWebSockets(computers).filter(s => s.readyState === WebSocket.OPEN && awake(s)).sort((a, b) => since(b) - since(a))[0]
   }
 
   // Tells the pages of a project which plugin layers have their sound.
@@ -130,7 +135,9 @@ export class Studio extends DurableObject<Env> {
 
   async webSocketClose(socket: WebSocket) {
     if (!this.#isComputer(socket)) return
-    await this.#open((socket.deserializeAttachment() as { url: string }).url)
+    const { url, since } = socket.deserializeAttachment() as { url: string; since: number }, now = this.#computer()
+    if (now && (now.deserializeAttachment() as { since: number }).since > since) return  // it has connected again meanwhile
+    await this.#open(url)
     this.#plugins!.gone()
   }
   webSocketError(socket: WebSocket) { return this.webSocketClose(socket) }

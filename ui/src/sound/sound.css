@@ -13,6 +13,9 @@
 .chain { flex: 1; min-height: 0; display: flex; gap: 6px; padding: 8px; overflow-x: auto; overflow-y: hidden; background: var(--edge); }
 .card, .column { flex: none; display: flex; flex-direction: column; min-height: 0; border-radius: 7px; background: var(--panel); }
 .card > header, .column > header { display: flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 6px 0 12px; border-radius: 7px 7px 0 0; background: #e3e6ea; }
+.card .button.window { align-self: flex-start; background: var(--ink); color: #fff; }
+.card .button.window[aria-pressed=true] { background: var(--hover); color: var(--ink); }
+.card .button.window:disabled { opacity: .4; }
 .card h3, .column h3 { font-size: 14px; white-space: nowrap; }
 .card > header .button.quiet, .column > header .button.quiet, .mover > header .button.quiet, .part > header .button.quiet { height: 24px; padding: 0 6px; }
 .card > .body, .column > .body { flex: 1; min-height: 0; display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; overflow-y: auto; }

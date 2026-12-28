@@ -2,6 +2,7 @@
 #include "tray.h"
 #include <memory>
 #include "host.h"
+#include "log.h"
 #include "wide.h"
 #include <commctrl.h>
 #include <shellapi.h>
@@ -11,8 +12,8 @@ namespace {
 
 constexpr const wchar_t* kName = L"Offscreen Plugins";
 constexpr const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr UINT kIcon = WM_APP + 1, kStatus = WM_APP + 2, kShow = WM_APP + 3;
-enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kQuit };
+constexpr UINT kIcon = WM_APP + 1, kStatus = WM_APP + 2, kShow = WM_APP + 3, kSearch = WM_APP + 4, kLogged = WM_APP + 5;
+enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kLog, kQuit };
 
 std::wstring self() { wchar_t s[32768]; GetModuleFileNameW(nullptr, s, 32768); return s; }
 
@@ -51,8 +52,10 @@ class Tray {
     c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"OffscreenPlugins", c.hbrBackground = HBRUSH(COLOR_WINDOW + 1);
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.hIcon = icon_ = LoadIconW(nullptr, IDI_APPLICATION);
     RegisterClassW(&c);
+    INITCOMMONCONTROLSEX bars { sizeof bars, ICC_PROGRESS_CLASS };
+    InitCommonControlsEx(&bars);
     dpi_ = GetDpiForSystem();
-    RECT r { 0, 0, px(420), px(190) };
+    RECT r { 0, 0, px(560), px(430) };
     AdjustWindowRectExForDpi(&r, WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi_);
     window_ = CreateWindowW(c.lpszClassName, kName, WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
     SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
@@ -60,11 +63,17 @@ class Tray {
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0, dpi_);
     font_ = CreateFontIndirectW(&metrics.lfMessageFont);
     add(L"STATIC", L"Address of your Offscreen server", 0, 20, 16, 380, 20, 0);
-    field_ = add(L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 20, 40, 270, 26, kField);
+    field_ = add(L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 20, 40, 410, 26, kField);
     SendMessageW(field_, EM_SETCUEBANNER, TRUE, LPARAM(L"studio.example.com"));
-    add(L"BUTTON", L"Connect", BS_DEFPUSHBUTTON | WS_TABSTOP, 300, 40, 100, 26, kConnect);
-    line_ = add(L"STATIC", L"Not connected", 0, 20, 80, 380, 40, kLine);
-    start_ = add(L"BUTTON", L"Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 140, 380, 24, kStart);
+    add(L"BUTTON", L"Connect", BS_DEFPUSHBUTTON | WS_TABSTOP, 440, 40, 100, 26, kConnect);
+    line_ = add(L"STATIC", L"Not connected", 0, 20, 80, 520, 36, kLine);
+    search_ = add(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS, 20, 116, 520, 20, 0);
+    bar_ = add(PROGRESS_CLASSW, L"", 0, 20, 140, 520, 8, 0);
+    SendMessageW(bar_, PBM_SETRANGE32, 0, 1000);
+    start_ = add(L"BUTTON", L"Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 390, 380, 24, kStart);
+    lines_ = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 20, 160, 520, 215, 0);
+    SendMessageW(lines_, EM_SETLIMITTEXT, 0, 0);
+    add(L"BUTTON", L"Open the log", WS_TABSTOP, 420, 388, 120, 26, kLog);
     SendMessageW(start_, BM_SETCHECK, startsWithWindows() ? BST_CHECKED : BST_UNCHECKED, 0);
 
     restarted_ = RegisterWindowMessageW(L"TaskbarCreated");
@@ -72,7 +81,9 @@ class Tray {
     auto folder = dataFolder();
     server_ = Settings::load(folder).server;
     SetWindowTextW(field_, wide(server_).c_str());
-    host_ = std::make_unique<Host>(folder, [w = window_](const std::string& s) { PostMessageW(w, kStatus, 0, LPARAM(new std::wstring(wide(s)))); });
+    startLog(folder, [w = window_](const std::string& s) { PostMessageW(w, kLogged, 0, LPARAM(new std::wstring(wide(s)))); });
+    host_ = std::make_unique<Host>(folder, [w = window_](const std::string& s) { PostMessageW(w, kStatus, 0, LPARAM(new std::wstring(wide(s)))); },
+      [w = window_](const std::string& s, double done) { PostMessageW(w, kSearch, WPARAM(done * 1000), LPARAM(new std::wstring(wide(s)))); });
     if (server_.empty() || !quiet) show();
     for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;)
       if (!IsDialogMessageW(window_, &m)) TranslateMessage(&m), DispatchMessageW(&m);
@@ -95,13 +106,24 @@ class Tray {
     Shell_NotifyIconW(NIM_ADD, &data_);
   }
 
+  void tip() {                                   // what the mouse shows over the icon, 127 letters at most
+    wcsncpy_s(data_.szTip, ((searching_ ? found_ : std::wstring(kName)) + L"\n" + status_).c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &data_);
+  }
+  static std::wstring doubled(std::wstring s) {  // a menu underlines the letter after a single &
+    for (size_t i = 0; (i = s.find(L'&', i)) != std::wstring::npos; i += 2) s.insert(i, 1, L'&');
+    return s;
+  }
+
   void menu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_GRAYED, 0, status_.c_str());
+    if (!found_.empty()) AppendMenuW(m, MF_GRAYED, 0, doubled(found_).c_str());
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, server_.empty() ? MF_GRAYED : 0, kOpen, L"Open Offscreen");
-    AppendMenuW(m, 0, kScan, L"Look for new plugins");
+    AppendMenuW(m, searching_ ? MF_GRAYED : 0, kScan, L"Look for new plugins");
     AppendMenuW(m, 0, kSettings, L"Settings");
+    AppendMenuW(m, 0, kLog, L"Open the log");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, 0, kQuit, L"Quit");
     POINT p;
@@ -130,8 +152,27 @@ class Tray {
       std::unique_ptr<std::wstring> words(reinterpret_cast<std::wstring*>(b));
       status_ = *words;
       SetWindowTextW(line_, words->c_str());
-      wcsncpy_s(data_.szTip, (std::wstring(kName) + L"\n" + *words).c_str(), _TRUNCATE);
-      Shell_NotifyIconW(NIM_MODIFY, &data_);
+      tip();
+      return 0;
+    }
+    if (m == kLogged) {
+      std::unique_ptr<std::wstring> words(reinterpret_cast<std::wstring*>(b));
+      if (SendMessageW(lines_, EM_GETLINECOUNT, 0, 0) > 500) {  // the file has the rest
+        SendMessageW(lines_, EM_SETSEL, 0, SendMessageW(lines_, EM_LINEINDEX, 250, 0));
+        SendMessageW(lines_, EM_REPLACESEL, FALSE, LPARAM(L""));
+      }
+      auto end = WPARAM(GetWindowTextLengthW(lines_));
+      SendMessageW(lines_, EM_SETSEL, end, LPARAM(end));
+      SendMessageW(lines_, EM_REPLACESEL, FALSE, LPARAM(((end ? L"\r\n" : L"") + *words).c_str()));
+      return 0;
+    }
+    if (m == kSearch) {
+      std::unique_ptr<std::wstring> words(reinterpret_cast<std::wstring*>(b));
+      found_ = *words, searching_ = a < 1000;
+      SetWindowTextW(search_, words->c_str());
+      SendMessageW(bar_, PBM_SETPOS, a, 0);
+      ShowWindow(bar_, searching_ ? SW_SHOWNA : SW_HIDE);
+      tip();
       return 0;
     }
     if (m == WM_COMMAND) switch (LOWORD(a)) {
@@ -140,6 +181,7 @@ class Tray {
       case kOpen: openInBrowser(server_); break;
       case kScan: host_->scan(); break;
       case kSettings: show(); break;
+      case kLog: ShellExecuteW(nullptr, L"open", wide(logFile()).c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
       case kQuit: PostQuitMessage(0); break;
     }
     if (m == WM_CLOSE) return ShowWindow(w, SW_HIDE), 0;  // it goes on beside the clock
@@ -147,12 +189,13 @@ class Tray {
     return DefWindowProcW(w, m, a, b);
   }
 
-  HWND window_ = nullptr, field_ = nullptr, line_ = nullptr, start_ = nullptr;
+  HWND window_ = nullptr, field_ = nullptr, line_ = nullptr, search_ = nullptr, lines_ = nullptr, bar_ = nullptr, start_ = nullptr;
   HFONT font_ = nullptr;
   HICON icon_ = nullptr;
   UINT dpi_ = 96, restarted_ = 0;
   NOTIFYICONDATAW data_ {};
-  std::wstring status_ = L"Not connected";
+  std::wstring status_ = L"Not connected", found_;
+  bool searching_ = false;                       // for plugins
   std::string server_;
   std::unique_ptr<Host> host_;
 };

@@ -1,6 +1,6 @@
 # Between the plugin program and the server
 
-The program opens one WebSocket to `<server>/plugins`, with `Authorization: Bearer <token>`. The token comes from the login that connectors use (OAuth 2.1 with PKCE, returning to `http://127.0.0.1:<port>/connected`). Pings are those of WebSocket itself, every 20 seconds. Files go over HTTPS with the same token.
+The program opens one WebSocket to `<server>/plugins`, with `Authorization: Bearer <token>`. The token comes from the login that connectors use (OAuth 2.1 with PKCE, returning to `http://127.0.0.1:<port>/connected`). Every 20 seconds, and once at the beginning, the program sends a WebSocket ping and the plain text `ping`, which the server answers with the text `pong`. A computer that was silent for a minute counts as gone, for example because it sleeps. Files go over HTTPS with the same token.
 
 A **layer** is any text that names one place where plugins play. The server chooses it, and it must differ between projects. Each layer has a process of its own, with its plugins loaded. Times are in samples at 48 kHz, from the start of the job.
 
@@ -23,6 +23,7 @@ A **layer** is any text that names one place where plugins play. The server choo
 | --- | --- |
 | `{"type": "hello", protocol, computer, plugins}` | First, on each connection. Nothing asked before it is remembered, except jobs |
 | `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over |
+| `{"type": "scanning", done, of, name}` | Before each file that a search opens: how many are done, of how many, and its name. The name is empty at the end |
 | `{"type": "described", plugin, from, of, parameters}` | Up to 500 at once: `id`, `name`, `initial`, `value`, and if known `unit`, `group`, `steps`, and `reads`, how evenly spaced values are written |
 | `{"type": "baking", layer, project, key, done}` | From 0 to 1, about twice a second |
 | `{"type": "baked", layer, project, key}` | The file has arrived |
@@ -38,7 +39,7 @@ Pieces of a `render` are binary: the size of the JSON as a 32-bit little-endian 
 
 While a knob is held, `changed` comes about six times a second with `"holding": true` and without a `state`. Ask for `render` again to hear it. A `render` always plays the plugin as it is now.
 
-Once it is released, `state` names a new file that is already in the project. The server makes one edit out of it: the new state, and the moved parameters that the project sets to a fixed number. The next job then has another key. If it has the same one, the server sends it with `again`.
+Once it is released, `state` names a new file that is already in the project. The same happens after a preset is chosen, at the latest when the person goes to another window. The server makes one edit out of it: the new state, and the moved parameters that the project sets to a fixed number. The next job then has another key. If it has the same one, the server sends it with `again`.
 
 ## Files
 

@@ -1,5 +1,7 @@
 // One menu for the whole studio. `openMenu(event.currentTarget, [...])` works from any handler.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { State } from '../core/studio.ts'
+import { useStudio } from '../core/useStudio.ts'
 import { matching, type MenuItem } from './matching.ts'
 export type { MenuItem }
 
@@ -25,6 +27,8 @@ export function MenuHost() {
 }
 
 const long = 24  // a longer menu gets a field to search in
+
+function Title({ title, live }: { title: string; live?: (s: State) => string }) { return <h3>{useStudio(s => live?.(s) ?? title)}</h3> }
 
 function Menu({ place, items: all, name }: Open) {
   const box = useRef<HTMLDivElement>(null), [text, setText] = useState(''), items = matching(all, text)
@@ -65,7 +69,7 @@ function Menu({ place, items: all, name }: Open) {
     <div ref={box} className="menu" role="menu" aria-label={name} tabIndex={-1} onKeyDown={keys}>
       {all.length > long && <input className="find" value={text} placeholder="Search" aria-label={`Search in ${name}`} onChange={e => setText(e.target.value)} />}
       {!items.length && <h3>Nothing has this name</h3>}
-      {items.map((item, i) => item === '-' ? <hr key={i} /> : 'title' in item ? <h3 key={i}>{item.title}</h3> : (
+      {items.map((item, i) => item === '-' ? <hr key={i} /> : 'title' in item ? <Title key={i} {...item} /> : (
         <button key={i} role={checks ? 'menuitemradio' : 'menuitem'} aria-checked={checks ? !!item.checked : undefined} data-label={item.label} disabled={item.disabled}
           onPointerEnter={e => { if (all.length <= long) e.currentTarget.focus() }} onClick={() => { closeMenu(); item.run() }}>
           {checks && <span className="check">{item.checked ? '✓' : ''}</span>}

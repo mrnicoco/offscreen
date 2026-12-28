@@ -11,9 +11,9 @@ import { createApp } from './app.ts'
 import { Disk } from './disk.ts'
 import { listen } from './live.ts'
 import { Native } from './native.ts'
-import { type Line, Plugins } from './plugins.ts'
+import { type Line, Plugins, silence } from './plugins.ts'
 
-export type Options = { engine: string; data: string; host: string; port: number; url?: string; password?: string }
+export type Options = { engine: string; data: string; host: string; port: number; url?: string; password?: string; silence?: number }
 
 const here = import.meta.dirname, built = join(here, '../../ui/dist')
 const pages = existsSync(join(built, 'index.html')) ? built : join(here, '../public')  // the interface, or a small page while it is not built
@@ -58,18 +58,20 @@ export async function serve(o: Options) {
     .catch(e => { http.close(); sound.close(); throw e })
   http.on('request', (req, res) => void app.fetch(asked(req, url)).then(r => reply(res, r)).then(() => { req.resume() }).catch(e => { console.error(e); res.destroy() }))
 
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 20e6 }), pages = new Map<Line, string>(), computers: WebSocket[] = []
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 20e6 }), pages = new Map<Line, string>(), computers: WebSocket[] = [], pinged = new WeakMap<WebSocket, number>()
+  const computer = () => computers.findLast(s => performance.now() - (pinged.get(s) ?? performance.now()) < (o.silence ?? silence))
   const plugins = new Plugins(app.projects, {
-    computer: () => computers.at(-1),
+    computer,
     pages: id => [...pages].filter(([, p]) => id === undefined || p === id).map(([line]) => line),
   })
   function connected(s: WebSocket) {
     computers.push(s)
     s.on('message', (data: Buffer, isBinary) => {
-      if (s === computers.at(-1)) plugins.heard(isBinary ? new Uint8Array(data).buffer : String(data)).catch(console.error)
+      if (!isBinary && String(data) === 'ping') { pinged.set(s, performance.now()); return s.send('pong') }
+      if (s === computer()) plugins.heard(isBinary ? new Uint8Array(data).buffer : String(data)).catch(console.error)
     })
     s.on('error', () => {})
-    s.once('close', () => { const newest = s === computers.at(-1); computers.splice(computers.indexOf(s), 1); if (newest) plugins.gone() })
+    s.once('close', () => { const newest = s === computer(); computers.splice(computers.indexOf(s), 1); if (newest) plugins.gone() })
   }
   http.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {})

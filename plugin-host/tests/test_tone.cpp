@@ -21,10 +21,13 @@ namespace {
 enum { kLevel = 48, kTrouble = 7, kMod = 1001 };
 constexpr int kDelay = 100;
 
+double chosen = -1;  // a level that nobody was told of, as when a preset is chosen in some plugins
+
 class Face : public EditorView {
  public:
   explicit Face(EditController* c) : EditorView(c) { rect = { 0, 0, 300, 200 }; }
   tresult PLUGIN_API isPlatformTypeSupported(FIDString) override { return kResultTrue; }
+  tresult PLUGIN_API onFocus(TBool on) override { if (!on) chosen = 0.75; return kResultOk; }
   void attachedToParent() override {
     EditorView::attachedToParent();
     auto* c = getController();
@@ -38,6 +41,7 @@ class TestTone : public SingleComponentEffect, public IMidiMapping {
   static const FUID id;
 
   tresult PLUGIN_API initialize(FUnknown* context) override {
+    if (auto* slow = std::getenv("OFFSCREEN_TEST_SLOW")) std::this_thread::sleep_for(std::chrono::seconds(std::atoi(slow)));
     auto r = SingleComponentEffect::initialize(context);
     addAudioOutput(STR16("Out"), SpeakerArr::kStereo), addEventInput(STR16("Notes"));
     parameters.addParameter(STR16("Level"), STR16("dB"), 0, 1, ParameterInfo::kCanAutomate, kLevel);
@@ -47,7 +51,7 @@ class TestTone : public SingleComponentEffect, public IMidiMapping {
   }
   tresult PLUGIN_API setActive(TBool on) override { held_ = 0, late_.assign(kDelay, 0.f); return SingleComponentEffect::setActive(on); }
   uint32 PLUGIN_API getLatencySamples() override { return kDelay; }
-  tresult PLUGIN_API getState(IBStream* s) override { return s->write(&level_, 8, nullptr); }
+  tresult PLUGIN_API getState(IBStream* s) override { if (chosen >= 0) level_ = chosen, chosen = -1; return s->write(&level_, 8, nullptr); }
   tresult PLUGIN_API setState(IBStream* s) override {
     double x;
     int32 got = 0;

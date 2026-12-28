@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
   if (args.size() == 3 && args[0] == "scan") return scanFile(args[1], std::stoi(args[2]));
   auto began = Clock::now();
   Library library(dataFolder());
-  library.scan(false, [](const std::string& file) { std::printf("found %s\n", file.c_str()); });
+  library.scan(false, [](const Progress& p) { if (!p.name.empty()) std::printf("%zu of %zu: %s\n", p.done + 1, p.of, p.name.c_str()); }, [] {});
   std::printf("the search took %.1f s\n\n%-28s %-9s %7s %7s %8s %8s %7s  %s\n", since(began), "plugin", "", "knobs", "load s", "x speed", "again s", "peak", "window");
   int bad = 0;
   for (auto& p : library.list()) {

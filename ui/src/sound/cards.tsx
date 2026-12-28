@@ -146,10 +146,11 @@ function pluginEffects(place: Element, layer: string): MenuItem[] {
   const source = resolve(project(), studio.state.catalogue!, `${layer}/source`)?.value as Obj | undefined
   if (source?.type !== 'plugin' && !(source?.type === 'file' && Object.keys(source).every(k => k === 'type' || k === 'file'))) return []
   return pluginItems(place, 'effect', p => {
-    const said = `Added ${p.name} to ${nameAt(layer)}`
-    studio.edit(said, source.type === 'plugin' ? [{ op: 'add', to: `${layer}/source/plugins`, item: pluginOf(p, objects(source.plugins)) }]
-      : [{ op: 'set', at: `${layer}/source`, value: { type: 'plugin', file: source.file!, plugins: [pluginOf(p)] } }])
+    const said = `Added ${p.name} to ${nameAt(layer)}`, plugin = pluginOf(p, objects(source.plugins))
+    studio.edit(said, source.type === 'plugin' ? [{ op: 'add', to: `${layer}/source/plugins`, item: plugin }]
+      : [{ op: 'set', at: `${layer}/source`, value: { type: 'plugin', file: source.file!, plugins: [plugin] } }])
     studio.select({ layer, setting: null, items: [] })
+    return `${layer}/source/${idOf(plugin)}`
   })
 }
 

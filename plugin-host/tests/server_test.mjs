@@ -33,6 +33,7 @@ const http = createServer(async (req, res) => {
   if (req.method === 'PUT') {
     if (refuseOnce) { refuseOnce = false; return send(503, {}) }  // it tries again
     const from = Number(at.searchParams.get('from') ?? 0), old = files.get(at.pathname) ?? Buffer.alloc(0)
+    if (old.length && !at.searchParams.has('size')) return send(200, {})  // it is there already
     assert.equal(old.length, from)
     if (at.searchParams.has('size')) parts.push(body.length)
     files.set(at.pathname, Buffer.concat([old, body]))
@@ -47,6 +48,7 @@ const take = m => { const i = waiting.findIndex(w => w.type === m.type); if (i >
 new WebSocketServer({ server: http, path: '/plugins', verifyClient: ({ req }) => req.headers.authorization === 'Bearer good' }).on('connection', s => {
   socket = s
   s.on('message', (d, isBinary) => {
+    if (!isBinary && String(d) === 'ping') return s.send('pong')
     if (!isBinary) return take(JSON.parse(d))
     const n = d.readUInt32LE(0)
     take({ ...JSON.parse(d.subarray(4, 4 + n)), sound: d.subarray(4 + n) })
@@ -66,7 +68,7 @@ const start = () => {
   child = spawn(program, ['connect', url], { env: { ...process.env, OFFSCREEN_PLUGINS_DATA: folder, OFFSCREEN_PLUGINS_PATH: plugins, OFFSCREEN_PLUGINS_BROWSER: 'none' }, stdio: ['ignore', 'pipe', 'inherit'] })
   child.stdout.on('data', async d => {
     process.stdout.write(d)
-    const login = /open (\S+)/.exec(d)?.[1]
+    const login = /open (http\S+)/.exec(d)?.[1]
     if (!login) return
     const q = new URL(login).searchParams
     challenge = q.get('code_challenge')
@@ -80,7 +82,8 @@ try {
   start()
   const hello = await next('hello')
   assert.equal(hello.protocol, 1)
-  const { plugins: list } = await next('ready')
+  const { plugins: list } = await next('ready'), scans = heard.filter(m => m.type === 'scanning')
+  if (scans.length) assert.ok(scans.at(-1).done === scans.at(-1).of && scans.at(-1).name === '' && scans.slice(0, -1).every(m => m.name && m.done < m.of))
   assert.ok(list.some(p => p.plugin === tone && p.instrument) && list.some(p => p.name === 'mda Piano'))
   say({ do: 'describe', plugin: tone })
   assert.equal((await next('described')).parameters[0].name, 'Level')
@@ -120,12 +123,28 @@ try {
   assert.equal(m.state, `plugins/${sha(preset, 'hex')}.vstpreset`)
   say({ do: 'render', layer, ref: 8, from: 480000, to: 489600 })  // the change is heard before the project has it
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
+  say({ do: 'job', layer, project: 'film', key: 'c2'.repeat(16), job: job({}, m.state) })
+  say({ do: 'window', layer, index: 0, open: false })  // while the new job is still loading
+  assert.equal((await next('window')).open, false)
+  say({ do: 'window', layer, index: 0, open: true })
+  assert.equal((await next('window')).open, true)
+  await next('changed')
   say({ do: 'job', layer, project: 'film', key, job: job(), again: true })  // the change was not taken, so the plugin goes back
   say({ do: 'render', layer, ref: 12, from: 480000, to: 489600 })
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.5) < 1e-4)
   say({ do: 'job', layer, project: 'film', key: 'c'.repeat(32), job: job({}, m.state) })
   say({ do: 'render', layer, ref: 9, from: 480000, to: 489600 })
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
+
+  if (process.platform !== 'win32') {  // there, opening the window again counts as leaving it, and the plugin tells nothing of its new preset
+    say({ do: 'window', layer, index: 0, open: true })
+    const before = m.state
+    m = await next('changed')
+    assert.ok(m.state !== before && !m.holding && files.get(`/api/projects/film/${m.state}`))
+    say({ do: 'job', layer, project: 'film', key: 'c1'.repeat(16), job: job({}, m.state) })
+    say({ do: 'render', layer, ref: 13, from: 480000, to: 489600 })
+    assert.ok(Math.abs(sample(await next('piece'), 0) - 0.375) < 1e-4)
+  }
 
   // Another layer gets the settings from the server, and one that crashes harms nobody.
   files.set('/api/projects/film/plugins/other.vstpreset', preset)

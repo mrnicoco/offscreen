@@ -7,15 +7,18 @@
 
 namespace offscreen {
 
+struct Progress { size_t done, of; std::string name; };  // `name` is the file that is opened now, and empty at the end
+
 class Library {
  public:
   explicit Library(std::string folder);    // remembers what it found, until a plugin is updated
-  // Reads what is new, and calls `found` after each file.
-  void scan(const std::atomic<bool>& stop, const std::function<void(const std::string& file)>& found);
+  // Reads what is new. Tells before each file how far it is, and calls `found` after it.
+  void scan(const std::atomic<bool>& stop, const std::function<void(const Progress&)>& progress, const std::function<void()>& found);
 
   // {"plugin", "name", "maker", "version", "kinds": ["Instrument", "Synth"], "instrument"}, or a "problem"
   Json list() const;
   std::string pathOf(const std::string& uid) const;  // empty if it is not there
+  std::string nameOf(const std::string& uid) const;  // the class if it is not there
   Json parameters(const std::string& uid) const;
 
  private:

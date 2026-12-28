@@ -6,6 +6,7 @@
 #include <thread>
 #include "commands.h"
 #include "host.h"
+#include "log.h"
 #ifdef _WIN32
 #include "tray.h"
 #include <windows.h>
@@ -30,14 +31,15 @@ void useTerminal() {
 }
 
 int stayOn(const std::string& server) {
-  Host host(dataFolder(), [](const std::string& s) { std::printf("%s\n", s.c_str()), std::fflush(stdout); });
+  startLog(dataFolder(), [](const std::string& s) { std::printf("%s\n", s.c_str()), std::fflush(stdout); });
+  Host host(dataFolder(), [](const std::string&) {}, [](const std::string&, double) {});
   if (!server.empty()) host.connect(server);
   for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
 }
 
 int list() {
   Library library(dataFolder());
-  library.scan(false, [](const std::string& file) { std::cerr << file << "\n"; });
+  library.scan(false, [](const Progress& p) { if (!p.name.empty()) std::cerr << p.done + 1 << " of " << p.of << ": " << p.name << "\n"; }, [] {});
   std::cout << library.list().dump(2) << "\n";
   return 0;
 }

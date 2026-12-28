@@ -29,13 +29,14 @@ export function PluginCard({ found }: { found: Found }) {
 function Recording({ found }: { found: Found }) {
   const bake = useStudio(s => s.bakes.find(b => b.path === found.at)), done = useStudio(s => (bake ? s.baking[bake.key] : undefined)), computer = useStudio(s => s.computer)
   const source = found.value as Obj, take = typeof source.take === 'number' ? source.take : 1
-  const waits = bake && bake.state !== 'ready'
-  const says = !bake ? 'No recording yet' : bake.state === 'ready' ? 'Up to date' : done !== undefined ? `Recording, ${Math.round(done * 100)} %` : computer === false ? 'Waits for the studio PC' : 'Waits to be recorded'
+  const waits = bake && bake.state !== 'ready', empty = source.file === undefined && !objects(source.notes).length && !objects(source.placements).length
+  const says = empty ? 'Nothing to record yet' : !bake ? 'No recording yet' : bake.state === 'ready' ? 'Up to date' : done !== undefined ? `Recording, ${Math.round(done * 100)} %` : computer === false ? 'Waits for the studio PC' : 'Waits to be recorded'
   return <section className="card recording">
     <header><button className="kind" aria-haspopup="menu" title="Make this sound with something else" onClick={e => openMenu(e.currentTarget, sourceItems(e.currentTarget, found.layer, source), 'Source')}>Recording<Icon name="open" size={9} /></button></header>
     <div className="body stack">
       <p role="status" data-waits={waits || undefined}><b>{says}</b></p>
       {waits && done !== undefined && <progress value={done} aria-label="Recording" />}
+      {empty && <p className="soft">It has no notes. Add some in the Notes tab.</p>}
       {bake?.state === 'old' && <p className="soft">You hear the sound from before the last change.</p>}
       {bake?.state === 'missing' && <p className="soft">This layer is silent until then.</p>}
       <button className="button" title="Records it again, for a plugin that never plays twice the same" onClick={() => studio.edit(`Recorded ${wordsOf(found)} again`, [{ op: 'set', at: `${found.at}/take`, value: take + 1 }])}>Record again</button>
@@ -45,7 +46,7 @@ function Recording({ found }: { found: Found }) {
 }
 
 function Plugin({ at, earlier, later, fixed }: { at: string; earlier?: Op[]; later?: Op[]; fixed: boolean }) {
-  const found = useFound(at), computer = useStudio(s => s.computer), open = useStudio(s => s.windows.includes(at)), kind = String((found?.value as Obj | undefined)?.plugin ?? '')
+  const found = useFound(at), computer = useStudio(s => s.computer), open = useStudio(s => s.windows.includes(at)), opening = useStudio(s => !open && s.opening.includes(at)), kind = String((found?.value as Obj | undefined)?.plugin ?? '')
   useEffect(() => { if (kind && computer) studio.describe(kind) }, [kind, computer])
   if (!found) return null
   const plugin = found.value as Obj, shared = isObj(plugin.parameters) ? Object.keys(plugin.parameters) : [], words = wordsOf(found), off = plugin.bypass === true
@@ -59,14 +60,17 @@ function Plugin({ at, earlier, later, fixed }: { at: string; earlier?: Op[]; lat
   return <section className="card effect" data-card={at} data-off={off || undefined}>
     <header>
       <Power found={found} /><h3 className="grow">{found.name}</h3>
-      {computer !== null && <button className="button small" aria-pressed={open} disabled={!computer || off} title={computer ? 'It opens on the screen of the studio PC' : 'The studio PC is not connected'} onClick={() => studio.openWindow(at, !open)}>{open ? 'Close window' : 'Open window'}</button>}
       <button className="button quiet small" aria-haspopup="menu" aria-label={`More for ${found.name}`} onClick={e => openMenu(e.currentTarget, more, `More for ${found.name}`)}>•••</button>
     </header>
     <div className="body">
       <div className="stack">
+        {computer !== null && <button className="button window" aria-pressed={open} disabled={!computer || off} onClick={() => studio.openWindow(at, !open)}>{open ? 'Close its window' : opening ? 'Opening its window…' : 'Open its window on the PC'}</button>}
+        {computer === false && <p className="soft note">The studio PC is not connected, so its window can't open.</p>}
         {open && <p className="soft note">Its window is open on the screen of the studio PC.</p>}
+        {opening && <p className="soft note">The studio PC opens its window. Large plugins take a while.</p>}
         {shared.length > 0 && <div className="knobs two">{shared.map(n => <Setting key={n} at={`${at}/parameters/${n}`} />)}</div>}
-        {!shared.length && <p className="soft note">Its sound comes from its own window. Add a setting to change or move it here.</p>}
+        <p className="soft note">{typeof plugin.state === 'string' ? 'What you set in its window is saved in this project.' : 'What you change in its window will be saved in this project.'}</p>
+        {!shared.length && <p className="soft note">Add a setting to change or move it here.</p>}
       </div>
       <button className="button small" aria-haspopup="menu" onClick={e => chooseSetting(e.currentTarget, at, words)}><Icon name="plus" size={11} />Setting</button>
     </div>
