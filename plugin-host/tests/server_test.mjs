@@ -88,7 +88,7 @@ try {
   // A preview in the middle, then the bake.
   const job = (parameters = {}, state) => ({ seconds: 60, ends: 55, tempo: [[0, 120]], channel: 1, take: 1, chain: [{ plugin: tone, parameters, ...(state ? { state } : {}) }], notes: [[0.5, 54, 54, 60, 0.5]] })
   const layer = 'strings/source'
-  say({ do: 'job', layer, project: 'film', job: job() })
+  say({ do: 'job', layer, project: 'film', key, job: job() })
   let asked = performance.now()
   say({ do: 'render', layer, ref: 7, from: 480000, to: 528000 })
   let m = await next('piece')
@@ -97,7 +97,8 @@ try {
   assert.ok(Math.abs(sample(m, 0) - 0.5) < 1e-4)
   for (let i = 1; i < 5; ++i) assert.equal((await next('piece')).from, 480000 + 9600 * i)
   asked = performance.now()
-  say({ do: 'bake', layer, key })
+  say({ do: 'bake', layer })
+  say({ do: 'job', layer, project: 'film', key, job: job() })  // the same again changes nothing
   assert.deepEqual(await next('baked'), { type: 'baked', layer, project: 'film', key })
   const wav = files.get(`/api/projects/film/baked/${key}.wav`)
   console.log(`baked and sent ${(wav.length / 1e6).toFixed(1)} MB after ${Math.round(performance.now() - asked)} ms`)
@@ -117,28 +118,30 @@ try {
   assert.equal(m.state, `plugins/${sha(preset, 'hex')}.vstpreset`)
   say({ do: 'render', layer, ref: 8, from: 480000, to: 489600 })  // the change is heard before the project has it
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
-  say({ do: 'job', layer, project: 'film', job: job({}, m.state) })
+  say({ do: 'job', layer, project: 'film', key: 'c'.repeat(32), job: job({}, m.state) })
   say({ do: 'render', layer, ref: 9, from: 480000, to: 489600 })
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
 
   // Another layer gets the settings from the server, and one that crashes harms nobody.
   files.set('/api/projects/film/plugins/other.vstpreset', preset)
-  say({ do: 'job', layer: 'other', project: 'film', job: job({}, 'plugins/other.vstpreset') })
+  say({ do: 'job', layer: 'other', project: 'film', key: 'd'.repeat(32), job: job({}, 'plugins/other.vstpreset') })
   say({ do: 'render', layer: 'other', ref: 10, from: 480000, to: 489600 })
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
-  say({ do: 'job', layer: 'bad', project: 'film', job: job({ 7: [[0, 1]] }) })
-  say({ do: 'bake', layer: 'bad', key: 'b'.repeat(32) })
+  say({ do: 'job', layer: 'bad', project: 'film', key: 'b'.repeat(32), job: job({ 7: [[0, 1]] }) })
+  say({ do: 'bake', layer: 'bad' })
+  await next('problem')  // it tries once more
   m = await next('problem')
   assert.deepEqual([m.layer, m.crashed], ['bad', true])
-  say({ do: 'job', layer: 'bad', project: 'film', job: { ...job(), chain: [{ plugin: 'F'.repeat(32) }] } })
+  say({ do: 'job', layer: 'bad', project: 'film', key: 'e'.repeat(32), job: { ...job(), chain: [{ plugin: 'F'.repeat(32) }] } })
+  say({ do: 'bake', layer: 'bad' })
   assert.match((await next('problem')).message, /not installed/)
   say({ do: 'render', layer, ref: 11, from: 480000, to: 489600 })
   assert.equal((await next('piece')).ref, 11)
 
   socket.terminate()
   await next('hello')
-  say({ do: 'job', layer, project: 'film', job: job() })
-  say({ do: 'bake', layer, key })  // it is still there, so it is only sent again
+  say({ do: 'job', layer, project: 'film', key, job: job() })
+  say({ do: 'bake', layer })  // it is still there, so it is only sent again
   files.delete(`/api/projects/film/baked/${key}.wav`)
   await next('baked')
   child.kill()

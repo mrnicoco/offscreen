@@ -43,6 +43,8 @@ bool isHash(const std::string& s) { return s.size() == 64 && s.find_first_not_of
 struct Host::Layer {
   std::string project;
   Json job;
+  std::string key;                                // of the job, and of the bake that comes out of it
+  std::string failed;                             // the last key that made a plugin crash
   std::vector<std::string> files;                 // that the job needs, as the project calls them
   std::unique_ptr<Child> child;
   std::thread reader;
@@ -213,6 +215,7 @@ void Host::heard(const std::string& data, bool isText) {
 void Host::obey(const Json& j) {
   auto what = j.at("do").get<std::string>();
   if (what == "scan") return scan();
+  if (what == "list") return sayPlugins(looked_ ? "ready" : "plugins");
   if (what == "describe") {
     auto uid = j.at("plugin").get<std::string>();
     auto all = library_.parameters(uid);
@@ -232,6 +235,10 @@ void Host::obey(const Json& j) {
   if (!slot) slot = std::make_unique<Layer>();
   auto& l = *slot;
   if (what == "job") {
+    auto key = j.at("key").get<std::string>();
+    if (!isKey(key)) throw Error("this is not the key of a job");
+    if (key == l.key && j.at("project") == l.project) return;  // it is known, and whatever runs for it goes on
+    l.key = key;
     l.project = j.at("project"), l.job = j.at("job"), ++l.id;
     l.wishes.clear(), l.given = l.loaded = l.stale = l.busy = false, l.files.clear(), l.bake.clear(), l.file.close(), l.baked = 0;
     for (auto& p : l.job.at("chain")) if (auto f = p.value("state", ""); !f.empty()) l.files.push_back(f);
@@ -240,13 +247,11 @@ void Host::obey(const Json& j) {
   else if (what == "render") {
     l.wishes.push_back({ j.value("ref", Json()), std::max<int64_t>(0, j.at("from")), j.at("to") });
   } else if (what == "bake") {
-    auto key = j.at("key").get<std::string>();
-    if (!isKey(key)) throw Error("this is not the key of a bake");
     if (l.stale) return;                          // the server hears of the change, and sends another job
-    if (fs::exists(pathFrom(bakePath(key)))) return deliver(name, l.project, key);
-    if (l.bake == key) return;
-    l.file.close(), l.baked = 0, l.bake = key;
-    l.draft = pathFrom(bakePath(key) + "." + std::to_string(++lives_) + ".part");
+    if (fs::exists(pathFrom(bakePath(l.key)))) return deliver(name, l.project, l.key);
+    if (l.bake == l.key) return;
+    l.file.close(), l.baked = 0, l.bake = l.key;
+    l.draft = pathFrom(bakePath(l.key) + "." + std::to_string(++lives_) + ".part");
     l.file.open(l.draft, std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
     l.file << wavHead(0);
   } else if (what == "window") {
@@ -429,8 +434,11 @@ void Host::answered(const std::string& name, int life, Message m) {
 void Host::ended(const std::string& name, int life) {
   auto it = layers_.find(name);
   if (it == layers_.end() || it->second->life != life || !it->second->child) return;
-  drop(*it->second);
+  auto& l = *it->second;
+  auto bake = l.bake;
+  drop(l);
   problem(name, "a plugin crashed. The others go on, and it starts again when it is needed", true);
+  if (!bake.empty() && bake != l.failed) l.failed = bake, obey({ { "do", "bake" }, { "layer", name } });  // once more
 }
 
 void Host::drop(Layer& l) {

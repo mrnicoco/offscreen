@@ -8,11 +8,12 @@ A **layer** is any text that names one place where plugins play. The server choo
 
 | | |
 | --- | --- |
-| `{"do": "job", layer, project, job}` | What the layer plays (see "Plugins of another computer" in `engine/README.md`). Takes the place of the job before, and stops what was asked for it |
+| `{"do": "job", layer, project, key, job}` | What the layer plays (see "Plugins of another computer" in `engine/README.md`). Takes the place of the job before, and stops what was asked for it. The same key again changes nothing, so a server that forgets can repeat it |
 | `{"do": "render", layer, ref, from, to}` | Send this part now. Ask from the playhead after a change, and before `bake` |
-| `{"do": "bake", layer, key}` | Play the whole job, and put the file into the project. If it is still on the PC, it is only sent |
+| `{"do": "bake", layer}` | Play the whole job, and put the file into the project under the key. If it is still on the PC, it is only sent |
 | `{"do": "window", layer, index, open}` | Open or close the window of a plugin. `index` is its place in the `chain` of the job |
 | `{"do": "describe", plugin}` | List the parameters of a plugin |
+| `{"do": "list"}` | Send the list of plugins again |
 | `{"do": "scan"}` | Look for new plugins |
 | `{"do": "close", layer}` | Unload the plugins. After 20 quiet minutes, this happens by itself |
 
@@ -27,7 +28,7 @@ A **layer** is any text that names one place where plugins play. The server choo
 | `{"type": "baked", layer, project, key}` | The file has arrived |
 | `{"type": "window", layer, index, open}` | It opened or closed |
 | `{"type": "changed", layer, project, index, moved, holding, state}` | Somebody changed the plugin in its window. `moved` holds parameters and their new values |
-| `{"type": "problem", layer, message, crashed}` | What was asked for this layer is dropped. Without a `layer`, it is about the program |
+| `{"type": "problem", layer, message, crashed}` | What was asked for this layer is dropped. A bake is tried once more after a crash. Without a `layer`, it is about the program |
 
 A plugin in a list has `plugin` (its class), `name`, `maker`, `version`, `kinds`, `instrument`, or a `problem`.
 
