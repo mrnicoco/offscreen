@@ -57,6 +57,19 @@ test('every operation can be taken back', async () => {
   assert.throws(() => apply(p, { op: 'set', at: '__proto__/x', value: 1 }), /not an address/)
 })
 
+test('a project that writes no master can still have effects and settings on it', async () => {
+  const disk = new Disk(join(folder, 'no-master')), projects = new Projects(disk, new Native(engine, disk))
+  const project = await projects.create('scene', { offscreen: 1, name: 'Scene', length_seconds: 4, tempo: [{ beat: 0, bpm: 120 }], tracks: [] })
+  await project.edit('you', 'Limiter', [{ op: 'add', to: 'master/inserts', item: { type: 'limiter' } }])
+  await project.edit('you', 'Quieter', [{ op: 'set', at: 'master/level_db', value: -6 }])
+  assert.deepEqual(read(project.data, 'master'), { inserts: [{ type: 'limiter' }], level_db: -6 })
+  const p: Obj = { tracks: [] }
+  assert.throws(() => apply(p, { op: 'add', to: 'nobody/inserts', item: { type: 'limiter' } }), /nothing at/)
+  apply(p, apply(p, { op: 'add', to: 'master/inserts', item: { type: 'limiter' } }).back)
+  assert.deepEqual(read(p, 'master/inserts'), [])
+  projects.close()
+})
+
 test('edits are kept, undone one by one, and survive a crash', async () => {
   const disk = new Disk(join(folder, 'kept')), projects = new Projects(disk, new Native(engine, disk))
   const p = await projects.create('film', await example('patterns'))

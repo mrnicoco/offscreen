@@ -69,6 +69,7 @@ export function locate(project: Obj, address: string, create = false): Place {
         if (settingParts.has(next) && create && (place.value === undefined || typeof place.value === 'number'))
           place.value = parent[part] = place.value === undefined ? {} : { value: place.value }
         else if (create && part === 'parameters' && 'plugin' in parent && place.value === undefined) place.value = parent[part] = {}
+        else if (create && i === 0 && part === 'master' && place.value === undefined) place.value = parent[part] = {}  // every project has a master, even when it doesn't write one
         else if (next === 'value' && typeof place.value === 'number' && i + 2 === parts.length) return place  // a number is its own value
       }
     } else nothing(address)
