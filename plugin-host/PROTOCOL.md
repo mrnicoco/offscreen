@@ -39,7 +39,7 @@ Pieces of a `render` are binary: the size of the JSON as a 32-bit little-endian 
 
 While a knob is held, `changed` comes about six times a second with `"holding": true` and without a `state`. Ask for `render` again to hear it. A `render` always plays the plugin as it is now.
 
-Once it is released, `state` names a new file that is already in the project. The server makes one edit out of it: the new state, and the moved parameters that the project sets to a fixed number. The next job then has another key. If it has the same one, the server sends it with `again`.
+Once it is released, `state` names a new file that is already in the project. The same happens after a preset is chosen, at the latest when the person goes to another window. The server makes one edit out of it: the new state, and the moved parameters that the project sets to a fixed number. The next job then has another key. If it has the same one, the server sends it with `again`.
 
 ## Files
 

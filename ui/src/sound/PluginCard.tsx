@@ -60,15 +60,17 @@ function Plugin({ at, earlier, later, fixed }: { at: string; earlier?: Op[]; lat
   return <section className="card effect" data-card={at} data-off={off || undefined}>
     <header>
       <Power found={found} /><h3 className="grow">{found.name}</h3>
-      {computer !== null && <button className="button small" aria-pressed={open} disabled={!computer || off} title={computer ? 'It opens on the screen of the studio PC' : 'The studio PC is not connected'} onClick={() => studio.openWindow(at, !open)}>{open ? 'Close window' : opening ? 'Opening…' : 'Open window'}</button>}
       <button className="button quiet small" aria-haspopup="menu" aria-label={`More for ${found.name}`} onClick={e => openMenu(e.currentTarget, more, `More for ${found.name}`)}>•••</button>
     </header>
     <div className="body">
       <div className="stack">
+        {computer !== null && <button className="button window" aria-pressed={open} disabled={!computer || off} onClick={() => studio.openWindow(at, !open)}>{open ? 'Close its window' : opening ? 'Opening its window…' : 'Open its window on the PC'}</button>}
+        {computer === false && <p className="soft note">The studio PC is not connected, so its window can't open.</p>}
         {open && <p className="soft note">Its window is open on the screen of the studio PC.</p>}
         {opening && <p className="soft note">The studio PC opens its window. Large plugins take a while.</p>}
         {shared.length > 0 && <div className="knobs two">{shared.map(n => <Setting key={n} at={`${at}/parameters/${n}`} />)}</div>}
-        {!shared.length && <p className="soft note">Its sound comes from its own window. Add a setting to change or move it here.</p>}
+        <p className="soft note">{typeof plugin.state === 'string' ? 'What you set in its window is saved in this project.' : 'What you change in its window will be saved in this project.'}</p>
+        {!shared.length && <p className="soft note">Add a setting to change or move it here.</p>}
       </div>
       <button className="button small" aria-haspopup="menu" onClick={e => chooseSetting(e.currentTarget, at, words)}><Icon name="plus" size={11} />Setting</button>
     </div>

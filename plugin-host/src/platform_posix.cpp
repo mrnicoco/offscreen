@@ -106,17 +106,18 @@ size_t pipeRead(char* to, size_t most) { auto n = read(in, to, most); return n >
 
 std::unique_ptr<Loop> makeLoop() { return std::make_unique<PosixLoop>(); }
 
-// Only lets the tests go through the same steps. No window is shown.
+// Only lets the tests go through the same steps. No window is shown. To open it again counts as leaving it.
 struct NoWindow : Window {
-  explicit NoWindow(Steinberg::IPtr<Steinberg::IPlugView> v) : view(std::move(v)) { view->attached(nullptr, Steinberg::kPlatformTypeX11EmbedWindowID); }
+  NoWindow(Steinberg::IPtr<Steinberg::IPlugView> v, std::function<void()> l) : view(std::move(v)), left(std::move(l)) { view->attached(nullptr, Steinberg::kPlatformTypeX11EmbedWindowID); }
   ~NoWindow() override { view->removed(); }
-  void bringForward() override {}
+  void bringForward() override { view->onFocus(false), left(); }
   Steinberg::IPtr<Steinberg::IPlugView> view;
+  std::function<void()> left;
 };
-std::unique_ptr<Window> openWindow(Plugin& plugin, const std::string&, std::function<void()>) {
+std::unique_ptr<Window> openWindow(Plugin& plugin, const std::string&, std::function<void()>, std::function<void()> left) {
   auto view = plugin.view();
   if (!view) throw Error(plugin.name() + " has no window");
-  return std::make_unique<NoWindow>(view);
+  return std::make_unique<NoWindow>(view, std::move(left));
 }
 
 std::string dataFolder() {

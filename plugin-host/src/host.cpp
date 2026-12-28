@@ -18,6 +18,7 @@ constexpr int64_t kHead = 44;                     // bytes before the sound in a
 constexpr size_t kAhead = 2 << 20;                // of sound that waits for the line, so that a new job is heard soon
 constexpr auto kLoading = std::chrono::minutes(5);
 constexpr auto kPlaying = std::chrono::seconds(60);
+constexpr int64_t kOpen = -1, kClose = -2;         // in place of a time, for a wish about a window
 constexpr auto kIdle = std::chrono::minutes(20);
 
 fs::path pathFrom(const std::string& s) { return reinterpret_cast<const char8_t*>(s.c_str()); }
@@ -289,7 +290,7 @@ void Host::obey(const Json& j) {
   } else if (what == "window") {
     auto index = j.at("index").get<size_t>();
     log(std::string("Asked to ") + (j.value("open", true) ? "open" : "close") + " the window of plugin " + std::to_string(index + 1) + " in " + called(name));
-    if (!l.child || !l.loaded) l.wishes.push_back({ {}, -1, int64_t(index) });  // opens once the plugin is there
+    if (!l.child || !l.loaded) l.wishes.push_back({ {}, j.value("open", true) ? kOpen : kClose, int64_t(index) });  // once the plugin is there
     else l.child->write(packed({ { { "do", "window" }, { "id", l.id }, { "index", index }, { "open", j.value("open", true) } }, {} }));
   }
   prepare(name, l);
@@ -387,7 +388,7 @@ void Host::pump(const std::string& name, Layer& l) {
   while (!l.wishes.empty()) {
     auto& w = l.wishes.front();
     if (w.from < 0) {
-      l.child->write(packed({ { { "do", "window" }, { "id", l.id }, { "index", w.to }, { "open", true } }, {} }));
+      l.child->write(packed({ { { "do", "window" }, { "id", l.id }, { "index", w.to }, { "open", w.from == kOpen } }, {} }));
       l.wishes.pop_front();
       continue;
     }

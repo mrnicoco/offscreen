@@ -21,10 +21,13 @@ namespace {
 enum { kLevel = 48, kTrouble = 7, kMod = 1001 };
 constexpr int kDelay = 100;
 
+double chosen = -1;  // a level that nobody was told of, as when a preset is chosen in some plugins
+
 class Face : public EditorView {
  public:
   explicit Face(EditController* c) : EditorView(c) { rect = { 0, 0, 300, 200 }; }
   tresult PLUGIN_API isPlatformTypeSupported(FIDString) override { return kResultTrue; }
+  tresult PLUGIN_API onFocus(TBool on) override { if (!on) chosen = 0.75; return kResultOk; }
   void attachedToParent() override {
     EditorView::attachedToParent();
     auto* c = getController();
@@ -48,7 +51,7 @@ class TestTone : public SingleComponentEffect, public IMidiMapping {
   }
   tresult PLUGIN_API setActive(TBool on) override { held_ = 0, late_.assign(kDelay, 0.f); return SingleComponentEffect::setActive(on); }
   uint32 PLUGIN_API getLatencySamples() override { return kDelay; }
-  tresult PLUGIN_API getState(IBStream* s) override { return s->write(&level_, 8, nullptr); }
+  tresult PLUGIN_API getState(IBStream* s) override { if (chosen >= 0) level_ = chosen, chosen = -1; return s->write(&level_, 8, nullptr); }
   tresult PLUGIN_API setState(IBStream* s) override {
     double x;
     int32 got = 0;

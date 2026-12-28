@@ -55,13 +55,6 @@ jobs:
           ./plugin-host/tests/picture.ps1 "$pwd/tour/search-over.png"
           if ($p.HasExited) { throw 'the program ended' }
           Stop-Process $p
-      - name: Show the pictures
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          Get-ChildItem tour/search-*.png | ForEach-Object {
-            $i = [System.Drawing.Image]::FromFile($_)
-            $m = New-Object System.IO.MemoryStream; $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-            "PICTURE $($_.Name) $([Convert]::ToBase64String($m.ToArray()))" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

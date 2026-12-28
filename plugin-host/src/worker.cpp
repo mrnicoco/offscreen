@@ -48,6 +48,10 @@ struct Slot {
   Clock::time_point quietUntil {};         // plugins report changes a little after they were given settings
   std::unique_ptr<Window> window;
   bool closing = false;
+  bool left = false;                       // the person went to another window
+  std::string seen;                        // the settings at that moment, if the plugin had said nothing of a change
+  Clock::time_point seenAt {};
+  bool restless = false;                   // its settings differ each time, so they tell nothing
   bool told = false;                       // of a knob that was still held
 };
 
@@ -138,7 +142,8 @@ class Worker {
       auto& slot = slots_[index];
       if (!j.at("open").get<bool>()) return close(slot, index);
       if (slot.window) return slot.window->bringForward();
-      slot.window = openWindow(*slot.plugin, slot.plugin->name() + " - " + layer_, [this, index] { slots_[index].closing = true; loop_->wake(); });
+      slot.window = openWindow(*slot.plugin, slot.plugin->name() + " - " + layer_, [this, index] { slots_[index].closing = true; loop_->wake(); },
+                               [this, index] { slots_[index].left = true; loop_->wake(); });
       slot.quietUntil = Clock::now() + std::chrono::milliseconds(500);
       say({ { "type", "window" }, { "index", index }, { "open", true } });
     }
@@ -241,6 +246,18 @@ class Worker {
     return std::any_of(slots_.begin(), slots_.end(), [](auto& s) { return s.window && s.plugin && !s.plugin->moved.empty(); });
   }
 
+  // Some plugins don't tell that somebody chose another preset or kit. So their settings are compared when the person leaves
+  // the window. Those that differ a second later, although nobody is there, hold something like the time, and don't count.
+  void lookAgain(Slot& s, Clock::time_point now) {
+    constexpr auto kPause = std::chrono::milliseconds(1100);
+    if (std::exchange(s.left, false) && !s.restless && !s.plugin->touched && !s.plugin->holding && s.seen.empty()) {
+      if (auto mark = sha256(s.plugin->state()); mark != s.mark) s.seen = mark, s.seenAt = now, loop_->wakeIn(1200);
+    }
+    if (s.seen.empty() || now - s.seenAt < kPause) return;
+    if (sha256(s.plugin->state()) == s.seen) s.plugin->touched = true; else s.restless = true;
+    s.seen.clear();
+  }
+
   // A change in a window becomes new settings a moment after the last movement, and every so often while a knob turns.
   void noticeChanges() {
     auto now = Clock::now();
@@ -249,6 +266,7 @@ class Worker {
       if (!s.plugin) continue;
       auto& p = *s.plugin;
       if (!s.window) { p.moved.clear(), p.touched = false; continue; }
+      lookAgain(s, now);
       bool closing = s.closing;
       if (closing) p.holding = false;
       bool released = s.told && !p.holding;
