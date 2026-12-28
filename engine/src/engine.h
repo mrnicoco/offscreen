@@ -44,6 +44,9 @@ struct Node : Part {
   float loudest = 0;                // falls slowly, for the meters and the listeners
   Loudness loud;
   int lastTick = 0;                 // the last tick of the block before
+  std::vector<Listener*> listeners;  // of its settings
+  int64_t shift = 0;                // ticks that loops went back in all
+  size_t turns = 0;                 // how many times it went back
   std::atomic<int64_t> done { 0 };  // the last block that is ready to be read
 
   void visit(const Visit& f) override {
@@ -53,7 +56,18 @@ struct Node : Part {
   double tail() const;
   void skip(int64_t ticks);         // from the start of the project, without sound
   // `parts` receives what each input adds, in order, if it is not null.
-  void run(int64_t now, int ticks, std::vector<std::vector<float>>* parts);
+  void run(int64_t now, int ticks, std::vector<std::vector<float>>* parts, const struct Loop& loop);
+
+ private:
+  void goBack(int64_t now, int64_t ticks);
+  float rising = 1;                 // a sound that is cut into starts softly
+};
+
+// A part that repeats. Sources and settings go back to its start, while echoes and reverbs ring on.
+struct Loop {
+  int64_t from = 0, to = 0;         // in ticks. Nothing repeats if they are equal
+  struct Turn { int64_t now, back; };
+  std::vector<Turn> turns;          // when the first nodes went back, and by how much. The others follow after their delay
 };
 
 // The notes of one layer, in seconds from the start of the project.
@@ -63,6 +77,9 @@ struct Melody {
   std::vector<Note> notes;
   std::vector<Control> controls;
 };
+
+// A layer that plays plugins of another computer, and what that computer has to calculate.
+struct Bake { std::string path, key, state; Json job; };  // the state is "ready", "old" or "missing"
 
 struct SettingInfo { std::string path; float value; Spec spec; };
 
@@ -74,13 +91,15 @@ class Engine {
   ~Engine();
 
   void render(float* left, float* right, size_t frames);
-  double position() const { return position_ / double(kRate); }
+  double position() const;  // in the project
+  void loop(double from, double to);           // 0 and 0 to go on after the end
   double length() const { return length_; }
 
   // Changes a base value while playing, with a 5 ms glide. Anything else needs a new Engine (see Studio).
   void set(const std::string& path, float value);
   std::vector<SettingInfo> settings() const;
   float peak(const std::string& path) const;
+  std::map<std::string, float> reductions() const;  // of every compressor and limiter that works now, in dB
   std::map<std::string, float> peaks() const;  // of every layer, track, group and bus, now
 
   // Each track, group and bus as it enters the master. Together they add up to the input of the master.
@@ -88,6 +107,8 @@ class Engine {
   void captureStems(std::vector<std::vector<float>>* perStem) { captured_ = perStem; }
 
   std::vector<Melody> melodies() const;        // of every synth that is not muted, in the order of the project
+
+  std::vector<Bake> bakes() const;             // of every layer with plugins, each key once
 
   static Json catalogue();  // every source, effect and modulator with its settings and their ranges
 
@@ -102,7 +123,8 @@ class Engine {
   std::map<std::string, std::vector<Setting*>> settings_;
   Node* master_ = nullptr;
   double length_ = 0;
-  int64_t now_ = 0, position_ = 0;
+  int64_t now_ = 0, position_ = 0;             // they go on counting in a loop
+  Loop loop_;
   int64_t block_ = 0;
   int ready_ = 0, taken_ = 0;                  // samples of the last block, and how many were handed out
   Workers* workers_;
@@ -120,6 +142,7 @@ class Studio {
   void set(const std::string& path, float value);
   void replace(const Json& project);           // any edit at all, joined with a 10 ms crossfade
   void seek(double seconds);
+  void loop(double from, double to);
   double position() const { return current_->position(); }
   const Engine& engine() const { return *current_; }
   const Json& project() const { return project_; }
@@ -131,6 +154,7 @@ class Studio {
   Workers workers_;
   std::unique_ptr<Engine> current_, leaving_;
   size_t faded_ = 0;
+  double loopFrom_ = 0, loopTo_ = 0;
 };
 
 }  // namespace offscreen

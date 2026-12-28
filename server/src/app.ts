@@ -1,0 +1,138 @@
+// Answers the browser and Claude, on any machine that has the web's Request and Response.
+import { createMcpHandler } from '@modelcontextprotocol/server'
+import { Access, body, send } from './access.ts'
+import { Mistake, type Obj } from './address.ts'
+import { fileName, type Project, Projects } from './projects.ts'
+import type { RenderOptions, Sound, Store } from './store.ts'
+import { formatIn, studio } from './tools.ts'
+
+export type Setup = {
+  url: string                                            // the public address
+  password: string | undefined                           // without one, everybody who reaches the server is let in
+  store: Store
+  sound: Sound
+  readme: string                                         // engine/README.md
+  page: (path: string) => Promise<Response | undefined>  // the files of the interface
+}
+
+const isLocal = (host: string) => ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(host)
+const types: Record<string, string> = { wav: 'audio/wav', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' }
+// What the browser may put into a project, and what the engine or another program writes.
+const uploads: Record<string, RegExp> = { recordings: /\.wav$/i, film: /\.(mp4|mov|webm)$/i }
+const readable = new Set(['recordings', 'film', 'renders', 'baked', 'plugins'])
+
+export async function createApp({ url, password, store, sound, readme, page }: Setup) {
+  if (password !== undefined && password.length < 12) throw new Error('OFFSCREEN_PASSWORD needs 12 characters or more')
+  const own = new URL(url), projects = new Projects(store, sound), access = new Access(url, store, password), format = formatIn(readme)
+  await access.load()
+  const mcp = createMcpHandler(({ authInfo }) => studio(projects, access.clientName(authInfo?.clientId ?? ''), url, format), { maxRequestBodySize: 30e6 })
+
+  // Refuses other sites that point their name at this server, and pages of other sites that call it.
+  const known = (req: Request) => req.headers.get('host') === own.host || (password === undefined && isLocal(new URL(`http://${req.headers.get('host')}`).hostname))
+  const ownPage = (req: Request) => {
+    const from = req.headers.get('origin')
+    return from === null || from === own.origin || (password === undefined && isLocal(new URL(from).hostname))
+  }
+
+  async function answer(req: Request): Promise<Response> {
+    const at = new URL(req.url), path = at.pathname, q = at.searchParams
+    if (path === '/health') return send(200, { ok: true })
+    if (!known(req)) return send(403, { error: 'unknown host' })
+    if (path.startsWith('/oauth/') || path.startsWith('/.well-known/') || (path === '/login' && ownPage(req))) {
+      const answered = password === undefined ? undefined : await access.handle(req, at)
+      if (answered) return answered
+    }
+    if (path === '/mcp') {
+      const authInfo = access.connector(req)
+      if (!authInfo) return access.refuse()
+      if (password === undefined && !ownPage(req)) return send(403, { error: 'unknown origin' })
+      return mcp.fetch(req, { authInfo })
+    }
+    if (!access.person(req)) return path === '/' ? access.loginPage() : send(401, { error: 'log in first' })
+    if (req.method !== 'GET' && !ownPage(req)) return send(403, { error: 'unknown origin' })
+
+    const parts = path.split('/').slice(1).map(p => { try { return decodeURIComponent(p) } catch { throw new Mistake('this address is not valid') } })
+    if (path === '/api/catalogue') return send(200, await sound.catalogue())
+    if (path === '/api/projects' && req.method === 'GET') return send(200, await projects.list())
+    if (path === '/api/projects' && req.method === 'POST') {
+      const j = JSON.parse(String(await body(req, 50e6))) as { id: string; project: Obj }
+      return send(201, { id: (await projects.create(String(j.id), j.project)).id })
+    }
+    if (parts[0] === 'files' && req.method === 'GET') {
+      const project = await projects.get(parts[1]), names = parts.slice(2)
+      if (names.length < 2 || names.length > 3 || !readable.has(names[0])) throw new Mistake('there is no such file')
+      return file(req, project, fileName(...names))
+    }
+    if (parts[0] === 'api' && parts[1] === 'projects' && parts[2]) {
+      const project = await projects.get(parts[2]), verb = `${req.method} ${parts[3] ?? ''}`
+      if (verb === 'GET ') return send(200, { id: project.id, project: project.data, edits: project.edits.slice(-200).map(({ back, ops, ...e }) => e) })
+      if (verb === 'GET midi') return new Response(await sound.exportMidi(project.id, project.data) as Uint8Array<ArrayBuffer>,
+        { headers: { 'content-type': 'audio/midi', 'content-disposition': `attachment; filename="${project.id}.mid"` } })
+      if (verb === 'POST midi') {
+        const { edit, remarks } = await projects.importMidi(project, 'You', (q.get('name') || 'MIDI file').slice(0, 100), await body(req, 20e6), Math.max(0, Number(q.get('at')) || 0), q.get('own_tempo') === '1')
+        return send(200, { edit: edit.n, remarks })
+      }
+      if (verb === 'POST render') {
+        const j = JSON.parse(String(await body(req, 1e4)) || '{}') as RenderOptions, second = (x: unknown) => (x === undefined ? undefined : Number(x))
+        return send(200, await projects.render(project, { from: second(j.from), to: second(j.to), stems: j.stems === true }))
+      }
+      if (parts.length === 5 && uploads[parts[3]]) return upload(req, q, project, parts[3], parts[4])
+    }
+    return (req.method === 'GET' && (await page(path === '/' ? '/index.html' : path))) || send(404, { error: 'there is nothing here' })
+  }
+
+  // PUT sends a whole file, or a part of it with ?from=<bytes>&size=<bytes of the whole file>. GET tells how much has arrived.
+  async function upload(req: Request, q: URLSearchParams, project: Project, folder: string, name: string): Promise<Response> {
+    const path = fileName(folder, name), found = await store.arrived(project.id, path)
+    if (req.method === 'GET') return found ? send(200, { file: path, ...found }) : send(404, { error: 'there is no such file' })
+    if (req.method !== 'PUT') return send(405, { error: 'use GET or PUT' })
+    if (!uploads[folder].test(name)) throw new Mistake(folder === 'film' ? 'the film must be an MP4, MOV or WebM file' : 'the engine only reads WAV files')
+    if (found?.whole) throw new Mistake(`there is already a file called "${name}"`)
+    const parted = q.has('size'), from = parted ? Number(q.get('from') ?? 0) : 0, length = req.headers.has('content-length') ? Number(req.headers.get('content-length')) : undefined, size = parted ? Number(q.get('size')) : undefined
+    if (!Number.isSafeInteger(from) || from < 0 || (size !== undefined && (!Number.isSafeInteger(size) || size <= 0))) throw new Mistake('"from" and "size" are numbers of bytes')
+    if ((size ?? length ?? Infinity) > 2e9) return send(413, { error: 'the file is too large' })
+    if (from && from !== (found?.size ?? 0)) return send(409, { error: 'this part does not follow what has arrived', size: found?.size ?? 0 })
+    const now = await store.write(project.id, path, req.body ?? new Blob([]).stream(), { from, length, size })
+    return send(now.whole ? 201 : 202, { file: path, ...now })
+  }
+
+  // Sends a file, or the part that a player asks for when it jumps.
+  async function file(req: Request, project: Project, name: string): Promise<Response> {
+    const asked = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? ''), range = asked && (asked[1] || asked[2]) ? asked : undefined
+    let whole = 0
+    const found = await store.read(project.id, name, size => {
+      whole = size
+      let from = 0, to = size - 1
+      if (range) {
+        if (range[1]) { from = Number(range[1]); if (range[2]) to = Math.min(to, Number(range[2])) } else from = Math.max(0, size - Number(range[2]))
+        if (from > to) return
+      }
+      return { from, to }
+    })
+    if (found === 'nothing') return send(404, { error: 'there is no such file' })
+    if (found === 'outside') return new Response(null, { status: 416, headers: { 'content-range': `bytes */${whole}` } })
+    const headers: Record<string, string> = { 'content-type': types[name.split('.').at(-1)!.toLowerCase()] ?? 'application/octet-stream', 'accept-ranges': 'bytes',
+      'content-length': String(found.to - found.from + 1), 'cache-control': 'private, no-cache', 'x-content-type-options': 'nosniff' }
+    if (range) headers['content-range'] = `bytes ${found.from}-${found.to}/${found.size}`
+    return new Response(found.body, { status: range ? 206 : 200, headers })
+  }
+
+  return {
+    url, projects, access,
+    async fetch(req: Request): Promise<Response> {
+      try { return await answer(req) }
+      catch (e) {
+        const status = e instanceof Mistake ? 400 : (e as { status?: number }).status ?? 500
+        if (status === 500) console.error(e)
+        return send(status, { error: status === 500 ? 'something went wrong in the server' : (e as Error).message })
+      }
+    },
+    // The project that a page may open a live connection to, or the reason to refuse.
+    async live(req: Request): Promise<Project | Response> {
+      if (!known(req) || !req.headers.has('origin') || !ownPage(req) || !access.person(req)) return send(403, { error: 'log in first' })
+      return projects.get(new URL(req.url).searchParams.get('project') ?? '').catch(() => send(404, { error: 'there is no such project' }))
+    },
+    close() { projects.close() },
+  }
+}
+export type App = Awaited<ReturnType<typeof createApp>>

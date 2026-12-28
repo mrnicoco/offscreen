@@ -9,6 +9,29 @@ cd server && npm ci && npm start
 
 Then open http://localhost:4300. The page in `public/` is a small working one: it plays, moves levels, shows the history, and imports and exports MIDI. The full interface will replace it and use the same addresses.
 
+## On Cloudflare
+
+This is how Offscreen is online, and it fits in the free plan. A Durable Object, the Studio, answers everything and keeps the projects, their history and the login in its database. Recordings, films, bakes and renders are in R2. The engine runs as WebAssembly: in the page for playing, and in Cloudflare for checking edits and for the renders that Claude asks for.
+
+`.github/workflows/cloudflare.yml` puts each change of the main branch online. It needs two secrets of the repository:
+
+| Secret | |
+| --- | --- |
+| `CLOUDFLARE_TOKEN` | An API token that may edit Workers scripts and R2 storage |
+| `OFFSCREEN_PASSWORD` | 12 characters or more. Until it is there, the address only answers that it waits for a password. A new password logs everybody out |
+
+The address is `https://offscreen.<your name at Cloudflare>.workers.dev`. To run the same thing on your own computer, build `engine/wasm`, and then:
+
+```sh
+npx wrangler dev --var OFFSCREEN_PASSWORD:only-for-this-test
+```
+
+What is different there:
+
+- The live connection carries edits, not sound. Its first message says `"sound": "browser"`.
+- R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first.
+- A render has 15 minutes at most, no separate files for each track, and 60 MB for the recordings it uses. The page has none of these limits.
+
 ## On a server
 
 Claude can only reach Offscreen at a public address with HTTPS. `compose.yaml` runs the server with Caddy in front, which gets the certificate:
@@ -63,12 +86,22 @@ All of it needs the login cookie, except on a server without a password.
 | `GET /api/projects/<id>` | The project and its last 200 edits |
 | `GET /api/catalogue` | Every source, effect and modulator with its settings |
 | `GET`, `POST /api/projects/<id>/midi` | Export, or import (`?name=&at=<seconds>&own_tempo=1`) |
-| `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems}`, all optional |
-| `PUT /api/projects/<id>/recordings/<name>.wav` | Add a recording, which the project then calls `recordings/<name>.wav` |
+| `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems}`, all optional. It answers with its address and measurements |
+| `PUT /api/projects/<id>/recordings/<name>.wav`, `.../film/<name>.mp4` | Add a recording or a film (also MOV or WebM), which the project then calls `recordings/<name>.wav` |
+| `GET` at the same address | Whether it has arrived: `{size, whole}` |
+| `GET /files/<id>/<folder>/<name>` | Read a file of `recordings`, `film`, `renders`, `baked` or `plugins`. Players can jump in it |
 | `WS /live?project=<id>` | Play, edit and hear. The messages are described in `src/live.ts` |
+
+A large file goes in parts, one after the other: `PUT ...?from=<bytes already sent>&size=<bytes of the whole file>`. Every part but the last has the same size, from 5 to 90 MB. After a cut, ask how much has arrived and go on from there.
 
 `try` in the live connection is for a knob that is being turned: you hear it at once and nothing is kept. Send `edit` when the knob is released.
 
+## How it is built
+
+`src/app.ts` answers the requests and knows nothing about the machine. What it needs from the machine is described in `src/store.ts`: a `Store` that keeps projects and files, and a `Sound` that runs the engine. On a computer these are `disk.ts` and `native.ts`, and `main.ts` puts them together. On Cloudflare they are `cloudflare/keep.ts` and `cloudflare/wasm.ts`, and `cloudflare/worker.ts` does.
+
 ## Tests
+
+`npm run test:cloudflare` runs the Cloudflare version in Cloudflare's own runtime on this computer. It needs `engine/wasm/dist`.
 
 `npm run check` checks the types. `OFFSCREEN_ENGINE=../build/offscreen npm test` runs the server with the real engine, a real Claude connector client and a real live connection.

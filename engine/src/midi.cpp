@@ -1,9 +1,8 @@
 #include "midi.h"
 #include <cstring>
 #include <deque>
-#include <fstream>
-#include <iterator>
 #include <set>
+#include <sstream>
 #include "kit.h"
 #include "tempo.h"
 
@@ -143,18 +142,16 @@ class TrackWriter {
 
 }  // namespace
 
-MidiFile readMidi(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) throw Error("cannot open " + path);
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), {});
-  Reader file { data.data(), data.data() + data.size() };
-  if (data.size() < 14 || std::memcmp(data.data(), "MThd", 4)) throw Error(path + " is not a MIDI file");
+MidiFile readMidi(const std::string& data) {
+  auto* begin = reinterpret_cast<const uint8_t*>(data.data());
+  Reader file { begin, begin + data.size() };
+  if (data.size() < 14 || std::memcmp(data.data(), "MThd", 4)) throw Error("this is not a MIDI file");
   file.at += 4;
   auto header = file.part(file.number(4));
   auto format = header.number(2);
   header.number(2);  // the number of tracks, which is often wrong
   auto division = header.number(2);
-  if (format > 1) throw Error(path + " holds separate songs in one file (format 2), which is not supported");
+  if (format > 1) throw Error("the file holds separate songs in one file (format 2), which is not supported");
 
   bool filmTime = division & 0x8000;  // ticks inside film frames instead of beats
   double perBeat = division;
@@ -243,7 +240,7 @@ MidiFile readMidi(const std::string& path) {
     }
     ++index;
   }
-  if (found.empty()) throw Error(path + " holds no notes");
+  if (found.empty()) throw Error("the file holds no notes");
   for (auto& [beat, bpm] : tempo) out.tempo.push_back({ { "beat", beat }, { "bpm", bpm } });
   out.signatures = Json::array();
   for (auto& [beat, s] : signatures) out.signatures.push_back(s);
@@ -294,7 +291,80 @@ Json addMidi(Json project, const MidiFile& midi, const std::string& name, double
   return project;
 }
 
-std::vector<std::string> writeMidi(const std::string& path, const Json& project, const std::string& folder) {
+// Everything that an import changes, as the operations of an edit.
+Json midiEdit(const Json& project, const MidiFile& midi, const std::string& name, const MidiPlace& place) {
+  Json ops = Json::array();
+  auto changed = [&](const Json& to) {
+    if (project.value("length_seconds", 0.0) < to.value("length_seconds", 0.0)) ops.push_back({ { "op", "set" }, { "at", "length_seconds" }, { "value", to["length_seconds"] } });
+    size_t known = project.contains("patterns") ? project["patterns"].size() : 0;
+    for (size_t i = known; i < to["patterns"].size(); ++i) ops.push_back({ { "op", "add" }, { "to", "patterns" }, { "item", to["patterns"][i] } });
+  };
+  auto size = [&](const char* list) { return project.contains(list) ? project[list].size() : 0; };
+  if (place.track.empty()) {
+    bool empty = size("tracks") + size("patterns") == 0;
+    Json to = empty ? newProject(midi, name) : addMidi(project, midi, name, place.seconds, place.ownTempo);
+    if (empty) for (auto* key : { "tempo", "signatures" }) ops.push_back({ { "op", "set" }, { "at", key }, { "value", to[key] } });
+    changed(to);
+    for (size_t i = size("tracks"); i < to["tracks"].size(); ++i) ops.push_back({ { "op", "add" }, { "to", "tracks" }, { "item", to["tracks"][i] } });
+    return ops;
+  }
+
+  // One pattern with all the notes, placed on a track that exists.
+  const Json* list = project.contains("tracks") ? &project["tracks"] : nullptr;
+  const Json* track = nullptr;
+  double start = 0;
+  std::istringstream parts(place.track);
+  for (std::string part; std::getline(parts, part, '/');) {
+    track = nullptr;
+    if (list) for (auto& t : *list) if (t.value("id", "") == part) track = &t;
+    if (!track) throw Error("there is no track called \"" + place.track + "\"");
+    start += track->value("start", 0.0), list = track->contains("children") ? &(*track)["children"] : nullptr;
+  }
+  auto type = track->value("source", Json::object()).value("type", "");
+  if (type != "synth" && type != "drums" && type != "plugin") throw Error(place.track + " does not play notes");
+  if (place.seconds < start) throw Error(place.track + ": the notes can't start before their track");
+  Json to = addMidi(project, midi, name, place.seconds, place.ownTempo);
+  std::set<std::string> used;
+  if (project.contains("patterns")) for (auto& p : project["patterns"]) used.insert(p.value("id", ""));
+  Json one { { "id", idFrom(name, "midi", used) }, { "name", name }, { "beats", 0.0 }, { "notes", Json::array() } };
+  std::map<std::string, std::vector<Json>> controls;
+  for (size_t i = project.contains("patterns") ? project["patterns"].size() : 0; i < to["patterns"].size(); ++i) {
+    auto& p = to["patterns"][i];
+    one["beats"] = std::max(one["beats"].get<double>(), p["beats"].get<double>());
+    for (auto& n : p["notes"]) one["notes"].push_back(n);
+    for (auto& c : p.value("controls", Json::array())) for (auto& point : c["points"]) controls[c["id"]].push_back(point);
+  }
+  if (one["notes"].empty()) throw Error("the file holds no notes");
+  auto earlier = [](const Json& a, const Json& b) { return a[0].get<double>() < b[0].get<double>(); };
+  for (auto& [id, points] : controls) std::stable_sort(points.begin(), points.end(), earlier), one["controls"].push_back({ { "id", id }, { "points", points } });
+  std::stable_sort(one["notes"].begin(), one["notes"].end(), [](auto& a, auto& b) { return a["beat"].template get<double>() < b["beat"].template get<double>(); });
+  to["patterns"] = project.value("patterns", Json::array()), to["patterns"].push_back(one);
+  changed(to);
+  Tempo tempo(project.value("tempo", Json()));
+  std::set<std::string> names;
+  for (auto& p : (*track)["source"].value("placements", Json::array())) names.insert(p.value("id", ""));
+  double beat = rounded(tempo.beats(place.seconds) - tempo.beats(start), 1e6);
+  ops.push_back({ { "op", "add" }, { "to", place.track + "/source/placements" }, { "item", { { "id", idFrom(name, "midi", names) }, { "pattern", one["id"] }, { "beat", beat } } } });
+  return ops;
+}
+
+MidiOut writeMidi(const Json& whole, const std::string& folder, const std::string& onlyTrack, const std::string& pattern) {
+  Json project = whole;
+  if (!pattern.empty()) {               // the pattern once, on a track of its own
+    auto& all = project["patterns"];
+    auto it = std::find_if(all.begin(), all.end(), [&](auto& p) { return p.value("id", "") == pattern; });
+    if (it == all.end()) throw Error("there is no pattern called \"" + pattern + "\"");
+    bool drums = false;
+    std::function<void(const Json&)> look = [&](const Json& list) {
+      for (auto& t : list) {
+        auto source = t.value("source", Json::object());
+        for (auto& p : source.value("placements", Json::array())) drums |= p.value("pattern", "") == pattern && source.value("type", "") == "drums";
+        look(t.value("children", Json::array()));
+      }
+    };
+    look(project.value("tracks", Json::array()));
+    project["tracks"] = Json::array({ { { "id", pattern }, { "name", it->value("name", pattern) }, { "source", { { "type", drums ? "drums" : "synth" }, { "placements", Json::array({ { { "pattern", pattern } } }) } } } } });
+  }
   Engine engine(project, folder);
   Tempo tempo(project.value("tempo", Json()));
   auto tickAt = [&](double seconds) { return std::llround(tempo.beats(seconds) * kTicksPerBeat); };
@@ -317,6 +387,7 @@ std::vector<std::string> writeMidi(const std::string& path, const Json& project,
   size_t between = 0, outside = 0, cut = 0;
   int next = 0;
   for (auto& m : engine.melodies()) {
+    if (!onlyTrack.empty() && m.path != onlyTrack && m.path.rfind(onlyTrack + "/", 0) != 0) continue;
     TrackWriter track;
     int channel = m.channel - 1;
     if (channel < 0) {  // the tenth channel is for drums
@@ -371,16 +442,12 @@ std::vector<std::string> writeMidi(const std::string& path, const Json& project,
   std::string all = "MThd";
   append(all, 6, 4), append(all, 1, 2), append(all, uint32_t(chunks.size()), 2), append(all, kTicksPerBeat, 2);
   for (auto& c : chunks) all += c;
-  std::ofstream out(path, std::ios::binary);
-  out.write(all.data(), std::streamsize(all.size()));
-  out.close();
-  if (!out) throw Error("cannot write " + path);
 
   std::vector<std::string> remarks { std::to_string(chunks.size() - 1) + " tracks written, without their sound" };
   if (between) remarks.push_back(std::to_string(between) + " notes lie between two keys and were moved to the nearest one");
   if (outside) remarks.push_back(std::to_string(outside) + " notes are too low or too high for MIDI and were left out");
   if (cut) remarks.push_back(std::to_string(cut) + " notes overlap another one of the same pitch, so the earlier one was shortened");
-  return remarks;
+  return { all, remarks };
 }
 
 }  // namespace offscreen
