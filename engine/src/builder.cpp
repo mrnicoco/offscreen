@@ -69,6 +69,7 @@ class Builder {
     if (headphones) placeAround(*engine_.master_);
     if (alone.empty()) onlySoloed();
     order();
+    loadPlayed();
   }
 
  private:
@@ -291,7 +292,7 @@ class Builder {
     fill(j, at, *out, known);
     if (auto* sampler = dynamic_cast<Sampler*>(out.get())) {
       sampler->cast();
-      for (auto* z : sampler->played()) z->recording = recording(z->file, at);
+      samplers_.push_back({ sampler, owner_, at });
     }
     return out;
   }
@@ -783,6 +784,17 @@ class Builder {
     engine_.spare_ = std::move(spare_);
   }
 
+  // Loads the recordings that the samplers play, but not for tracks that nobody hears because another one is heard alone.
+  void loadPlayed() {
+    std::set<const Node*> heard;
+    std::function<void(const Node*)> visit = [&](const Node* n) { if (heard.insert(n).second) for (auto* o : n->needs) visit(o); };
+    visit(engine_.master_);
+    for (auto& [sampler, owner, at] : samplers_) {
+      if (!heard.count(owner)) { sampler->rest(); continue; }
+      for (auto* z : sampler->played()) z->recording = recording(z->file, at);
+    }
+  }
+
   struct Link { std::string at, name; Listener* listener; Node* owner; };
   struct Target { std::string at, name; Send* send; };
   Engine& engine_;
@@ -797,6 +809,8 @@ class Builder {
   std::set<std::string> repeated_;
   std::vector<Link> links_, placeLinks_;  // the second are of the places, which the master moves
   std::vector<Target> targets_;
+  struct Sampled { Sampler* sampler; const Node* owner; std::string at; };
+  std::vector<Sampled> samplers_;
   std::vector<Node*> solo_;
   const std::vector<double>* notes_ = nullptr;
   const Score* score_ = nullptr;            // of the layer whose settings are being read

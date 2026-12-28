@@ -2,7 +2,7 @@
 // and each slice is a new request, because a request may only calculate for 30 seconds.
 import { DurableObject } from 'cloudflare:workers'
 import { Mistake, type Obj } from '../src/address.ts'
-import { wavHead } from '../src/files.ts'
+import { inLibrary, wavHead, wavLength } from '../src/files.ts'
 import { Ear, type Heard, type Listening, type Note } from '../src/hearing.ts'
 import { type Measure, Meter, Sections } from '../src/loudness.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
@@ -12,19 +12,24 @@ import type { Env } from './worker.ts'
 
 const second = 48000, slice = 20 * second       // 5.8 MB, above the smallest part that R2 takes
 const memory = 60e6                             // of the 128 MB that a Durable Object has, for recordings as 32-bit float
-export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: { name: string; frames: number }[]; alone: string; headphones: boolean; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
+// `files` are those that are heard, and `named` all that the project names.
+export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: string[]; named: string[]; alone: string; headphones: boolean; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
 type Running = { engine: Engine; upload?: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; sections?: Sections; left: number; rest: Uint8Array }
 
 export class Renderer extends DurableObject<Env> {
   #now: Running | undefined
 
-  async start({ id, project, name, from, to, files, alone, headphones, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
-    const size = files.reduce((n, f) => n + f.frames * 8, 0)
-    if (size > memory) return { size: 0, mistake: `the recordings of this project need ${Math.round(size / 1e6)} MB, and Cloudflare has room for ${memory / 1e6} MB. Render it in the browser` }
+  async start({ id, project, name, from, to, files, named, alone, headphones, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
     const engine = await startEngine()
+    let used = 0
+    engine.ask({ do: 'give', names: named.map(f => `${id}/${f}`) })
     for (const f of files) {
-      const found = await this.env.FILES.get(`${id}/${f.name}`)
-      if (found) engine.ask({ do: 'give', name: `${id}/${f.name}` }, new Uint8Array(await found.arrayBuffer()))
+      const found = await this.env.FILES.get(inLibrary(f) ? f : `${id}/${f}`)
+      if (!found) continue
+      const bytes = new Uint8Array(await found.arrayBuffer())
+      if (f.endsWith('.wav')) { const { frames, sides } = wavLength(f, bytes, bytes.length); used += frames * 4 * Math.min(2, sides) }
+      if (used > memory) return { size: 0, mistake: `the recordings of this part need more than ${memory / 1e6} MB, which is all the room that Cloudflare has for them. Render one "track" at a time, or play it in the browser` }
+      engine.ask({ do: 'give', name: `${id}/${f}` }, bytes)
     }
     const left = Math.round((to - from) * second), rest = wavHead(left)
     let ear: Ear | undefined

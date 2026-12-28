@@ -913,6 +913,10 @@ static void samplers() {
 
   Engine few(many, folder + "/film");
   check(few.files().size() == 3, "only the recordings that notes play are needed (3 of 5 zones)", double(few.files().size()));
+  auto two = many;
+  two["tracks"].push_back(two["tracks"][0]), two["tracks"][1]["id"] = "other", two["tracks"][1]["source"]["notes"] = parse(R"([{"start": 0, "length": 1, "pitch": 69, "velocity": 0.9}])");
+  auto alone = Engine(two, folder + "/film", 0, nullptr, "other").files();
+  check(alone == std::set<std::string> { "b.wav" } && Engine(two, folder + "/film").files().size() == 3, "a track that is heard alone needs none for the others (files)", double(alone.size()));
   Session session(1);
   std::string data;
   auto one = session.ask({ { "do", "files" }, { "project", many }, { "folder", folder + "/film" }, { "at", "s" }, { "pitch", 69 }, { "velocity", 0.9 } }, "", data)["files"];

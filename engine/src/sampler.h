@@ -110,6 +110,7 @@ struct Sampler : Source, Score {
   }
   void cast();                             // after the notes, the groups and the performance are known
   std::vector<Zone*> played() const;       // the zones that some note needs
+  void rest() { starts_.clear(); }         // plays nothing
 
   void restart() override;
   bool run(double t, float* l, float* r) override;

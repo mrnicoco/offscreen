@@ -105,7 +105,8 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
   double seconds = std::clamp(j.value("seconds", 2.0), 0.05, 30.0);
   auto sound = [&] { return oneSound(projectOf(j), j.at("at"), j.value("pitch", Json()), j.value("velocity", 0.8), seconds); };
   if (what == "files") {
-    reply["files"] = Engine(j.contains("at") ? sound() : projectOf(j), folder, 0, nullptr, j.value("alone", "")).files();
+    double start = 0;
+    reply["files"] = Engine(!j.contains("at") ? projectOf(j) : j.value("all", false) ? oneLayer(projectOf(j), j["at"], start) : sound(), folder, 0, nullptr, j.value("alone", "")).files();
     return reply;
   }
   if (what == "sound") {

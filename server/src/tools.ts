@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { idOf, isObj, type Json, Mistake, type Obj, read } from './address.ts'
 import { operation } from './messages.ts'
 import { barOf, readNotes, writeNotes } from './notation.ts'
+import { about, type Library } from './library.ts'
 import type { Plugins } from './plugins.ts'
 import type { Projects } from './projects.ts'
 import type { Edit } from './store.ts'
@@ -13,6 +14,7 @@ A project is a JSON document. Every part has an address made of ids from the out
 Read the format with read_format before the first edit, and the project with read_project. Change anything with edit_project, and write notes with write_pattern.
 Every edit is checked by the engine, kept in a history and heard at once by the person who has the project open.
 You cannot hear the result, but render measures it, for the whole mix or for one "track". Its "analysis" gives the pitch, harmonics, brightness and attack of a note, and its "spectrogram" is a picture of the sound over time. Use them to check a timbre or a part, measure_tracks to balance a mix, and ask the person to listen for the rest. Before a large change, make a copy with copy_project.
+The library has instruments made of recordings, for the sampler: list_instruments shows them, and add_instrument puts one on a track. They play without any other computer.
 Plugins run on the studio PC of the person. When it is connected, list_plugins and read_plugin_parameters tell what they can do, and see_plugin_window shows the window of one.`
 
 const short = (e: Edit) => `${e.n}. ${e.label} (${e.by}, ${e.at.slice(0, 16).replace('T', ' ')} UTC)${e.undoes ? `, undoes ${e.undoes.join(', ')}` : ''}`
@@ -26,6 +28,7 @@ function outline(project: Obj): string {
     if (isObj(o.source)) {
       const s = o.source, count = (k: string, what: string) => (Array.isArray(s[k]) ? `, ${(s[k] as Json[]).length} ${what}` : '')
       facts.push(`${s.type}${s.type === 'file' ? ` ${s.file}` : ''}${count('notes', 'notes')}${count('placements', 'placements')}`)
+      if (s.type === 'sampler') for (const g of (s.groups ?? []) as Obj[]) facts.push(`group ${g.id}: ${((g.zones ?? []) as Json[]).length} zones${g.switch !== undefined ? `, switched on by ${g.switch}` : ''}${g.mute ? ', mute' : ''}`)
     }
     for (const k of ['start', 'level_db', 'pan', 'azimuth_deg', 'elevation_deg', 'distance_m', 'width_deg', 'key']) if (o[k] !== undefined) facts.push(`${k} ${n(o[k])}`)
     for (const k of ['clips', 'inserts', 'sends']) if (Array.isArray(o[k]) && o[k].length) facts.push(`${k}: ${o[k].map(idOf).join(', ')}`)
@@ -38,10 +41,21 @@ function outline(project: Obj): string {
   return lines.join('\n')
 }
 
+// The zones of a sampler are many and all alike, so a part that holds more than one group only tells how many there are.
+function condensed(x: Json): Json {
+  if (Array.isArray(x)) return x.map(condensed)
+  if (!isObj(x)) return x
+  if (x.type === 'sampler' && Array.isArray(x.groups))
+    return { ...x, groups: (x.groups as Obj[]).map(g => Array.isArray(g.zones) && g.zones.length > 3 ? { ...g, zones: `${g.zones.length} zones. Read them with the address of the group, which ends with "/${g.id}"` } : g) }
+  return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, condensed(y)]))
+}
+
+const note = (key: number) => `${['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][key % 12]}${Math.floor(key / 12) - 1}`
+
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 const picture = (data: Uint8Array, mimeType: string): Content => ({ type: 'image', data: Buffer.from(data).toString('base64'), mimeType })
 
-export function studio(projects: Projects, plugins: () => Plugins | undefined, by: string, url: string, format: string) {
+export function studio(projects: Projects, library: Library, plugins: () => Plugins | undefined, by: string, url: string, format: string) {
   const server = new McpServer({ name: 'offscreen', version: '0.1.0' }, { instructions })
   const id = z.string().describe('The id of the project, from list_projects')
   const text = (t: string) => ({ content: [{ type: 'text', text: t }] as Content[] })
@@ -72,7 +86,7 @@ export function studio(projects: Projects, plugins: () => Plugins | undefined, b
   tool('read_format', 'Read the project format', 'Explains how a project is written: layers, settings, curves, modulators, patterns, drums and MIDI.', z.object({}), 'read', async () => format)
 
   tool('read_catalogue', 'Read the catalogue', 'Lists the sources, effects and modulators with their settings, ranges and units, and a starter drum kit.', z.object({
-    section: z.enum(['layer', 'place', 'send', 'sources', 'oscillator', 'effects', 'equaliser_band', 'modulators', 'drum_kit']).optional(),
+    section: z.enum(['layer', 'place', 'send', 'sources', 'oscillator', 'sampler_group', 'effects', 'equaliser_band', 'modulators', 'drum_kit']).optional(),
   }), 'read', async a => {
     const all = await projects.sound.catalogue()
     return JSON.stringify(a.section ? all[a.section] : { ...all, drum_kit: 'Ask for this section to see it.' })
@@ -83,7 +97,7 @@ export function studio(projects: Projects, plugins: () => Plugins | undefined, b
   }), 'read', async a => {
     const { data } = await projects.get(a.project)
     if (!a.address) return outline(data)
-    const part = JSON.stringify(read(data, a.address))
+    const part = JSON.stringify(condensed(read(data, a.address)))
     if (part.length > 100_000) throw new Mistake(`this part is too long to read at once (${part.length} characters). Ask for something inside it`)
     return part
   })
@@ -94,6 +108,48 @@ export function studio(projects: Projects, plugins: () => Plugins | undefined, b
 "remove" takes an item out, and "move" puts it into another place or list.`, z.object({
     project: id, label: z.string().max(200).describe('What this edit does, in a few words for the history'), operations: z.array(operation).min(1).max(5000),
   }), 'change', async a => `Done. ${short(await (await projects.get(a.project)).edit(by, a.label, a.operations))}`)
+
+  tool('list_instruments', 'List the instruments of the library', 'Lists the instruments that the sampler can play, with their range, and the keys that switch between ways to play, such as bowed and plucked. Notes outside the range are silent.', z.object({
+    search: z.string().max(100).optional().describe('Only those with these words in their name or the name of their collection'),
+  }), 'read', async a => {
+    const words = (a.search ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const lines = (await library.packs()).flatMap(p => {
+      const found = p.instruments.filter(i => { const all = `${p.id} ${p.name} ${i.id} ${i.name} ${i.switches.map(s => s.name).join(' ')}`.toLowerCase(); return words.every(w => all.includes(w)) })
+      return found.length ? [`${p.name}${p.licence ? ` (${p.licence})` : ''}`, ...found.map(i => `  ${p.id}/${i.id}: ${i.name}, ${note(i.keys[0])} to ${note(i.keys[1])}${i.switches.length ? `. ${i.switches.map(s => `${note(s.key)} (${s.key}): ${s.name}`).join(', ')}` : ''}`)] : []
+    })
+    return lines.join('\n') || (words.length ? 'No instrument has these words in its name.' : 'The library is empty. The person can add SFZ and SF2 instruments in the Studio, with "Instruments".')
+  })
+
+  tool('add_instrument', 'Put an instrument on a track', 'Makes a new track that plays an instrument of the library, or gives it to a track that exists, which keeps its notes. Afterwards every setting of its groups can be changed with edit_project, and it plays notes and patterns like a synth.', z.object({
+    project: id, instrument: z.string().describe('From list_instruments, such as "vsco-2/violin"'),
+    track: z.string().optional().describe('The address of a track that exists. By default a new one is made'), into: z.string().optional().describe('The address of the group for the new track'),
+    groups: z.array(z.string()).optional().describe('Only these groups of the instrument, for example one way to play. By default all'),
+  }), 'change', async a => {
+    const project = await projects.get(a.project), [pack, name, ...more] = a.instrument.split('/')
+    if (!pack || !name || more.length) throw new Mistake('an instrument is written like "vsco-2/violin"')
+    const found = await library.instrument(pack, name), source = structuredClone(found.source)
+    if (a.groups) {
+      const all = source.groups as Obj[], unknown = a.groups.find(g => !all.some(x => x.id === g))
+      if (unknown !== undefined) throw new Mistake(`${found.name} has no group "${unknown}". It has ${all.map(g => g.id).join(', ')}`)
+      source.groups = all.filter(g => a.groups!.includes(String(g.id)))
+      if (source.groups.length === 1) { delete (source.groups[0] as Obj).switch; delete source.switch }  // nothing is left to switch
+    }
+    let edit, at = a.track
+    if (at) {
+      const layer = read(project.data, at)
+      if (!isObj(layer)) throw new Mistake(`"${at}" is not a track`)
+      const old = isObj(layer.source) ? layer.source : {}
+      for (const k of ['notes', 'placements', 'controls', 'midi']) if (old[k] !== undefined) source[k] = old[k]
+      edit = await project.edit(by, `Play ${found.name}`, [{ op: 'set', at: `${at}/source`, value: source }])
+    } else {
+      const to = a.into ? `${a.into}/children` : 'tracks'
+      edit = await project.edit(by, `Add ${found.name}`, [{ op: 'add', to, item: { name: found.name, source } }])
+      const [op] = edit.ops
+      at = `${a.into ? `${a.into}/` : ''}${op.op === 'add' ? op.item.id : ''}`
+    }
+    const { keys, switches } = about(source)
+    return `Done. ${short(edit)}\nThe track is "${at}". It plays ${note(keys[0])} to ${note(keys[1])}.${switches.length ? ` A note on one of these keys switches how it is played from then on, and is silent itself: ${switches.map(s => `${note(s.key)} ${s.name}`).join(', ')}.` : ''}`
+  })
 
   const padsOf = (data: Obj, track?: string): Record<string, number> => {
     if (!track) return {}
