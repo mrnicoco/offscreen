@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { apply, isObj, type Json, Mistake, type Obj, type Op, untouched } from './address.ts'
+import type { Listening } from './hearing.ts'
 import type { Bake, Edit, RenderOptions, Sound, Store } from './store.ts'
 
 export const validId = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -161,11 +162,16 @@ export class Projects {
   }
 
   // Calculates a part of the film into WAV files, and gives their addresses on this server.
-  async render(project: Project, options: RenderOptions) {
+  // `waiting` are the plugin layers that are silent or play an older sound, because the other computer has not sent the new one.
+  async render(project: Project, { analysis = false, spectrogram = false, ...options }: Omit<RenderOptions, 'listen'> & Partial<Listening>) {
+    if (options.track && options.stems) throw new Mistake('choose either one "track" or all "stems"')
+    const data = project.data, from = options.from ?? 0, time = (x: number) => String(Math.round(x * 100) / 100)
+    const title = `${data.name ?? project.id} - ${options.track ?? 'whole mix'} - ${time(from)} to ${time(options.to ?? Number(data.length_seconds))} s`
     const name = `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}-${randomUUID().slice(0, 4)}`
-    const { stems, measured } = await this.sound.render(project.id, project.data, name, options)
+    const waiting = (await this.sound.check(project.id, data)).filter(b => b.state !== 'ready').map(({ path, state }) => ({ path, state }))
+    const { stems, measured, heard } = await this.sound.render(project.id, data, name, { ...options, ...(analysis || spectrogram ? { listen: { analysis, spectrogram, title } } : {}) })
     const address = (file: string) => `/files/${project.id}/renders/${file.split('/').map(encodeURIComponent).join('/')}`
-    return { file: address(`${name}.wav`), stems: stems.map(s => address(`${name}/${s}`)), measured }
+    return { file: address(`${name}.wav`), stems: stems.map(s => address(`${name}/${s}`)), measured, waiting, heard }
   }
 
   close() { this.sound.close() }

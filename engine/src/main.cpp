@@ -21,6 +21,7 @@ constexpr const char* kHelp =
   "offscreen catalogue                               list every source, effect and modulator, as JSON\n"
   "offscreen render <project.json> <out.wav>         calculate the sound\n"
   "    --from <seconds> --to <seconds>               only a part\n"
+  "    --track <address>                             only one track, group, bus or layer, before the master\n"
   "    --stems <folder>                              also write each track, group and bus\n"
   "    --threads <number>                            1 for a single core, all cores by default\n"
   "    --float                                       32-bit float files instead of 24-bit\n"
@@ -43,7 +44,7 @@ std::string folderOf(const std::string& path) {
 }
 
 int render(const std::vector<std::string>& args) {
-  std::string project, output, stems;
+  std::string project, output, stems, track;
   double from = 0, to = -1;
   int threads = 0;
   bool asFloat = false;
@@ -53,6 +54,7 @@ int render(const std::vector<std::string>& args) {
     else if (args[i] == "--to") to = std::stod(value());
     else if (args[i] == "--threads") threads = std::stoi(value());
     else if (args[i] == "--stems") stems = value();
+    else if (args[i] == "--track") track = value();
     else if (args[i] == "--float") asFloat = true;
     else if (args[i].rfind("--", 0) == 0) throw Error("unknown option " + args[i]);
     else if (project.empty()) project = args[i];
@@ -63,7 +65,7 @@ int render(const std::vector<std::string>& args) {
   auto began = std::chrono::steady_clock::now();
   from = std::round(from / kTickSeconds) * kTickSeconds;  // the engine works in steps of 16 samples
   Workers workers(threads);
-  Engine engine(load(project), folderOf(project), from, &workers);
+  Engine engine(load(project), folderOf(project), from, &workers, track);
   if (to < 0) to = engine.length();
   if (from < 0 || to <= from) throw Error("there is nothing to render between these times");
 

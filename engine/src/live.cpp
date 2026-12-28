@@ -95,6 +95,12 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
     out = std::move(midi.data), reply["remarks"] = midi.remarks;
     return reply;
   }
+  if (what == "notes") {
+    Engine engine(projectOf(j), folder, 0, nullptr, j.value("alone", ""));
+    reply["notes"] = Json::array();
+    for (auto& m : engine.melodies()) if (!m.drums) for (auto& n : m.notes) reply["notes"].push_back({ n.start, n.length, n.pitch });
+    return reply;
+  }
   if (what == "sound") {
     double seconds = std::clamp(j.value("seconds", 2.0), 0.05, 30.0);
     Engine engine(oneSound(projectOf(j), j.at("at"), j.value("pitch", Json()), j.value("velocity", 0.8), seconds), folder);
@@ -115,9 +121,12 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
   }
 
   if (what == "load") {
-    if (!studio_ || folder != folder_) studio_ = std::make_unique<Studio>(j.at("project"), folder, threads_), folder_ = folder;
-    else studio_->replace(j.at("project"));
-    if (j.contains("seconds")) studio_->seek(j["seconds"]);
+    auto alone = j.value("alone", "");
+    if (!studio_ || folder != folder_ || alone != alone_) studio_ = std::make_unique<Studio>(j.at("project"), folder, threads_, alone, j.value("seconds", 0.0)), folder_ = folder, alone_ = alone;
+    else {
+      studio_->replace(j.at("project"));
+      if (j.contains("seconds")) studio_->seek(j["seconds"]);
+    }
   } else {
     if (!studio_) throw Error("load a project first");
     if (what == "set") studio_->set(j.at("path"), j.at("value"));

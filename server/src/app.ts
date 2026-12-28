@@ -2,6 +2,7 @@
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { Access, body, send } from './access.ts'
 import { Mistake, type Obj } from './address.ts'
+import type { Plugins } from './plugins.ts'
 import { fileName, type Project, Projects } from './projects.ts'
 import type { RenderOptions, Sound, Store } from './store.ts'
 import { formatIn, studio } from './tools.ts'
@@ -11,6 +12,7 @@ export type Setup = {
   password: string | undefined                           // without one, everybody who reaches the server is let in
   store: Store
   sound: Sound
+  plugins: () => Plugins | undefined                     // what is known of the computer with the plugins
   readme: string                                         // engine/README.md
   page: (path: string) => Promise<Response | undefined>  // the files of the interface
 }
@@ -26,11 +28,11 @@ const uploads: Record<string, { name: RegExp; wrong: string }> = {
 }
 const readable = new Set(['recordings', 'film', 'renders', 'baked', 'plugins'])
 
-export async function createApp({ url, password, store, sound, readme, page }: Setup) {
+export async function createApp({ url, password, store, sound, plugins, readme, page }: Setup) {
   if (password !== undefined && password.length < 12) throw new Error('OFFSCREEN_PASSWORD needs 12 characters or more')
   const own = new URL(url), projects = new Projects(store, sound), access = new Access(url, store, password), format = formatIn(readme)
   await access.load()
-  const mcp = createMcpHandler(({ authInfo }) => studio(projects, access.clientName(authInfo?.clientId ?? ''), url, format), { maxRequestBodySize: 30e6 })
+  const mcp = createMcpHandler(({ authInfo }) => studio(projects, plugins, access.clientName(authInfo?.clientId ?? ''), url, format), { maxRequestBodySize: 30e6 })
 
   // Refuses other sites that point their name at this server, and pages of other sites that call it.
   const known = (req: Request) => req.headers.get('host') === own.host || (password === undefined && isLocal(new URL(`http://${req.headers.get('host')}`).hostname))

@@ -3,20 +3,21 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Mistake, type Obj } from '../src/address.ts'
 import { wavHead } from '../src/files.ts'
-import { Meter } from '../src/loudness.ts'
-import { Engine } from '../../engine/wasm/engine.ts'
+import { Ear, type Heard, type Listening, type Note } from '../src/hearing.ts'
+import { type Measure, Meter } from '../src/loudness.ts'
+import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
 import { startEngine } from './wasm.ts'
 import type { Env } from './worker.ts'
 
 const second = 48000, slice = 20 * second       // 5.8 MB, above the smallest part that R2 takes
 const memory = 60e6                             // of the 128 MB that a Durable Object has, for recordings as 32-bit float
-export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: { name: string; frames: number }[] }
-type Running = { engine: Engine; upload: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; left: number; rest: Uint8Array }
+export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: { name: string; frames: number }[]; alone: string; listen?: Listening }
+type Running = { engine: Engine; upload: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; left: number; rest: Uint8Array }
 
 export class Renderer extends DurableObject<Env> {
   #now: Running | undefined
 
-  async start({ id, project, name, from, to, files }: Work): Promise<{ size: number; mistake?: string }> {
+  async start({ id, project, name, from, to, files, alone, listen }: Work): Promise<{ size: number; mistake?: string }> {
     const size = files.reduce((n, f) => n + f.frames * 8, 0)
     if (size > memory) return { size: 0, mistake: `the recordings of this project need ${Math.round(size / 1e6)} MB, and Cloudflare has room for ${memory / 1e6} MB. Render it in the browser` }
     const engine = await startEngine()
@@ -24,14 +25,18 @@ export class Renderer extends DurableObject<Env> {
       const found = await this.env.FILES.get(`${id}/${f.name}`)
       if (found) engine.ask({ do: 'give', name: `${id}/${f.name}` }, new Uint8Array(await found.arrayBuffer()))
     }
-    engine.ask({ do: 'load', project, folder: id, seconds: from })
     const left = Math.round((to - from) * second), rest = wavHead(left)
-    this.#now = { engine, upload: await this.env.FILES.createMultipartUpload(`${id}/renders/${name}.wav`), parts: [], meter: new Meter(), left, rest }
+    let ear: Ear | undefined
+    try {
+      if (listen) ear = new Ear(listen, from, left, engine.ask({ do: 'notes', project, folder: id, alone }).reply.notes as Note[])
+      engine.ask({ do: 'load', project, folder: id, seconds: from, alone })
+    } catch (e) { if (e instanceof EngineMistake) return { size: 0, mistake: e.message }; throw e }
+    this.#now = { engine, upload: await this.env.FILES.createMultipartUpload(`${id}/renders/${name}.wav`), parts: [], meter: new Meter(), ...(ear ? { ear } : {}), left, rest }
     return { size: left * 6 + 44 }
   }
 
   // Calculates the next slice, and gives the measurements after the last one.
-  async next() {
+  async next(): Promise<{ measured: Measure; heard?: Heard } | undefined> {
     const now = this.#now
     if (!now) throw new Mistake('the render was interrupted. Start it again')
     const frames = Math.min(slice, now.left), out = new Uint8Array(now.rest.length + frames * 6)
@@ -41,7 +46,7 @@ export class Renderer extends DurableObject<Env> {
       for (let i = 0; i < sound.length; ++i) {
         const v = Math.round(Math.max(-1, Math.min(8388607 / 8388608, sound[i])) * 8388608)
         out[at++] = v; out[at++] = v >> 8; out[at++] = v >> 16
-        if (i & 1) now.meter.add(sound[i - 1], sound[i])
+        if (i & 1) { now.meter.add(sound[i - 1], sound[i]); now.ear?.add(sound[i - 1], sound[i]) }
       }
       done += sound.length / 2
     }
@@ -52,6 +57,6 @@ export class Renderer extends DurableObject<Env> {
     if (now.left) return
     await now.upload.complete(now.parts)
     this.#now = undefined
-    return now.meter.result()
+    return { measured: now.meter.result(), ...(now.ear ? { heard: now.ear.result() } : {}) }
   }
 }

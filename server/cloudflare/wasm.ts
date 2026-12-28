@@ -82,8 +82,8 @@ export class Wasm implements Sound {
     return (await this.#ask({ do: 'export-midi', project, folder: id, ...part })).data
   }
 
-  async render(id: string, project: Obj, name: string, { from = 0, to, stems }: RenderOptions) {
-    if (stems) throw new Mistake('separate files for each track are not available on Cloudflare yet. Render the whole mix')
+  async render(id: string, project: Obj, name: string, { from = 0, to, stems, track, listen }: RenderOptions) {
+    if (stems) throw new Mistake('separate files for each track are not available on Cloudflare. Render one "track" at a time')
     const { baked } = await this.#look(id, project)
     const begin = Math.round(from * 3000) / 3000, end = to ?? Number(project.length_seconds)  // the engine works in steps of 16 samples
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
@@ -91,12 +91,12 @@ export class Wasm implements Sound {
     await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
     const renderer = this.#renderers.get(this.#renderers.newUniqueId())
     const files = [...(baked.length ? [{ name: 'baked/index.json', frames: 0 }] : []), ...[...usedFiles(project), ...baked].flatMap(f => { const l = this.#lengths.get(`${id}/${f}`); return l ? [{ name: f, frames: l.frames }] : [] })]
-    const { size, mistake } = await renderer.start({ id, project, name, from: begin, to: end, files })
+    const { size, mistake } = await renderer.start({ id, project, name, from: begin, to: end, files, alone: track ?? '', ...(listen ? { listen } : {}) })
     if (mistake) throw new Mistake(mistake)
-    let measured
-    while (!measured) measured = await renderer.next()
+    let done
+    while (!done) done = await renderer.next()
     this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
-    return { stems: [], measured }
+    return { stems: [], ...done }
   }
 
   close() {}

@@ -54,7 +54,7 @@ export async function serve(o: Options) {
   await new Promise<void>((done, fail) => http.once('error', fail).listen(o.port, o.host, done))
   const url = (o.url ?? `http://localhost:${(http.address() as AddressInfo).port}`).replace(/\/$/, '')
   const disk = new Disk(o.data), sound = new Native(o.engine, disk)
-  const app = await createApp({ url, password: o.password, store: disk, sound, readme: await readFile(join(here, '../../engine/README.md'), 'utf8'), page })
+  const app = await createApp({ url, password: o.password, store: disk, sound, plugins: () => plugins, readme: await readFile(join(here, '../../engine/README.md'), 'utf8'), page })
     .catch(e => { http.close(); sound.close(); throw e })
   http.on('request', (req, res) => void app.fetch(asked(req, url)).then(r => reply(res, r)).then(() => { req.resume() }).catch(e => { console.error(e); res.destroy() }))
 

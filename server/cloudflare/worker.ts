@@ -51,7 +51,7 @@ export class Studio extends DurableObject<Env> {
   #open(url: string): Promise<App> {
     if (!this.#app) {
       this.#app = createApp({
-        url, password: this.env.OFFSCREEN_PASSWORD ?? '', store: this.#keep, sound: new Wasm(this.#keep, this.env.RENDERER), readme,
+        url, password: this.env.OFFSCREEN_PASSWORD ?? '', store: this.#keep, plugins: () => this.#plugins, sound: new Wasm(this.#keep, this.env.RENDERER), readme,
         page: async path => {
           const found = await this.env.PAGES.fetch(new URL(path, url))
           if (!found.ok) return

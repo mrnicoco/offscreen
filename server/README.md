@@ -30,7 +30,7 @@ What is different there:
 
 - The live connection carries edits, not sound. Its first message says `"sound": "browser"`.
 - R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first. When the storage is full, the oldest bakes that no project plays make room too. `OFFSCREEN_STORAGE` in `wrangler.jsonc` can set another limit, in bytes.
-- A render has 15 minutes at most, no separate files for each track, and 60 MB for the recordings it uses. The page has none of these limits.
+- A render has 15 minutes at most, one track at a time instead of separate files for all, and 60 MB for the recordings it uses. The page has none of these limits.
 
 ## On a server
 
@@ -61,7 +61,16 @@ claude mcp add --transport http offscreen https://<your domain>/mcp
 
 Claude gets a key that lasts one hour and renews itself. To disconnect everything, browsers included, stop the server, delete `.access.json` in the data folder, and start it again.
 
-The commands are `list_projects`, `create_project`, `read_format`, `read_catalogue`, `read_project`, `edit_project`, `read_history`, `undo_edit`, `restore_version`, `import_midi`, `export_midi` and `render`. Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the peak, the loudest three seconds and the silences.
+The commands are `list_projects`, `create_project`, `read_format`, `read_catalogue`, `read_project`, `edit_project`, `read_history`, `undo_edit`, `restore_version`, `import_midi`, `export_midi`, `render`, `list_plugins`, `read_plugin_parameters` and `see_plugin_window`.
+
+Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the peak, the loudest three seconds and the silences, of the whole mix or of one `track`. More on request:
+
+- **`track`** is the address of a track, group, bus or layer. It is heard after its own effects, level and pan, and before the groups around it, its sends and the master. Mutes and solos don't matter, and the project stays as it is.
+- **`analysis`** looks for a note that sounds alone, with the help of the notes in the project. It gives the fundamental, 16 harmonics, and the attack from 10 to 90 % of the highest level, and the centre of the power spectrum for everything rendered. Chords and mixes have no fundamental, so it stays `null`.
+- **`spectrogram`** is a picture in the answer: 20 Hz to 20 kHz on a logarithmic axis, from -100 to 0 dB. Long windows separate low harmonics, and short ones show the attacks of high sounds.
+- **`waiting_plugins`** names the plugin layers that are silent, or play an older sound, until the studio PC sends the new one.
+
+The three plugin tools need the studio PC, with its program connected, but no open page. `see_plugin_window` opens the window on that PC for a moment. The PC lists the parameters of a fresh plugin, so the values inside a saved sound are only seen in the window.
 
 ## Edits and history
 
@@ -101,6 +110,8 @@ A large file goes in parts, one after the other: `PUT ...?from=<bytes already se
 `try` in the live connection is for knobs that are being turned: you hear the operations at once and nothing is kept. Send `edit` when the knob is released.
 
 ## How it is built
+
+`src/hearing.ts` measures a sound for Claude while it is rendered, `src/picture.ts` draws its spectrum, and `src/window.ts` puts the window of a plugin together.
 
 `src/app.ts` answers the requests and knows nothing about the machine. What it needs from the machine is described in `src/store.ts`: a `Store` that keeps projects and files, and a `Sound` that runs the engine. On a computer these are `disk.ts` and `native.ts`, and `main.ts` puts them together. On Cloudflare they are `cloudflare/keep.ts` and `cloudflare/wasm.ts`, and `cloudflare/worker.ts` does.
 

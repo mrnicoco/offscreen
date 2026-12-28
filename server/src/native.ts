@@ -6,6 +6,7 @@ import type { Obj, Op } from './address.ts'
 import type { Disk } from './disk.ts'
 import { command, Engine } from './engine.ts'
 import { jobAt, wavHead } from './files.ts'
+import { Ear, type Note } from './hearing.ts'
 import { measure } from './loudness.ts'
 import type { Bake, MidiPart, RenderOptions, Sound } from './store.ts'
 
@@ -55,9 +56,13 @@ export class Native implements Sound {
       const args = ['render', input, output]
       if (options.from !== undefined) args.push('--from', String(options.from))
       if (options.to !== undefined) args.push('--to', String(options.to))
+      if (options.track) args.push('--track', options.track)
       if (options.stems) args.push('--stems', join(folder, name))
       await command(this.program, args)
-      return { stems: options.stems ? await readdir(join(folder, name)) : [], measured: await measure(output) }
+      const from = Math.round((options.from ?? 0) * 3000) / 3000, samples = Math.round(((options.to ?? Number(project.length_seconds)) - from) * 48000)
+      const ear = options.listen && new Ear(options.listen, from, samples, (await this.#checker.ask({ do: 'notes', project, folder: this.#disk.folder(id), alone: options.track ?? '' })).reply.notes as Note[])
+      const measured = await measure(output, ear)
+      return { stems: options.stems ? await readdir(join(folder, name)) : [], measured, ...(ear ? { heard: ear.result() } : {}) }
     })
   }
 

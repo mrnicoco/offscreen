@@ -323,6 +323,39 @@ static void mixing() {
   auto loudest = [](const std::vector<float>& x) { float m = 0; for (float v : x) m = std::max(m, std::abs(v)); return m; };
   float rest = std::max({ loudest(heard[0]), loudest(heard[1]), loudest(heard[2]) });
   check(rest == 0 && loudest(heard[3]) > 0.1 && loudest(heard[4]) > 0.001, "solo keeps the track and its reverb, and silences the rest (peak of the rest)", rest);
+
+  // One track by itself is what it adds to the mix, wherever it begins, and a mute or another solo does not matter.
+  double most = 0;
+  auto names = e.stems();
+  for (size_t i = 0; i < names.size(); ++i) {
+    Engine one(p, ".", 0, nullptr, names[i]);
+    auto alone = take(one, 12);
+    for (size_t k = 0; k < alone[0].size(); ++k) most = std::max(most, double(std::abs(alone[0][k] - parts[i][2 * k])));
+  }
+  check(most < 1e-6, "a track alone is the same as in the mix (biggest difference)", most);
+  auto other = p;
+  other["tracks"][0]["solo"] = true, other["tracks"][3]["mute"] = true;
+  Engine muted(other, ".", 0, nullptr, names[3]), late(p, ".", 3, nullptr, names[3]), whole(p, ".", 0, nullptr, names[3]);
+  auto full = take(whole, 5);
+  double hidden = difference(take(muted, 5), full);
+  check(hidden < 1e-6, "a track alone is heard although it is muted (biggest difference)", hidden);
+  Sound end = full;
+  for (auto& c : end) c.erase(c.begin(), c.begin() + 3 * kRate);
+  double jump = difference(take(late, 2), end);
+  check(jump < 0.001, "a track alone can start in the middle (biggest difference)", jump);
+  // A layer inside a track with clips, at every clip that is not muted. The delay of the limiter is made up for.
+  auto clips = [](const char* list, bool deep) {
+    Json t = parse(R"([{"id": "boom", "clips": [], "inserts": [{"type": "limiter"}], "children": [{"id": "body", "source": {"type": "tone", "hz": 200, "decay_s": 0.1}}, {"id": "air", "source": {"type": "noise"}}]}])");
+    t[0]["clips"] = parse(list);
+    Engine x(project(t, 3), ".", 0, nullptr, deep ? "boom/body" : "boom");
+    return take(x, 3);
+  };
+  auto at = [](const Sound& x, double from, double to) { float m = 0; for (auto i = size_t(from * kRate); i < size_t(to * kRate); ++i) m = std::max(m, std::abs(x[0][i])); return m; };
+  auto deep = clips(R"([{"id": "a", "start": 0.5}, {"id": "b", "start": 1.5}, {"id": "c", "start": 2.2, "mute": true}])", true);
+  check(at(deep, 0, 0.499) == 0 && at(deep, 0.5, 0.52) > 0.1 && at(deep, 1.5, 1.52) > 0.1 && at(deep, 2.2, 2.3) < 0.001, "a layer alone plays at every clip (peak at the second)", at(deep, 1.5, 1.52));
+  std::string message;
+  try { Engine none(p, ".", 0, nullptr, "nobody"); } catch (const Error& x) { message = x.what(); }
+  check(message.find("nobody") != std::string::npos, "a track that does not exist is explained", double(message.size()));
 }
 
 static Json with(Json p, Json patterns) { p["patterns"] = patterns; return p; }

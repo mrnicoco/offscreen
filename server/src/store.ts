@@ -1,6 +1,7 @@
 // What the server needs from the machine it runs on: a place that keeps things, and an engine that calculates sound.
 // disk.ts and native.ts are for a computer, and the cloudflare folder is for Cloudflare.
 import type { Obj, Op } from './address.ts'
+import type { Heard, Listening } from './hearing.ts'
 import type { Measure } from './loudness.ts'
 
 export type Edit = { n: number; at: string; by: string; label: string; ops: Op[]; back: Op[]; undoes?: number[] }
@@ -24,7 +25,9 @@ export interface Store {
   saveAccess(text: string): Promise<void>
 }
 
-export type RenderOptions = { from?: number; to?: number; stems?: boolean }
+// `track` is the address of one track, group, bus or layer to hear by itself: after its effects, level and pan, before the
+// groups around it and the master. A mute or a solo in the project does not matter then.
+export type RenderOptions = { from?: number; to?: number; stems?: boolean; track?: string; listen?: Listening }
 
 // A layer that plays plugins of another computer. Its sound is the file "baked/<key>.wav". While that is missing, the sound
 // from before plays ("old"), or nothing ("missing"), and `job` tells the other computer what to play (see engine/README.md).
@@ -37,7 +40,7 @@ export interface Sound {
   catalogue(): Promise<Obj>
   importMidi(id: string, project: Obj, name: string, midi: Uint8Array, options: { seconds: number; ownTempo: boolean; track?: string }): Promise<{ ops: Op[]; remarks: string }>
   exportMidi(id: string, project: Obj, part?: MidiPart): Promise<Uint8Array>
-  render(id: string, project: Obj, name: string, options: RenderOptions): Promise<{ stems: string[]; measured: Measure }>  // into "renders/<name>.wav"
+  render(id: string, project: Obj, name: string, options: RenderOptions): Promise<{ stems: string[]; measured: Measure; heard?: Heard }>  // into "renders/<name>.wav"
   // One drum pad, key or layer as a WAV file, and the peaks of a layer from 0 to 1. Without them, the page calculates these itself.
   strike?(id: string, project: Obj, what: { at: string; pitch?: number; velocity: number; seconds: number }): Promise<Uint8Array>
   waveform?(id: string, project: Obj, at: string): Promise<{ rate: number; peaks: number[] }>
