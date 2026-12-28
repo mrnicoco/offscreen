@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Note, Project } from '../core/types.ts'
 import { barsOf } from './drawPattern.ts'
-import { fillRow, hitAt, paint, rowsOf } from './drums.ts'
+import { fillRow, hitAt, moveHits, paint, rowsOf } from './drums.ts'
 import { quantize, snap, stepAt, stepOf, type Grid } from './grid.ts'
 import { copy, lengthen, merge, move, pitchName, pitchOf, remove, strengthen, within } from './notes.ts'
 import { create, discard, insidePattern, kindOf, makeOwn, onTrack, place, resize, uses } from './patterns.ts'
@@ -150,4 +150,9 @@ test('the small picture shows repeats and cuts, and never leaves its box', () =>
   assert.deepEqual(bars.map(b => Math.round(b.x)), [10, 30, 40, 70, 80])
   assert.equal(barsOf(pattern, box, { offset: 1, beats: 10, drums: true }).length, 4)
   for (const b of bars) assert.ok(b.x >= 10 && b.x + b.width <= 110 && b.y >= 5 && b.y + b.height <= 25)
+})
+
+test('hits move by rows, and the group stops at the first and last row', () => {
+  const rows = rowsOf([{ id: 'a', key: 36 }, { id: 'b', key: 42 }, { id: 'c', key: 38 }], [])
+  assert.deepEqual(moveHits([n(0, 36), n(1, 42), n(2, 38)], set(0, 1), { beats: 0.5, rows: 5 }, rows, 4).notes.map(x => [x.beat, x.pitch]), [[0.5, 42], [1.5, 38], [2, 38]])
 })

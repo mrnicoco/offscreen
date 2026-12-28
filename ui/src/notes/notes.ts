@@ -79,10 +79,20 @@ const same = (n: Note) => JSON.stringify([n.id, beatOf(n), beatsOf(n), pitchOf(n
 
 /** Puts a hand's changes on top of what somebody else did to the same pattern in the meantime. */
 export function merge(before: Note[], mine: Note[], theirs: Note[]): Note[] {
+  if (theirs === before) return mine
   const count = (list: Note[]) => { const m = new Map<string, number>(); for (const n of list) m.set(same(n), (m.get(same(n)) ?? 0) + 1); return m }
   const take = (m: Map<string, number>, n: Note) => { const k = same(n), c = m.get(k) ?? 0; if (c) m.set(k, c - 1); return c > 0 }
   const kept = count(mine), old = count(before)
   const removed = count(before.filter(n => !take(kept, n)))
   const added = mine.filter(n => !take(old, n))
   return [...theirs.filter(n => !take(removed, n)), ...added]
+}
+
+/** Finds the picked notes again after the list has changed, by what they are. */
+export function find(before: Note[], picked: Picked, now: Note[]): Picked {
+  if (before === now || !picked.size) return picked
+  const wanted = new Map<string, number>(), out = new Set<number>()
+  for (const i of picked) if (before[i]) { const k = same(before[i]); wanted.set(k, (wanted.get(k) ?? 0) + 1) }
+  now.forEach((n, i) => { const k = same(n), c = wanted.get(k) ?? 0; if (c) { wanted.set(k, c - 1); out.add(i) } })
+  return out
 }
