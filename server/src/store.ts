@@ -27,7 +27,9 @@ export interface Store {
 
 // `track` is the address of one track, group, bus or layer to hear by itself: after its effects, level and pan, before the
 // groups around it and the master. A mute or a solo in the project does not matter then.
-export type RenderOptions = { from?: number; to?: number; stems?: boolean; track?: string; listen?: Listening }
+// With `sections`, each of them is measured by itself and no file is kept. Their times are seconds of the project.
+export type Section = { from: number; to: number }
+export type RenderOptions = { from?: number; to?: number; stems?: boolean; track?: string; listen?: Listening; sections?: Section[] }
 
 // A layer that plays plugins of another computer. Its sound is the file "baked/<key>.wav". While that is missing, the sound
 // from before plays ("old"), or nothing ("missing"), and `job` tells the other computer what to play (see engine/README.md).
@@ -40,7 +42,7 @@ export interface Sound {
   catalogue(): Promise<Obj>
   importMidi(id: string, project: Obj, name: string, midi: Uint8Array, options: { seconds: number; ownTempo: boolean; track?: string }): Promise<{ ops: Op[]; remarks: string }>
   exportMidi(id: string, project: Obj, part?: MidiPart): Promise<Uint8Array>
-  render(id: string, project: Obj, name: string, options: RenderOptions): Promise<{ stems: string[]; measured: Measure; heard?: Heard }>  // into "renders/<name>.wav"
+  render(id: string, project: Obj, name: string, options: RenderOptions): Promise<{ stems: string[]; measured: Measure; heard?: Heard; sections?: Measure[] }>  // into "renders/<name>.wav"
   // One drum pad, key or layer as a WAV file, and the peaks of a layer from 0 to 1. Without them, the page calculates these itself.
   strike?(id: string, project: Obj, what: { at: string; pitch?: number; velocity: number; seconds: number }): Promise<Uint8Array>
   waveform?(id: string, project: Obj, at: string): Promise<{ rate: number; peaks: number[] }>

@@ -64,6 +64,18 @@ export class Meter {
   }
 }
 
+// Measures several sections of one sound at once. Their times are seconds from the beginning of the sound.
+export class Sections {
+  #parts: { from: number; to: number; meter: Meter }[]
+  #count = 0
+  constructor(sections: { from: number; to: number }[]) { this.#parts = sections.map(s => ({ from: Math.round(s.from * rate), to: Math.round(s.to * rate), meter: new Meter() })) }
+  add(l: number, r: number) {
+    const n = this.#count++
+    for (const p of this.#parts) if (n >= p.from && n < p.to) p.meter.add(l, r)
+  }
+  result(): Measure[] { return this.#parts.map(p => p.meter.result()) }
+}
+
 // 24-bit stereo, as `offscreen render` writes it. `also` hears every sample, too.
 export async function measure(path: string, also?: { add(l: number, r: number): void }): Promise<Measure> {
   const file = await open(path)

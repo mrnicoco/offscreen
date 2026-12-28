@@ -1,0 +1,5 @@
+{
+  "name": "offscreen",
+  "owner": { "name": "mrnicoco" },
+  "plugins": [{ "name": "offscreen", "source": "./agent-kit", "description": "Make film music and sound effects in the Offscreen studio" }]
+}

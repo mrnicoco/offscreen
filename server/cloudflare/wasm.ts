@@ -17,6 +17,7 @@ export class Wasm implements Sound {
   #keep: Keep
   #renderers: DurableObjectNamespace<Renderer>
   #engine: Promise<Engine> | undefined
+  #turn: Promise<unknown> = Promise.resolve()  // one render at a time, because each one needs much of the memory
   #lengths = new Map<string, { frames: number; rate: number }>()  // files never change, except the index of the bakes
 
   constructor(keep: Keep, renderers: DurableObjectNamespace<Renderer>) {
@@ -82,20 +83,25 @@ export class Wasm implements Sound {
     return (await this.#ask({ do: 'export-midi', project, folder: id, ...part })).data
   }
 
-  async render(id: string, project: Obj, name: string, { from = 0, to, stems, track, listen }: RenderOptions) {
+  render(id: string, project: Obj, name: string, options: RenderOptions) {
+    const result = this.#turn.then(() => this.#render(id, project, name, options))
+    this.#turn = result.catch(() => {})
+    return result
+  }
+  async #render(id: string, project: Obj, name: string, { from = 0, to, stems, track, listen, sections }: RenderOptions) {
     if (stems) throw new Mistake('separate files for each track are not available on Cloudflare. Render one "track" at a time')
     const { baked } = await this.#look(id, project)
     const begin = Math.round(from * 3000) / 3000, end = to ?? Number(project.length_seconds)  // the engine works in steps of 16 samples
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
     if (end - begin > longest) throw new Mistake(`Cloudflare can render ${longest / 60} minutes at a time. Give a shorter part with "from" and "to"`)
-    await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
+    if (!sections) await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
     const renderer = this.#renderers.get(this.#renderers.newUniqueId())
     const files = [...(baked.length ? [{ name: 'baked/index.json', frames: 0 }] : []), ...[...usedFiles(project), ...baked].flatMap(f => { const l = this.#lengths.get(`${id}/${f}`); return l ? [{ name: f, frames: l.frames }] : [] })]
-    const { size, mistake } = await renderer.start({ id, project, name, from: begin, to: end, files, alone: track ?? '', ...(listen ? { listen } : {}) })
+    const { size, mistake } = await renderer.start({ ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, alone: track ?? '', ...(listen ? { listen } : {}) })
     if (mistake) throw new Mistake(mistake)
     let done
     while (!done) done = await renderer.next()
-    this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
+    if (!sections) this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
     return { stems: [], ...done }
   }
 

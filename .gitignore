@@ -6,3 +6,4 @@ node_modules/
 ui/dist/
 engine/wasm/dist/
 .wrangler/
+*.plugin

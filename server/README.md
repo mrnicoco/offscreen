@@ -30,6 +30,7 @@ What is different there:
 
 - The live connection carries edits, not sound. Its first message says `"sound": "browser"`.
 - R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first. When the storage is full, the oldest bakes that no project plays make room too. `OFFSCREEN_STORAGE` in `wrangler.jsonc` can set another limit, in bytes.
+- Renders wait for each other, because each needs much of the memory.
 - A render has 15 minutes at most, one track at a time instead of separate files for all, and 60 MB for the recordings it uses. The page has none of these limits.
 
 ## On a server
@@ -61,7 +62,13 @@ claude mcp add --transport http offscreen https://<your domain>/mcp
 
 Claude gets a key that lasts one hour and renews itself. To disconnect everything, browsers included, stop the server, delete `.access.json` in the data folder, and start it again.
 
-The commands are `list_projects`, `create_project`, `read_format`, `read_catalogue`, `read_project`, `edit_project`, `read_history`, `undo_edit`, `restore_version`, `import_midi`, `export_midi`, `render`, `list_plugins`, `read_plugin_parameters` and `see_plugin_window`.
+The commands are `list_projects`, `create_project`, `copy_project`, `read_format`, `read_catalogue`, `read_project`, `edit_project`, `write_pattern`, `read_pattern`, `read_history`, `undo_edit`, `restore_version`, `import_midi`, `export_midi`, `render`, `measure_tracks`, `list_plugins`, `read_plugin_parameters` and `see_plugin_window`.
+
+The plugin in [agent-kit/](../agent-kit/README.md) teaches Claude to use them well.
+
+- **`write_pattern`** takes notes in a short form, a line for each voice: `"A3:1@.55 D4:2.5 r:.5 | [D4 F4 A4]:4 |"`, with lengths in beats after `:` and velocities after `@`. A `|` must stand at the end of a bar. `read_pattern` gives the same form.
+- **`copy_project`** also copies the recordings, the film, the sounds of plugins and their bakes.
+- **`measure_tracks`** gives one table with the loudness of the mix and of each track in each section. Nothing is kept. It stops after about 45 seconds and names the tracks that are left.
 
 Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the peak, the loudest three seconds and the silences, of the whole mix or of one `track`. More on request:
 
@@ -111,7 +118,7 @@ A large file goes in parts, one after the other: `PUT ...?from=<bytes already se
 
 ## How it is built
 
-`src/hearing.ts` measures a sound for Claude while it is rendered, `src/picture.ts` draws its spectrum, and `src/window.ts` puts the window of a plugin together.
+`src/notation.ts` reads and writes the short form of notes, `src/hearing.ts` measures a sound for Claude while it is rendered, `src/picture.ts` draws its spectrum, and `src/window.ts` puts the window of a plugin together.
 
 `src/app.ts` answers the requests and knows nothing about the machine. What it needs from the machine is described in `src/store.ts`: a `Store` that keeps projects and files, and a `Sound` that runs the engine. On a computer these are `disk.ts` and `native.ts`, and `main.ts` puts them together. On Cloudflare they are `cloudflare/keep.ts` and `cloudflare/wasm.ts`, and `cloudflare/worker.ts` does.
 

@@ -3,15 +3,16 @@ import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { idOf, isObj, type Json, Mistake, type Obj, read } from './address.ts'
 import { operation } from './messages.ts'
+import { barOf, readNotes, writeNotes } from './notation.ts'
 import type { Plugins } from './plugins.ts'
 import type { Projects } from './projects.ts'
 import type { Edit } from './store.ts'
 
 const instructions = `Offscreen is an audio studio for the soundtracks and sound effects of films.
 A project is a JSON document. Every part has an address made of ids from the outside in, such as "boom/body/compressor/threshold_db".
-Read the format with read_format before the first edit, and the project with read_project. Change anything with edit_project.
+Read the format with read_format before the first edit, and the project with read_project. Change anything with edit_project, and write notes with write_pattern.
 Every edit is checked by the engine, kept in a history and heard at once by the person who has the project open.
-You cannot hear the result, but render measures it, for the whole mix or for one "track". Its "analysis" gives the pitch, harmonics, brightness and attack of a note, and its "spectrogram" is a picture of the sound over time. Use them to check a timbre or a part, and ask the person to listen for the rest.
+You cannot hear the result, but render measures it, for the whole mix or for one "track". Its "analysis" gives the pitch, harmonics, brightness and attack of a note, and its "spectrogram" is a picture of the sound over time. Use them to check a timbre or a part, measure_tracks to balance a mix, and ask the person to listen for the rest. Before a large change, make a copy with copy_project.
 Plugins run on the studio PC of the person. When it is connected, list_plugins and read_plugin_parameters tell what they can do, and see_plugin_window shows the window of one.`
 
 const short = (e: Edit) => `${e.n}. ${e.label} (${e.by}, ${e.at.slice(0, 16).replace('T', ' ')} UTC)${e.undoes ? `, undoes ${e.undoes.join(', ')}` : ''}`
@@ -50,7 +51,7 @@ export function studio(projects: Projects, plugins: () => Plugins | undefined, b
       try { const r = await run(a); return typeof r === 'string' ? text(r) : r }
       catch (e) {
         if (!(e instanceof Mistake)) console.error(e)
-        return { ...text(e instanceof Mistake ? e.message : 'Something went wrong in the server. Its log has the details.'), isError: true }
+        return { ...text(e instanceof Mistake ? e.message : 'Something went wrong in the server. Its log has the details. If this was a render, try a shorter part: up to 19 seconds with a spectrogram.'), isError: true }
       }
     }) as never)
 
@@ -63,6 +64,10 @@ export function studio(projects: Projects, plugins: () => Plugins | undefined, b
     await projects.create(a.id, { offscreen: 1, name: a.name, fps: a.fps, length_seconds: a.length_seconds, tempo: [{ beat: 0, bpm: a.bpm }], master: { inserts: [{ type: 'limiter', ceiling_db: -1 }] }, tracks: [] })
     return `Created ${a.id}.`
   })
+
+  tool('copy_project', 'Copy a project', 'Makes a new project with the same content, recordings, film and plugin sounds, and leaves the first one as it is. Use it before a large change, so that the person can compare both. The history of the copy begins anew.', z.object({
+    project: id, new_id: z.string().describe('Small letters, digits and dashes'), name: z.string().max(200).describe('The name of the copy'),
+  }), 'change', async a => { await projects.copy(await projects.get(a.project), by, a.new_id, a.name); return `Copied ${a.project} to ${a.new_id}.` })
 
   tool('read_format', 'Read the project format', 'Explains how a project is written: layers, settings, curves, modulators, patterns, drums and MIDI.', z.object({}), 'read', async () => format)
 
@@ -89,6 +94,41 @@ export function studio(projects: Projects, plugins: () => Plugins | undefined, b
 "remove" takes an item out, and "move" puts it into another place or list.`, z.object({
     project: id, label: z.string().max(200).describe('What this edit does, in a few words for the history'), operations: z.array(operation).min(1).max(5000),
   }), 'change', async a => `Done. ${short(await (await projects.get(a.project)).edit(by, a.label, a.operations))}`)
+
+  const padsOf = (data: Obj, track?: string): Record<string, number> => {
+    if (!track) return {}
+    const t = read(data, track)
+    if (!isObj(t) || !isObj(t.source) || t.source.type !== 'drums') throw new Mistake(`"${track}" is not a drum track`)
+    return Object.fromEntries(((t.children ?? []) as Obj[]).filter(c => c.key !== undefined).map(c => [idOf(c)!, Number(c.key)]))
+  }
+  const drums = z.string().optional().describe('The address of a drum track, to write the ids of its pads instead of pitches: "kick:1 snare:1"')
+
+  tool('write_pattern', 'Write a pattern', `Writes the notes of a pattern in a short form, instead of one JSON object for each note. A new id makes a new pattern. For a pattern that exists, the notes are replaced and its controls stay. Then place it on a track with edit_project, in "<track>/source/placements".
+Each voice is a line of notes that follow each other from beat 0: "A3:1@.55 D4:2.5 r:.5 | [D4 F4 A4]:4 |".
+"D4:1.5@.8" is a pitch, a length in beats (a quarter note is 1, a triplet eighth 1/3) and a velocity up to 1. Length and velocity stay the same until the next one is written. "r" is a rest and "[D4 F4]" a chord. C4 is MIDI note 60.
+"|" is the end of a bar. It is checked, so write it to find mistakes in counting.`, z.object({
+    project: id, pattern: z.string().regex(/^[\w.-]{1,64}$/).describe('The id of the pattern'), name: z.string().max(100).optional(),
+    voices: z.array(z.string().max(50_000)).min(1).max(32), beats: z.number().positive().optional().describe('The length of the pattern. By default the longest voice, up to the end of its bar'),
+    gate: z.number().min(0.05).max(1).default(1).describe('How much of its length each note sounds. 0.5 is staccato'), drums,
+  }), 'change', async a => {
+    const project = await projects.get(a.project), bar = barOf(project.data.signatures), { notes, beats: longest } = readNotes(a.voices, bar, padsOf(project.data, a.drums))
+    const beats = a.beats ?? Math.max(1, Math.ceil(longest / bar - 1e-3)) * bar
+    if (longest > beats + 1e-3) throw new Mistake(`the longest voice has ${longest} beats, and the pattern only ${beats}`)
+    for (const n of notes) n.beats = Math.round(Number(n.beats) * a.gate * 1e4) / 1e4
+    const old = ((project.data.patterns ?? []) as Obj[]).find(p => p.id === a.pattern)
+    const item: Obj = { ...old, id: a.pattern, ...(a.name ? { name: a.name } : {}), beats, notes }
+    const edit = await project.edit(by, `${old ? 'Rewrite' : 'Write'} the pattern ${a.name ?? old?.name ?? a.pattern}`, [old ? { op: 'set', at: `patterns/${a.pattern}`, value: item } : { op: 'add', to: 'patterns', item }])
+    return `Done. ${short(edit)}\npatterns/${a.pattern}: ${beats} beats, ${notes.length} notes`
+  })
+
+  tool('read_pattern', 'Read a pattern', 'Gives the notes of a pattern in the short form of write_pattern, one line for each voice. Notes that overlap are in different voices.', z.object({
+    project: id, pattern: z.string().describe('The id of the pattern'), drums,
+  }), 'read', async a => {
+    const { data } = await projects.get(a.project), p = ((data.patterns ?? []) as Obj[]).find(p => p.id === a.pattern)
+    if (!p) throw new Mistake(`there is no pattern "${a.pattern}"`)
+    const controls = ((p.controls ?? []) as Obj[]).map(idOf)
+    return [`${p.id}: ${p.beats} beats${controls.length ? `, moves ${controls.join(', ')}` : ''}`, ...writeNotes((p.notes ?? []) as Json[], barOf(data.signatures), padsOf(data, a.drums))].join('\n')
+  })
 
   tool('read_history', 'Read the history', 'Lists the last edits, by the person and by Claude.', z.object({ project: id, count: z.number().int().min(1).max(500).default(30) }), 'read', async a =>
     (await projects.get(a.project)).edits.slice(-a.count).map(short).join('\n') || 'There are no edits yet.')
@@ -132,6 +172,25 @@ With "track", only that track, group, bus or layer is heard: after its own effec
     const words = JSON.stringify({ listen: url + file, stems: stems.map(s => url + s), ...(a.track ? { track: a.track } : {}), starts_at: a.from ?? 0,
       seconds: m.seconds, loudness_lufs: m.loudness, peak_db: m.peak, loudest_3_seconds: m.loudest, silences: m.silences, ...(waiting.length ? { waiting_plugins: waiting } : {}), ...(heard?.analysis ? { analysis: heard.analysis } : {}) })
     return { content: [{ type: 'text', text: words }, ...(heard?.spectrogram ? [picture(heard.spectrogram, 'image/png')] : [])] }
+  })
+
+  tool('measure_tracks', 'Measure tracks by section', `Compares how loud the tracks are in each section, in one table and without writing files. Use it to balance a mix: it shows which part leads, what is buried, and how much the sections differ.
+Each number is the loudness in LUFS, and "-" is silence. "mix" is everything together, with its highest peak in dB. A track is measured after its own effects, level and pan, and before the groups around it, its sends and the master, as in render with "track".
+Without "sections", the scene markers of the project divide it, or it is one section. It works through the tracks for about 45 seconds and names those that are left: ask for these again.`, z.object({
+    project: id, tracks: z.array(z.string().min(1)).min(1).max(60).optional().describe('Addresses of tracks, groups, buses or layers. By default the mix and all outer tracks'),
+    sections: z.array(z.object({ name: z.string().max(40), from: z.number().min(0), to: z.number().positive() })).min(1).max(16).optional().describe('In seconds. Each one lasts 1 second or more'),
+  }), 'read', async a => {
+    const project = await projects.get(a.project), { data } = project, end = Number(data.length_seconds)
+    const scenes = ((data.markers ?? []) as Obj[]).filter(m => m.kind === 'scene' && Number(m.at_seconds) < end - 1).sort((x, y) => Number(x.at_seconds) - Number(y.at_seconds)).slice(0, 16)
+    const sections = a.sections ?? (scenes.length ? scenes.map((m, i) => ({ name: String(m.name ?? idOf(m)), from: Number(m.at_seconds), to: Number(scenes[i + 1]?.at_seconds ?? end) })).filter(s => s.to - s.from >= 1) : [{ name: 'all', from: 0, to: end }])
+    for (const s of sections) if (!(s.to - s.from >= 1)) throw new Mistake(`the section "${s.name}" lasts less than 1 second`)
+    const asked = a.tracks?.map(t => (t === 'mix' ? '' : t)) ?? ['', ...((data.tracks ?? []) as Obj[]).map(t => idOf(t)!)]
+    const { found, left, waiting } = await projects.measure(project, asked, sections)
+    const row = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`, called = (t: string) => t || 'mix'
+    return [row(['LUFS', ...sections.map(s => `${s.name} (${s.from}-${s.to} s)`), 'peak dB']), row(['---', ...sections.map(() => '---'), '---']),
+      ...found.map(({ track, levels }) => { const peaks = levels.flatMap(l => l.peak ?? []); return row([called(track), ...levels.map(l => l.loudness ?? '-'), peaks.length ? Math.max(...peaks) : '-']) }),
+      ...(left.length ? [`Not measured yet: ${left.map(called).join(', ')}`] : []),
+      ...(waiting.length ? [`Waiting for the studio PC, so don't take these for silence: ${waiting.map(w => `${w.path} (${w.state})`).join(', ')}`] : [])].join('\n')
   })
 
   const pc = () => { const p = plugins(); if (!p) throw new Mistake('the server is still starting. Try again'); return p }
