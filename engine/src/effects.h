@@ -17,6 +17,7 @@ struct Effect : Part {
   virtual int latency() const { return 0; }          // in samples, always a multiple of kTick
   virtual double tail() const { return 0.1; }        // seconds of sound left once the input stops
   virtual void clear() = 0;                          // forget all sound
+  virtual float reduction() const { return 0; }      // of a compressor or limiter, now, in dB
 
   void prepare() { visit([this](const char*, Setting& s, Spec) { all_.push_back(&s); }); }  // once, before the first tick
   void tick(double t) { for (auto* s : all_) s->tick(t); }
@@ -104,6 +105,7 @@ struct Compressor : Effect {
     f("release_ms", release, { 120, 1, 10000, "ms" });
     f("makeup_db", makeup, { 0, -40, 40, "dB" });
   }
+  float reduction() const override { return reduction_; }
   void run(double t, float* l, float* r) override {
     float peak = 0;
     if (key.track) peak = key.at(t);
@@ -181,6 +183,8 @@ struct Reverb : Effect {
   }
   void run(double t, float* l, float* r) override {
     if (pre_.empty()) allocate();
+    if (t < last_) turn_ += last_ + kTickSeconds - t;  // a loop goes back in time, but the room moves on
+    last_ = t, t += turn_;
     float cut = 1 - std::exp(-2 * float(kPi) * lowCut.now() / kRate), damp = 1 - std::exp(-2 * float(kPi) * damping.now() / kRate);
     float keep[kLines], from[kLines], to[kLines];
     for (int n = 0; n < kLines; ++n) {
@@ -250,6 +254,7 @@ struct Reverb : Effect {
     spreadPos_[n] = (spreadPos_[n] + 1) % kDiffuse[n];
     return out;
   }
+  double last_ = -1e18, turn_ = 0;
   std::vector<float> pre_, line_[kLines], spread_[8];
   float length_[kLines] { -1, -1, -1, -1, -1, -1, -1, -1 }, damp_[kLines] {}, cut_[2] {};
   int prePos_ = 0, write_ = 0, spreadPos_[8] {};
@@ -296,6 +301,7 @@ struct Limiter : Effect {
     f("release_ms", release, { 100, 1, 5000, "ms" });
   }
   int latency() const override { return kAhead * kTick; }
+  float reduction() const override { return gainToDb(gain_); }
   void run(double, float* l, float* r) override {
     float peak = 0;
     auto& slot = held_[size_t(now_ % (kAhead + 1))];

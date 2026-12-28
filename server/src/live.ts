@@ -9,33 +9,24 @@ import type { WebSocket } from 'ws'
 import * as z from 'zod'
 import { Mistake, type Obj } from './address.ts'
 import { Engine } from './engine.ts'
-import type { Edit, Project } from './projects.ts'
+import { carryOut, changes, opening, ref } from './messages.ts'
+import type { Project } from './projects.ts'
+import type { Edit } from './store.ts'
 
-const json: z.ZodType<any> = z.json()
-export const operation = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('set'), at: z.string(), value: json }),
-  z.strictObject({ op: z.literal('unset'), at: z.string() }),
-  z.strictObject({ op: z.literal('add'), to: z.string(), item: z.record(z.string(), json), before: z.string().optional() }),
-  z.strictObject({ op: z.literal('remove'), at: z.string() }),
-  z.strictObject({ op: z.literal('move'), at: z.string(), to: z.string(), before: z.string().optional() }),
-])
-const ref = z.union([z.string(), z.number()]).optional()
 const wish = z.discriminatedUnion('do', [
   z.object({ do: z.literal('play'), ref }), z.object({ do: z.literal('pause'), ref }),
   z.object({ do: z.literal('seek'), seconds: z.number().min(0), ref }),
   z.object({ do: z.literal('try'), at: z.string(), value: z.number(), ref }),
-  z.object({ do: z.literal('edit'), label: z.string().max(200), ops: z.array(operation).min(1).max(10000), ref }),
-  z.object({ do: z.literal('undo'), edit: z.number(), force: z.boolean().optional(), ref }),
-  z.object({ do: z.literal('restore'), edit: z.number(), ref }),
+  ...changes,
 ])
 
 const frames = 4800, ahead = 0.5  // seconds of sound kept in the browser, so an edit is heard after about that long
 
-export async function listen(socket: WebSocket, project: Project, program: string) {
+export async function listen(socket: WebSocket, project: Project, program: string, folder: string) {
   const engine = new Engine(program)
   let playing = false, counter = 0, position = 0, sent = 0, began = 0, busy = false
   const say = (message: object) => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message)) }
-  const load = () => engine.ask({ do: 'load', project: project.data, folder: project.folder })
+  const load = () => engine.ask({ do: 'load', project: project.data, folder })
 
   const onEdit = async (edit: Edit) => {
     say({ type: 'edit', edit })
@@ -81,9 +72,7 @@ export async function listen(socket: WebSocket, project: Project, program: strin
       else if (w.do === 'seek') { position = Number((await engine.ask({ do: 'seek', seconds: w.seconds })).reply.position); flush() }
       else if (w.do === 'try') await engine.ask({ do: 'set', path: w.at, value: w.value })
       else {
-        const by = 'You'
-        const edit = w.do === 'edit' ? await project.edit(by, w.label, w.ops) : w.do === 'undo' ? await project.undo(by, w.edit, w.force) : await project.restore(by, w.edit)
-        result = { edit: edit.n }
+        result = { edit: (await carryOut(project, 'You', w)).n }
       }
       say({ type: 'done', ref: w.ref, ...result })
     } catch (e) {
@@ -92,6 +81,6 @@ export async function listen(socket: WebSocket, project: Project, program: strin
     }
   })
   project.on('edit', onEdit)
-  say({ type: 'project', id: project.id, project: project.data, edits: project.edits.slice(-200).map(({ n, at, by, label, undoes }) => ({ n, at, by, label, undoes })) })
+  say(opening(project, 'server'))
   await load().catch(failed)
 }

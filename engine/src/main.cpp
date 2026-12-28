@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include "engine.h"
+#include "files.h"
 #include "live.h"
 #include "midi.h"
 #include "wav.h"
@@ -23,6 +24,7 @@ constexpr const char* kHelp =
   "    --stems <folder>                              also write each track, group and bus\n"
   "    --threads <number>                            1 for a single core, all cores by default\n"
   "    --float                                       32-bit float files instead of 24-bit\n"
+  "offscreen jobs <project.json>                     list the plugin layers, and what has to be baked, as JSON\n"
   "offscreen import-midi <file.mid> <new.json>       turn a MIDI file into a project\n"
   "    --into <project.json>                         or add it to a project, as a group\n"
   "    --at <seconds>                                where the group starts\n"
@@ -97,6 +99,8 @@ int render(const std::vector<std::string>& args) {
   double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
   std::printf("%s: %.2f s of sound in %.2f s, peak %.1f dB%s\n", output.c_str(), double(total) / kRate, took, gainToDb(peak),
               peak > 1 && !asFloat ? ". It is too loud and was cut off: lower the mix or add a limiter" : "");
+  for (auto& b : engine.bakes())
+    if (b.state != "ready") std::printf("- %s %s\n", b.path.c_str(), b.state == "old" ? "still plays an older version of its plugins" : "is silent, because its plugins were not played yet");
   return 0;
 }
 
@@ -132,7 +136,9 @@ int importMidi(const std::vector<std::string>& args) {
   if (at < 0) throw Error("--at can't be before the start of the project");
   bool same = !into.empty() && fs::exists(output) && fs::equivalent(output, into);
   if (fs::exists(output) && !same) throw Error(output + " exists already. Choose another name");
-  auto midi = readMidi(input);
+  auto data = readFile(input);
+  if (!data) throw Error("cannot open " + input);
+  auto midi = readMidi(*data);
   auto name = fs::path(input).stem().string();
   auto project = into.empty() ? newProject(midi, name) : addMidi(load(into), midi, name, at, ownTempo);
   Engine engine(project, folderOf(output));  // refuses a project that could not be opened again
@@ -151,7 +157,11 @@ int importMidi(const std::vector<std::string>& args) {
 
 int exportMidi(const std::vector<std::string>& args) {
   if (args.size() != 2) throw Error("give a project and a MIDI file to write");
-  auto remarks = writeMidi(args[1], load(args[0]), folderOf(args[0]));
+  auto [data, remarks] = writeMidi(load(args[0]), folderOf(args[0]));
+  std::ofstream out(args[1], std::ios::binary);
+  out.write(data.data(), std::streamsize(data.size()));
+  out.close();
+  if (!out) throw Error("cannot write " + args[1]);
   std::printf("%s\n", args[1].c_str());
   for (auto& r : remarks) std::printf("- %s\n", r.c_str());
   return 0;
@@ -173,10 +183,16 @@ int main(int argc, char** argv) {
     if (command == "import-midi") return importMidi(args);
     if (command == "export-midi") return exportMidi(args);
     if (command == "catalogue") { std::cout << Engine::catalogue().dump(2) << "\n"; return 0; }
-    if (command != "check" && command != "settings") throw Error("unknown command " + command + "\n" + kHelp);
+    if (command != "check" && command != "settings" && command != "jobs") throw Error("unknown command " + command + "\n" + kHelp);
     if (args.size() != 1) throw Error("give one project file");
     Engine engine(load(args[0]), folderOf(args[0]));
     auto all = engine.settings();
+    if (command == "jobs") {
+      Json list = Json::array();
+      for (auto& b : engine.bakes()) list.push_back({ { "path", b.path }, { "key", b.key }, { "state", b.state }, { "job", b.job } });
+      std::cout << layout(list) << "\n";
+      return 0;
+    }
     if (command == "settings") for (auto& s : all) std::printf("%s = %g %s\n", s.path.c_str(), s.value, s.spec.unit);
     else std::printf("%s is fine: %.2f s, %zu settings\n", args[0].c_str(), engine.length(), all.size());
     return 0;

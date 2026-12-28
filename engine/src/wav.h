@@ -5,7 +5,7 @@
 
 namespace offscreen {
 
-std::shared_ptr<const Recording> readWav(const std::string& path);
+std::shared_ptr<const Recording> readWav(const std::string& data, const std::string& name);
 
 class WavWriter {
  public:
