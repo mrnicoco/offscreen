@@ -152,3 +152,25 @@ test('a plugin layer is heard before its bake is finished', async () => {
   await run(w => w.player.pause())
   assert.deepEqual(await run(w => w.log.splice(0)), ['plays', 'rests'])
 })
+
+test('a part of the film sounds the same after another version of it', async () => {
+  const louder = structuredClone(project); louder.tracks[1].level_db = -3
+  const [a, b, again]: number[][] = await run(async (_, [a, b]) => {
+    const worker = new Worker('/engine/browser/worker.ts', { type: 'module' }), out = []
+    worker.postMessage({ do: 'start', files: `${location.origin}/files/` })
+    for (const [ref, version] of [a, b, a].entries()) {
+      worker.postMessage({ do: 'load', project: version, headphones: false })
+      worker.postMessage({ do: 'part', ref, from: 4, to: 7 })
+      out.push(await new Promise((done, failed) => { worker.onmessage = ({ data }) => (data.sound ? done(Array.from(data.sound)) : failed(new Error(data.mistake))) }))
+    }
+    worker.terminate()
+    return out
+  }, [project, louder])
+  assert.equal(a!.length, 2 * 3 * 48000)
+  const apart = (x: number[], y: number[]) => x.reduce((most, v, i) => Math.max(most, Math.abs(v - y[i]!)), 0)
+  assert.ok(apart(a!, b!) > 0.01)
+  assert.ok(apart(a!, again!) < 1e-4, `${apart(a!, again!)} apart`)
+  const engine = await Engine.start()
+  engine.ask({ do: 'load', project: louder }); engine.ask({ do: 'seek', seconds: 4 }); engine.ask({ do: 'seek', seconds: 4 })
+  assert.ok(apart(b!, Array.from(engine.sound({ do: 'render', frames: 3 * 48000 }).sound)) < 1e-4)
+})

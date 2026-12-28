@@ -18,6 +18,7 @@ This is how Offscreen is online, and it fits in the free plan. A Durable Object,
 | Secret | |
 | --- | --- |
 | `CLOUDFLARE_TOKEN` | An API token that may edit Workers scripts and R2 storage |
+| `ANTHROPIC_API_KEY` | Optional. Lets Claude understand free speech on the car page. Each request is billed to the account of the key |
 | `OFFSCREEN_PASSWORD` | 12 characters or more. Until it is there, the address only answers that it waits for a password. A new password logs everybody out |
 
 The address is `https://offscreen.<your name at Cloudflare>.workers.dev`. To run the same thing on your own computer, build `engine/wasm`, and then:
@@ -80,6 +81,12 @@ Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the pe
 
 The three plugin tools need the studio PC, with its program connected, but no open page. `see_plugin_window` opens the window on that PC for a moment. The PC lists the parameters of a fresh plugin, so the values inside a saved sound are only seen in the window.
 
+## In the car
+
+`/car` is a page for a phone that is connected to a car, in French. You press one button, speak, and hear a part of the film before and after the change, at the same loudness. The microphone is closed while you listen, because a car plays in mono with the quality of a phone call while its microphone is open. The page also has a test that shows what the car does.
+
+It knows a few fixed commands by itself. For everything else it asks Claude, if the server has an `ANTHROPIC_API_KEY`. In the car Claude can't delete or replace tracks, patterns or notes, and every change is one edit of the history.
+
 ## Edits and history
 
 An edit is a label and a list of operations that are done together or not at all:
@@ -106,6 +113,7 @@ All of it needs the login cookie, except on a server without a password.
 | `POST /api/projects/<id>/midi` | Import (`?name=&at=<seconds>&own_tempo=1`), as new tracks or onto `&track=<address>` |
 | `GET /api/projects/<id>/sound` | One drum pad, key or layer as a WAV file: `?at=<address>&pitch=60&velocity=0.8&seconds=2`. On Cloudflare the page calculates it |
 | `GET /api/projects/<id>/waveform?at=<address>` | The peaks of a layer, 100 a second. On Cloudflare the page calculates them |
+| `POST /api/projects/<id>/voice` | Ask Claude for something in the car: `{words, at, from, to, turns}`. It answers with `{say, edits, hear}` |
 | `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems, headphones}`, all optional. It answers with its address and measurements |
 | `PUT /api/projects/<id>/recordings/<name>.wav`, `.../film/<name>.mp4` | Add a recording or a film (also MOV or WebM), which the project then calls `recordings/<name>.wav` |
 | `GET` at the same address | Whether it has arrived: `{size, whole}` |

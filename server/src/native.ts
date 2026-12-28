@@ -7,7 +7,8 @@ import type { Disk } from './disk.ts'
 import { command, Engine } from './engine.ts'
 import { jobAt, wavHead } from './files.ts'
 import { Ear, type Note } from './hearing.ts'
-import { measure, Sections } from './loudness.ts'
+import { Sections } from './loudness.ts'
+import { measure } from './wavMeasure.ts'
 import type { Bake, MidiPart, RenderOptions, Sound } from './store.ts'
 
 export class Native implements Sound {
