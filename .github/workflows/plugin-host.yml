@@ -43,7 +43,14 @@ jobs:
         run: ./build/tests/Release/tour.exe "$pwd/tour" "pwsh -File $pwd/plugin-host/tests/picture.ps1"
       - name: Use the windows from elsewhere
         timeout-minutes: 5
-        run: node plugin-host/tests/hand_test.mjs build/Release/offscreen-plugins.exe "$pwd/tour/hand" "Surge XT" "Dexed"
+        run: node plugin-host/tests/hand_test.mjs build/Release/offscreen-plugins.exe "$pwd/tour/hand" "Dexed" "Surge XT" "Dexed"
+      - name: Show the pictures  # for a look at them, and gone before the merge
+        if: always()
+        shell: bash
+        run: |
+          cd tour/hand && ls | wc -l
+          for n in "Surge XT" Dexed; do grep -l '"whole":true' "$n"-*.json | head -1; grep -lE '"panes":\[\{[^}]*\},' "$n"-*.json | tail -2; ls "$n"-*.json | sed -n 2,4p; done | sort -u | while read f; do echo "HANDPIC ${f// /_} $(gzip -c "$f" | base64 -w0)"; done
+          [ ! -f failed.png ] || echo "HANDPIC failed.png $(gzip -c failed.png | base64 -w0)"
       - name: Take pictures of the program while it searches
         timeout-minutes: 3
         env:

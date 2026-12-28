@@ -1,7 +1,7 @@
 // Looks at the windows of real plugins from elsewhere, as a page does: turns a knob, opens a menu and closes it with a key.
 // Leaves the pictures in a folder. Usage: node hand_test.mjs <program> <folder> <name of a plugin>...
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -14,7 +14,8 @@ for (const name of names) {
   const known = Object.entries(library).flatMap(([path, f]) => (f.plugins ?? []).map(p => ({ path, ...p }))).find(p => p.name === name)
   assert.ok(known, `${name} is not installed`)
   const child = spawn(program, ['worker'], { stdio: ['pipe', 'pipe', 'inherit'] }), heard = []
-  let all = Buffer.alloc(0), shown = {}, saves = 0
+  child.on('exit', (code, signal) => { if (!over) console.log(`  the process ended with ${code ?? signal}`) })
+  let over = false, all = Buffer.alloc(0), shown = {}, saves = 0
   const say = j => { const b = Buffer.from(JSON.stringify(j)), head = Buffer.alloc(8); head.writeUInt32LE(b.length); child.stdin.write(Buffer.concat([head, b])) }
   const hand = h => say({ do: 'hand', index: 0, seen: shown.n ?? 0, ...h })
   child.stdout.on('data', d => {
@@ -31,7 +32,7 @@ for (const name of names) {
     const parts = m.parts.map(p => ({ ...p, file: m.bytes.subarray(from, from += p.size).toString('base64') }))
     void writeFile(join(folder, `${name}-${String(saves++).padStart(3, '0')}.json`), JSON.stringify({ n: m.n, whole: m.whole, panes: m.panes, parts }))
   }
-  const until = async (what, fits, ms = 20_000) => { for (const end = performance.now() + ms; performance.now() < end; await wait(10)) { const m = heard.find(fits); if (m) return m } if (what) assert.fail(`${name}: no ${what} came. Heard ${JSON.stringify(heard.map(h => h.type))}`) }
+  const until = async (what, fits, ms = 20_000) => { for (const end = performance.now() + ms; performance.now() < end; await wait(10)) { const m = heard.find(fits); if (m) return m } if (!what) return; try { execFileSync('pwsh', ['-File', join(import.meta.dirname, 'picture.ps1'), join(folder, 'failed.png')]) } catch { /* only a help */ } assert.fail(`${name}: no ${what} came. Heard ${JSON.stringify(heard.map(h => h.type))}`) }
 
   say({ do: 'job', id: 1, layer: 'hand', job: { seconds: 10, ends: 8, tempo: [[0, 120]], channel: 1, chain: [{ plugin: known.plugin }], notes: [] }, paths: [known.path], states: [''], input: '' })
   say({ do: 'window', index: 0, open: true })
@@ -79,6 +80,7 @@ for (const name of names) {
   const still = heard.filter(m => m.type === 'picture')
   console.log(`  ${still.length} pictures and ${still.reduce((n, m) => n + m.bytes.length, 0)} bytes in 3 seconds without a hand`)
   hand({ over: true })
+  over = true
   child.kill()
 }
 console.log('all good')
