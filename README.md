@@ -18,11 +18,12 @@ It is made for one person and their films: you run your own copy, on Cloudflare,
 - **Moves everything.** Every setting can have an automation curve, LFOs, envelopes, or follow how loud another track is.
 - **Places sounds around you.** Each track has a direction, a height and a distance, and can move. A screen for the mix shows them around you and around the picture. One project gives the stereo mix and a version for headphones.
 - **Writes music.** Patterns, a note editor, a drum editor, tempo and time signatures, and MIDI files in and out.
+- **Plays recorded instruments.** A sampler with groups, velocity layers, takes in turn, keys that switch ways to play, loops, legato and time stretching. It reads SFZ files, SoundFonts and recordings of your own, and the free orchestra VSCO 2 is one click away.
 - **Plays your VST 3 plugins.** A small Windows program plays the plugins of your PC for the studio. The sound is kept in the project, so it still plays when the PC is off.
 - **Works with Claude.** Claude reads and edits projects, renders them, and measures loudness, pitch, harmonics and spectrum. It can't hear, so the last word stays with your ears.
 - **Gives the same sound each time.** The same build and project give the same samples, whatever the number of processor cores.
 
-Not there yet: files for surround loudspeakers or Dolby Atmos, and reading recordings in formats other than WAV.
+Not there yet: files for surround loudspeakers or Dolby Atmos, and libraries of Kontakt outside Kontakt.
 
 ## Try it on your computer
 
@@ -73,6 +74,7 @@ Then ask for what you want to hear, for example "make the boom darker when the d
 | Edit, and go back | `edit_project`, `read_history`, `undo_edit`, `restore_version` |
 | Write and exchange notes | `write_pattern`, `read_pattern`, `import_midi`, `export_midi` |
 | Render and measure | `render`, `measure_tracks` |
+| Play recorded instruments | `list_instruments`, `add_instrument` |
 | Use the plugins of your PC | `list_plugins`, `read_plugin_parameters`, `see_plugin_window` |
 
 The skills in [`agent-kit/`](agent-kit/README.md) teach Claude to compose, design sound effects and mix with these commands. In Claude Code:

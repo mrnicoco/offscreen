@@ -117,7 +117,7 @@ export function studio(projects: Projects, library: Library, plugins: () => Plug
       const found = p.instruments.filter(i => { const all = `${p.id} ${p.name} ${i.id} ${i.name} ${i.switches.map(s => s.name).join(' ')}`.toLowerCase(); return words.every(w => all.includes(w)) })
       return found.length ? [`${p.name}${p.licence ? ` (${p.licence})` : ''}`, ...found.map(i => `  ${p.id}/${i.id}: ${i.name}, ${note(i.keys[0])} to ${note(i.keys[1])}${i.switches.length ? `. ${i.switches.map(s => `${note(s.key)} (${s.key}): ${s.name}`).join(', ')}` : ''}`)] : []
     })
-    return lines.join('\n') || (words.length ? 'No instrument has these words in its name.' : 'The library is empty. The person can add SFZ and SF2 instruments in the Studio, with "Instruments".')
+    return lines.join('\n') || (words.length ? 'No instrument has these words in its name.' : 'The library is empty. The person can add SFZ and SF2 instruments in the Studio, with "Track" and then "Instrument…". A free orchestra is one click away there.')
   })
 
   tool('add_instrument', 'Put an instrument on a track', 'Makes a new track that plays an instrument of the library, or gives it to a track that exists, which keeps its notes. Afterwards every setting of its groups can be changed with edit_project, and it plays notes and patterns like a synth.', z.object({
