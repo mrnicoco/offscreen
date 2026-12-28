@@ -19,7 +19,7 @@ export type Options = { engine: string; data: string; host: string; port: number
 const here = import.meta.dirname, built = join(here, '../../ui/dist')
 const pages = existsSync(join(built, 'index.html')) ? built : join(here, '../public')  // the interface, or a small page while it is not built
 const isLocal = (host: string) => ['127.0.0.1', '::1', 'localhost'].includes(host)
-const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' }
+const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp4': 'video/mp4', '.vtt': 'text/vtt; charset=utf-8', '.woff2': 'font/woff2', '.json': 'application/json' }
 
 async function page(path: string): Promise<Response | undefined> {
   const file = join(pages, normalize(decodeURIComponent(path))), type = types[extname(file)]

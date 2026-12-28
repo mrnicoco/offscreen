@@ -25,6 +25,7 @@ import { Keys } from './Keys.tsx'
 import { ExportWindow, ProjectWindow } from './ProjectWindow.tsx'
 import { Projects } from './Projects.tsx'
 import { openProject, TopBar } from './TopBar.tsx'
+import { Tutorial } from './Tutorial.tsx'
 
 const fromAddress = () => studio.open(new URLSearchParams(location.search).get('project'))
 
@@ -108,7 +109,7 @@ function Studio() {
 function Windows() {
   const open = useStore(windows, s => s.open), close = () => openWindow(null)
   useEffect(() => close, [])
-  return open === 'find' ? <Find calls={calls} close={close} /> : open === 'keys' ? <Keys close={close} /> : open === 'project' ? <ProjectWindow close={close} /> : open === 'export' && <ExportWindow close={close} />
+  return open === 'find' ? <Find calls={calls} close={close} /> : open === 'keys' ? <Keys close={close} /> : open === 'tutorial' ? <Tutorial close={close} /> : open === 'project' ? <ProjectWindow close={close} /> : open === 'export' && <ExportWindow close={close} />
 }
 
 function step(by: number) {

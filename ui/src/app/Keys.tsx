@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { type Shortcuts, shortcutsHere, written } from '../core/keys.ts'
+import { openWindow } from '../find/find.ts'
+import { Icon } from '../controls/Icon.tsx'
 import { Dialog } from './Dialog.tsx'
 
 const mouse: [string, [string, string][]][] = [
@@ -16,6 +18,7 @@ export function Keys({ close }: { close: () => void }) {
   const rows = (list: readonly Shortcuts[]) => { const seen = new Set<string>(); return list.flatMap(s => Object.entries(s)).filter(([k]) => !twins.has(k) && !seen.has(k) && seen.add(k)) }
   return (
     <Dialog name="Keys and gestures" className="sheet" close={close}>
+      <div className="learn"><button className="button primary" onClick={() => openWindow('tutorial')}><Icon name="play" />Watch the tutorial</button><span className="soft">4 minutes, in French</span></div>
       {groups.map(([name, list]) => <section key={name}><h3>{name}</h3>{rows(list).map(([k, s]) => <p key={k}><kbd>{written(k)}</kbd><span>{s.does}</span></p>)}</section>)}
       {mouse.map(([name, list]) => <section key={name}><h3>{name}</h3>{list.map(([k, does]) => <p key={k}><kbd>{k}</kbd><span>{does}</span></p>)}</section>)}
     </Dialog>

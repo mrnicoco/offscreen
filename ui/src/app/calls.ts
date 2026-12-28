@@ -16,6 +16,7 @@ export const calls: (Call & { run: () => void })[] = [
   { name: 'Export the sound', words: 'render wav stems download bounce mix', run: next(() => openWindow('export')) },
   { name: 'Project settings', hint: 'name, length, frames, tempo, bars', words: 'fps bpm signature film duration', run: next(() => openWindow('project')) },
   ...choices.map(c => ({ name: `Colours: ${c.name.toLowerCase()}`, words: 'theme light dark night day appearance', run: () => setTheme(c.choice) })),
+  { name: 'Watch the tutorial', hint: 'a film of 4 minutes, in French', words: 'help video learn start tutoriel aide', run: next(() => openWindow('tutorial')) },
   { name: 'Keys and gestures', words: 'shortcuts help keyboard mouse', run: next(() => openWindow('keys')) },
   { name: 'Write a comment', hint: 'about what is chosen', words: 'note claude', run: next(writeComment) },
   { name: 'New cue at the playhead', words: 'add marker', run: () => addMarker('cue') },
