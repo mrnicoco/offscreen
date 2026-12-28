@@ -19,7 +19,10 @@ export class Wasm implements Sound {
   #engine: Promise<Engine> | undefined
   #lengths = new Map<string, { frames: number; rate: number }>()  // files never change, except the index of the bakes
 
-  constructor(keep: Keep, renderers: DurableObjectNamespace<Renderer>) { this.#keep = keep; this.#renderers = renderers }
+  constructor(keep: Keep, renderers: DurableObjectNamespace<Renderer>) {
+    this.#keep = keep; this.#renderers = renderers
+    keep.gone = (id, name) => { if (this.#lengths.delete(`${id}/${name}`)) void this.#engine?.then(e => e.ask({ do: 'forget', name: `${id}/${name}` })) }
+  }
 
   async #ask(command: Obj, data?: Uint8Array) {
     const engine = await (this.#engine ??= startEngine())
@@ -58,12 +61,14 @@ export class Wasm implements Sound {
   async #look(id: string, project: Obj) {
     await this.#prepare(id, project)
     const ask = async () => ((await this.#ask({ do: 'check', project, folder: id })).reply.bakes ?? []) as Bake[]
-    if (!(await ask()).length) return { bakes: [], baked: [] }
+    if (!(await ask()).length) { this.#keep.playing(id, []); return { bakes: [], baked: [] } }
     const file = await this.#bytes(id, 'baked/index.json', 1 << 20), index = JSON.parse(file ? new TextDecoder().decode(file.head) : '{}') as Record<string, string>
     if (file) await this.#ask({ do: 'give', name: `${id}/baked/index.json` }, file.head)
     await this.#give(id, [...(await ask()).map(b => b.key), ...Object.values(index)].map(key => `baked/${key}.wav`))
     const bakes = await ask()
-    return { bakes, baked: bakes.flatMap(b => b.state === 'ready' ? [`baked/${b.key}.wav`] : b.state === 'old' ? [`baked/${index[b.path]}.wav`] : []) }
+    const baked = bakes.flatMap(b => b.state === 'ready' ? [`baked/${b.key}.wav`] : b.state === 'old' ? [`baked/${index[b.path]}.wav`] : [])
+    this.#keep.playing(id, baked)
+    return { bakes, baked }
   }
   async catalogue() { return (await this.#ask({ do: 'catalogue' })).reply as Obj }
 
@@ -83,7 +88,7 @@ export class Wasm implements Sound {
     const begin = Math.round(from * 3000) / 3000, end = to ?? Number(project.length_seconds)  // the engine works in steps of 16 samples
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
     if (end - begin > longest) throw new Mistake(`Cloudflare can render ${longest / 60} minutes at a time. Give a shorter part with "from" and "to"`)
-    await this.#keep.room(Math.ceil((end - begin) * 288000) + 44)
+    await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
     const renderer = this.#renderers.get(this.#renderers.newUniqueId())
     const files = [...(baked.length ? [{ name: 'baked/index.json', frames: 0 }] : []), ...[...usedFiles(project), ...baked].flatMap(f => { const l = this.#lengths.get(`${id}/${f}`); return l ? [{ name: f, frames: l.frames }] : [] })]
     const { size, mistake } = await renderer.start({ id, project, name, from: begin, to: end, files })

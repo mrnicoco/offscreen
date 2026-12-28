@@ -268,6 +268,93 @@ test('a plugin layer waits for its bake', async () => {
   await assert.rejects(server.projects.sound.job('plugins', project.data, 'strings'), /no plugins/)
 })
 
+test('the plugin program gets jobs, brings bakes, and its windows change the project', async () => {
+  const key = await connect(), at = (path: string) => `${server.url.replace('http', 'ws')}${path}`, cookie = await login()
+  const refused = new WebSocket(at('/plugins'), { headers: { authorization: 'Bearer wrong' } })
+  assert.match(String(await new Promise(done => refused.once('error', done))), /401/)
+  type Heard = { said: any[]; next(type: string, fits?: (m: any) => unknown): Promise<any>; send(m: object): void; piece(b: Buffer): void; close(): void }
+  const open = async (path: string, headers: Record<string, string>): Promise<Heard> => {
+    const socket = new WebSocket(at(path), { headers }), said: any[] = []
+    socket.on('message', (d, isBinary) => { if (!isBinary) said.push(JSON.parse(String(d))) })
+    await new Promise((done, fail) => { socket.once('open', done); socket.once('error', fail) })
+    return {
+      said, send: m => socket.send(JSON.stringify(m)), piece: b => socket.send(b), close: () => socket.close(),
+      async next(name, fits = () => true) {  // takes it out, with everything before it
+        for (let i = 0; i < 500; ++i) {
+          const n = said.findIndex(m => (m.type ?? m.do) === name && fits(m))
+          if (n >= 0) return said.splice(0, n + 1)[n]
+          await tick(10)
+        }
+        throw new Error(`no "${name}" came, but ${JSON.stringify(said).slice(0, 1500)}`)
+      },
+    }
+  }
+  const surge = '56534753786C6173757267652078742E', plugins = [{ plugin: surge, name: 'Surge XT', instrument: true }]
+  const source = { type: 'plugin', notes: [{ start: 0, length: 1, pitch: 60 }], plugins: [{ id: 'off', plugin: surge, bypass: true }, { id: 'synth', name: 'Surge XT', plugin: surge, parameters: { 48: 0.7, 50: { value: 0.1, modulators: [{ type: 'lfo', depth: 0.1 }] } } }] } as Obj
+  const project = await server.projects.create('window', { offscreen: 1, length_seconds: 2, tracks: [{ id: 'strings', source }] })
+
+  const page = await open('/live?project=window', { cookie, origin: server.url })
+  assert.equal((await page.next('plugins')).online, false)
+  page.send({ do: 'window', at: 'strings/source/synth', open: true, ref: 1 })
+  assert.match((await page.next('mistake')).message, /not connected/)
+
+  // A computer that comes hears of what waits, and its bake arrives.
+  const pc = await open('/plugins', { authorization: `Bearer ${key}` })
+  pc.send({ type: 'hello', protocol: 1, computer: 'STUDIO', plugins: [] })
+  const job = await pc.next('job', m => m.project === 'window'), layer = 'window:strings/source'
+  assert.deepEqual([job.layer, job.places, job.job.chain.length], [layer, ['strings/source/synth'], 1])
+  assert.deepEqual(await pc.next('bake', m => m.layer === layer), { do: 'bake', layer, after: 0 })
+  pc.send({ type: 'ready', computer: 'STUDIO', plugins })
+  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', searching: false, plugins })
+  pc.send({ type: 'baking', layer, project: 'window', key: job.key, done: 0.5 })
+  assert.deepEqual(await page.next('baking'), { type: 'baking', path: 'strings/source', key: job.key, done: 0.5 })
+  const bring = async (name: string) => {
+    const wav = Buffer.concat([wavHead(4800, true), Buffer.alloc(38400)])
+    assert.equal((await fetch(`${server.url}/api/projects/window/baked/${name}.wav`, { method: 'PUT', headers: { authorization: `Bearer ${key}` }, body: wav })).status, 201)
+    pc.send({ type: 'baked', layer, project: 'window', key: name })
+    await page.next('bakes', m => m.bakes[0].state === 'ready')
+    assert.deepEqual(JSON.parse(await readFile(join(folder, 'served/window/baked/index.json'), 'utf8')), { 'strings/source': name })
+  }
+  await bring(job.key)
+
+  // The window opens although nothing waits for a bake, and a released knob is one edit.
+  page.send({ do: 'window', at: 'strings/source/synth', open: true, ref: 2 })
+  assert.deepEqual(await pc.next('window'), { do: 'window', layer, index: 0, open: true })
+  page.send({ do: 'window', at: 'strings/source/off', open: true, ref: 3 })
+  assert.match((await page.next('mistake')).message, /bypassed/)
+  const changed = { type: 'changed', layer, project: 'window', at: 'strings/source/synth', moved: { 48: 0.2, 49: 0.3, 50: 0.4 } }, state = `plugins/${'0b'.repeat(32)}.vstpreset`
+  pc.send({ ...changed, holding: true })
+  assert.equal((await page.next('changed')).holding, true)
+  assert.equal(project.edits.length, 0)
+  pc.send({ ...changed, holding: false, state })
+  assert.equal((await page.next('edit')).edit.label, 'Change Surge XT')
+  const synth = read(project.data, 'strings/source/synth') as Obj
+  assert.deepEqual([synth.state, synth.parameters], [state, { 48: 0.2, 50: { value: 0.1, modulators: [{ type: 'lfo', depth: 0.1 }] } }])
+  const second = await pc.next('job', m => m.key !== job.key)
+  assert.equal(second.job.chain[0].state, state)
+  assert.equal((await pc.next('bake')).after, 3)  // the older bake plays meanwhile
+  pc.send({ ...changed, moved: {}, holding: false, state })  // back where it was
+  assert.deepEqual([(await pc.next('job', m => m.again)).key], [second.key])
+  await bring(second.key)
+
+  page.send({ do: 'render', path: 'strings/source', ref: 4, from: 48000, to: 96000 })
+  assert.deepEqual(await pc.next('render'), { do: 'render', layer, ref: 4, from: 48000, to: 96000 })
+  // This server plays for the page, so its engine takes the piece instead of the bake, which is silent.
+  const head = Buffer.from(JSON.stringify({ type: 'piece', layer, ref: 4, from: 48000, frames: 9600, end: false })), size = Buffer.alloc(4)
+  size.writeUInt32LE(head.length)
+  pc.piece(Buffer.concat([size, head, Buffer.from(new Float32Array(19200).fill(0.5).buffer)]))
+  await tick(100)
+  page.send({ do: 'seek', seconds: 1, ref: 5 }); page.send({ do: 'play', ref: 6 })
+  assert.ok((await page.next('meters', m => m.at > 1)).peaks.master > -12)
+  await project.edit('Claude', 'Without strings', [{ op: 'remove', at: 'strings' }])
+  assert.deepEqual(await pc.next('close'), { do: 'close', layer })
+  pc.send({ ...changed, holding: false, state })  // its window was still open
+  assert.match((await page.next('trouble')).message, /not taken/)
+  pc.close()
+  assert.equal((await page.next('plugins')).online, false)
+  page.close()
+})
+
 test('files arrive whole or in parts, and are read from anywhere', async () => {
   const cookie = await login(), at = `${server.url}/api/projects/beat/film/scene.mp4`, film = new Uint8Array(randomBytes(300_000))
   const put = (path: string, body: Uint8Array<ArrayBuffer>) => fetch(path, { method: 'PUT', headers: { cookie }, body })

@@ -29,7 +29,7 @@ npx wrangler dev --var OFFSCREEN_PASSWORD:only-for-this-test
 What is different there:
 
 - The live connection carries edits, not sound. Its first message says `"sound": "browser"`.
-- R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first.
+- R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first. When the storage is full, the oldest bakes that no project plays make room too. `OFFSCREEN_STORAGE` in `wrangler.jsonc` can set another limit, in bytes.
 - A render has 15 minutes at most, no separate files for each track, and 60 MB for the recordings it uses. The page has none of these limits.
 
 ## On a server
@@ -94,6 +94,7 @@ All of it needs the login cookie, except on a server without a password.
 | `GET` at the same address | Whether it has arrived: `{size, whole}` |
 | `GET /files/<id>/<folder>/<name>` | Read a file of `recordings`, `film`, `renders`, `baked` or `plugins`. Players can jump in it |
 | `WS /live?project=<id>` | Play, edit and hear. The messages are described in `src/live.ts` |
+| `WS /plugins` | For the program that plays plugins, with a key from the login of connectors. `src/plugins.ts` gives it its work, and `plugin-host/PROTOCOL.md` describes the messages |
 
 A large file goes in parts, one after the other: `PUT ...?from=<bytes already sent>&size=<bytes of the whole file>`. Every part but the last has the same size, from 5 to 90 MB. After a cut, ask how much has arrived and go on from there.
 

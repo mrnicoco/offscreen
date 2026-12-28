@@ -47,7 +47,8 @@ class Session {
   std::map<std::string, Json> drawn_;  // waveforms
 };
 
-// Each line of `in` is a command, and gets one reply, in order: the size of a JSON text, the text, the size of the data and
+// Each line of `in` is a command. If it comes with data, "bytes" tells its size, and the data follows the line.
+// Each command gets one reply, in order: the size of a JSON text, the text, the size of the data and
 // the data. Sizes are 32-bit integers. A mistake is answered with {"error": "..."}.
 int live(std::istream& in, std::ostream& out, int threads);
 

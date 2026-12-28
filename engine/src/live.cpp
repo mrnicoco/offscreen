@@ -143,7 +143,12 @@ int live(std::istream& in, std::ostream& out, int threads) {
   for (std::string line; std::getline(in, line);) {
     Json reply;
     std::string data;
-    try { reply = session.ask(Json::parse(line), "", data); }
+    try {
+      auto command = Json::parse(line);
+      std::string given(std::min<size_t>(command.value("bytes", size_t(0)), size_t(1) << 30), 0);
+      if (!in.read(given.data(), std::streamsize(given.size()))) return 1;
+      reply = session.ask(command, given, data);
+    }
     catch (const std::exception& e) { reply = { { "error", e.what() } }, data.clear(); }
     auto text = reply.dump(-1, ' ', false, Json::error_handler_t::replace);
     number(out, uint32_t(text.size())), out << text;
