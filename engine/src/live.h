@@ -28,6 +28,11 @@ namespace offscreen {
 //   {"do": "export-midi", "project": {...}, "track": "...", "pattern": "..."}  answers with the file as data
 //   {"do": "give", "name": "recordings/a.wav"}                        a file for a program without a disk, as data
 //   {"do": "give", "name": "...", "frames": 96000, "rate": 48000}     only its length, which is enough for "check"
+//   {"do": "give", "names": ["...", "..."]}                          tells that these files exist, without their sound
+//   {"do": "files", "project": {...}, "folder": "...", "alone": "..."}  the "files" with recordings that are heard, as the
+//                                                                     project calls them. With "at", "pitch", "velocity" and
+//                                                                     "seconds" those of one "sound". A sampler only needs
+//                                                                     the recordings that its notes play
 //   {"do": "forget", "name": "..."}
 //   {"do": "piece", "layer": "strings/source", "from": 48000, "frames": 9600}
 //                                                                     a part of the sound of a plugin layer that has no

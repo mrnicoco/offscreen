@@ -29,6 +29,7 @@ class Sequencer {
 };
 
 Shape shapeOf(const Json& j, const std::string& at);  // "gain_db", "fade_in_s" and "fade_out_s"
+bool isControl(const std::string& id);                    // "bend", "pressure" or "cc0" to "cc119"
 float pitchOf(const Json& j, const std::string& at);  // 60, or a name such as "C4" or "F#3" or "Bb2"
 
 }  // namespace offscreen

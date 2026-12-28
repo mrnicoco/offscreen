@@ -321,7 +321,7 @@ Json midiEdit(const Json& project, const MidiFile& midi, const std::string& name
     start += track->value("start", 0.0), list = track->contains("children") ? &(*track)["children"] : nullptr;
   }
   auto type = track->value("source", Json::object()).value("type", "");
-  if (type != "synth" && type != "drums" && type != "plugin") throw Error(place.track + " does not play notes");
+  if (type != "synth" && type != "sampler" && type != "drums" && type != "plugin") throw Error(place.track + " does not play notes");
   if (place.seconds < start) throw Error(place.track + ": the notes can't start before their track");
   Json to = addMidi(project, midi, name, place.seconds, place.ownTempo);
   std::set<std::string> used;

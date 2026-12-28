@@ -53,7 +53,7 @@ Json oneSound(const Json& project, const std::string& address, const Json& pitch
       auto& source = layer["source"];
       auto type = source.value("type", "");
       if (type == "plugin") throw Error(address + " plays plugins of another computer, so it can't be played at once");
-      if (type == "synth" || type == "drums") {
+      if (type == "synth" || type == "sampler" || type == "drums") {
         for (auto* key : { "placements", "controls" }) source.erase(key);
         Json key = type == "drums" && !inner.is_null() ? inner.value("key", pitch) : pitch;
         if (key.is_null()) throw Error("choose a \"pitch\" for " + address);

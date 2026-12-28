@@ -116,6 +116,7 @@ class Engine {
 
   std::vector<Melody> melodies() const;        // of what is heard and not muted, in the order of the project
 
+  const std::set<std::string>& files() const { return files_; }  // the recordings that are heard, as the project calls them
   std::vector<Bake> bakes() const;             // of every layer with plugins, each key once
 
   static Json catalogue();  // every source, effect and modulator with its settings and their ranges
@@ -129,6 +130,7 @@ class Engine {
   std::vector<std::unique_ptr<Send>> sends_;
   std::vector<std::unique_ptr<Effect>> spare_; // bypassed, but still editable
   std::map<std::string, std::vector<Setting*>> settings_;
+  std::set<std::string> files_;
   Node* master_ = nullptr;
   double length_ = 0;
   int64_t now_ = 0, position_ = 0;             // they go on counting in a loop
