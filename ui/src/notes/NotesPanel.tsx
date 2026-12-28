@@ -338,7 +338,7 @@ export function NotesPanel() {
         <label title="New and moved notes land on the grid. Hold ⌘ or Ctrl to move freely."><input type="checkbox" checked={grid.snap} onChange={e => setGrid({ ...grid, snap: e.target.checked })} />Snap</label>
         <button className="button" disabled={!notes.length || !!taken} title="Put the notes, or the picked ones, on the grid" onClick={() => settle(slide(1, undefined))}>Quantize</button>
         {slider('How much to quantize', sliding?.strength ?? 0, v => slide(v, undefined), 'Slide the notes towards the grid')}
-        <label><span className="nt-word">Swing</span>{slider('Swing', sliding?.swing ?? 0, v => slide(undefined, v), 'Push every second step later')}</label>
+        <label>Swing{slider('Swing', sliding?.swing ?? 0, v => slide(undefined, v), 'Push every second step later')}</label>
         <span className="nt-space" />
         {pattern && used > 1 && <button className="button" aria-haspopup="menu" title="A change here changes every copy" onClick={e => patternMenu(pattern.id, e)}>Used {used} times ▾</button>}
         {pattern && <button className="button" aria-haspopup="menu" title="How long the pattern is" onClick={e => show(e, 'Pattern length', [
