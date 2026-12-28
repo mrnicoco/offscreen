@@ -163,6 +163,12 @@ std::string Library::pathOf(const std::string& uid) const {
   return {};
 }
 
+std::string Library::nameOf(const std::string& uid) const {
+  std::lock_guard guard(lock_);
+  for (auto& [path, file] : known_.items()) for (auto& p : file["plugins"]) if (p.value("plugin", "") == uid) return p.value("name", uid);
+  return uid;
+}
+
 Json Library::parameters(const std::string& uid) const {
   std::lock_guard guard(lock_);
   for (auto& [path, file] : known_.items()) for (auto& p : file["plugins"]) if (p.value("plugin", "") == uid) return p.value("parameters", Json::array());

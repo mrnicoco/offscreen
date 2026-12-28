@@ -350,6 +350,10 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   await tick(100)
   page.send({ do: 'seek', seconds: 1, ref: 5 }); page.send({ do: 'play', ref: 6 })
   assert.ok((await page.next('meters', m => m.at > 1)).peaks.master > -12)
+  page.send({ do: 'edit', label: 'A bass', ops: [{ op: 'add', to: 'tracks', item: { id: 'bass', source: { type: 'plugin', plugins: [{ id: 'synth', plugin: surge }], placements: [] } } }], ref: 7 })
+  page.send({ do: 'window', at: 'bass/source/synth', open: true, ref: 8 })  // at once, before the edit is kept
+  assert.deepEqual((await pc.next('job', m => m.layer === 'window:bass/source')).job.notes, [])
+  assert.deepEqual(await pc.next('window'), { do: 'window', layer: 'window:bass/source', index: 0, open: true })
   await project.edit('Claude', 'Without strings', [{ op: 'remove', at: 'strings' }])
   assert.deepEqual(await pc.next('close'), { do: 'close', layer })
   pc.send({ ...changed, holding: false, state })  // its window was still open

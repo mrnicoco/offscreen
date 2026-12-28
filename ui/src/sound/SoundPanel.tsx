@@ -32,6 +32,7 @@ function chooseLayer(place: Element, into: string) {
     const { ops, at } = addLayer(project(), studio.state.catalogue!, into, name, content)
     studio.edit(`Added ${name} to ${nameAt(into)}`, ops)
     go(at)
+    return at
   }
   if (drums) {  // a pad needs a key of its own, and the starter kit has some
     const used = new Set(objects(inside!.children).map(c => c.key)), kit = studio.state.catalogue!.drum_kit.filter(p => !used.has(p.key as number))
@@ -40,7 +41,7 @@ function chooseLayer(place: Element, into: string) {
     return openMenu(place, [{ title: 'New pad' }, ...kit.map((p): MenuItem => ({ label: p.name ?? p.id, run: () => { const { id: _, ...pad } = p as unknown as Obj; add(String(pad.name ?? p.id), pad) } })), '-',
       ...newSources.filter(s => s.type !== 'synth').map((s): MenuItem => ({ label: s.name, run: () => add(s.name, { key, source: s.source }) }))], 'New pad')
   }
-  openMenu(place, [{ title: `New layer in ${nameAt(into)}` }, ...newSources.map((s): MenuItem => ({ label: s.name, run: () => add(s.name, { source: s.source }) })), ...pluginItems(place, 'instrument', p => add(p.name, { source: { type: 'plugin', plugins: [pluginOf(p)] } })), '-', { label: 'Empty, to hold other layers', run: () => add('Layers', { children: [] }) }], 'New layer')
+  openMenu(place, [{ title: `New layer in ${nameAt(into)}` }, ...newSources.map((s): MenuItem => ({ label: s.name, run: () => add(s.name, { source: s.source }) })), ...pluginItems(place, 'instrument', p => { const plugin = pluginOf(p); return `${add(p.name, { source: { type: 'plugin', plugins: [plugin] } })}/source/${idOf(plugin)}` }), '-', { label: 'Empty, to hold other layers', run: () => add('Layers', { children: [] }) }], 'New layer')
 }
 
 function Head({ found }: { found: Found }) {

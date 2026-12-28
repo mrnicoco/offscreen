@@ -9,6 +9,8 @@ It plays the VST 3 plugins of a Windows computer for Offscreen. The server sends
 
 It then stays beside the clock and connects by itself. It only calls out to the server, and nothing on the home network is opened. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence. The window of the program and the icon beside the clock show how far it is, and which plugin is being checked.
 
+The window also lists what happens: what the server asks for, which plugins load and how long they take, and every problem. "Open the log" shows all of it, as a file that can be sent to somebody. It holds the names of plugins and projects and the address of the server, but no password.
+
 Only 64-bit VST 3 plugins are found, in the usual folder (`C:\Program Files\Common Files\VST3`). Its own files are in `%LOCALAPPDATA%\Offscreen Plugins`.
 
 ## How it works

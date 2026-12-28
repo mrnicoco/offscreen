@@ -31,7 +31,7 @@ export type LinkEvents = PlayerEvents & {
   window(at: string, open: boolean): void
   changed(path: string, at: string, moved: Record<string, number>): void  // somebody turns a knob in the window of a plugin
   piece(head: Piece, sound: Float32Array | undefined): void
-  trouble(message: string): void
+  trouble(message: string, path?: string): void
   lost(): void
 }
 export type Scan = { done: number; of: number; name: string }  // files that a search for plugins opens. `name` is the present one
@@ -75,7 +75,7 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'described': return events.described(m.plugin, m.from, m.parameters)
       case 'window': return events.window(m.at, m.open)
       case 'changed': return events.changed(m.path, m.at, m.moved)
-      case 'trouble': return events.trouble(m.message)
+      case 'trouble': return events.trouble(m.message, m.path)
       default: return stream?.hear(m)
     }
   }

@@ -123,6 +123,7 @@ export class Plugins {
     if (w.do === 'scan') { if (this.#known) this.#known.searching = true; this.#ask({ do: 'scan' }); return this.#tell(this.#lines.pages(), this.#state()) }
     if (w.do === 'describe') return void this.#ask({ do: 'describe', plugin: w.plugin.toUpperCase() })
     const path = w.do === 'render' ? w.path : w.at.slice(0, Math.max(0, w.at.lastIndexOf('/'))), layer = `${p.id}:${path}`
+    await p.settled()  // the edit that adds a plugin and the wish to open its window arrive together
     const b = await this.#projects.sound.job(p.id, p.data, path)
     this.#job(p, layer, b)  // it may be new to the computer if the bake is ready
     if (w.do === 'render') return void this.#ask({ do: 'render', layer, ref: w.ref ?? null, from: w.from, to: w.to })

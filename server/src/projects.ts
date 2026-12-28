@@ -103,6 +103,8 @@ export class Project extends EventEmitter<{ edit: [Edit]; bakes: [Bake[]] }> {
 
   // Looks again at which plugin layers have their sound: when somebody starts to follow them, and after a bake has arrived.
   recheck(): Promise<Bake[]> { return this.#inTurn(async () => this.#learn(await this.#sound.check(this.id, this.data))) }
+  // Waits for the edits that were asked for before.
+  settled(): Promise<void> { return this.#inTurn(async () => {}) }
   #learn(bakes: Bake[]): Bake[] {
     const changed = JSON.stringify(bakes) !== JSON.stringify(this.bakes ?? [])
     this.bakes = bakes

@@ -16,7 +16,7 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S plugin-host -B build -A x64 -DOFFSCREEN_TEST_PLUGINS=ON
+      - run: cmake -S plugin-host -B build -A x64 -DOFFSCREEN_TEST_PLUGINS=ON "-DOFFSCREEN_VERSION=$(git log -1 --format=%cs) $(git rev-parse --short HEAD)"
       - run: cmake --build build --config Release --parallel
       - run: ./build/tests/Release/host_tests.exe "$pwd/build/plugins"
         timeout-minutes: 3

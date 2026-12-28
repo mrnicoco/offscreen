@@ -80,6 +80,7 @@ class Host {
   void sayProgress();
   std::string summary() const;                    // how many plugins there are
   void tell(const std::string& s);
+  std::string called(const std::string& name) const;  // the layer and its plugins, for the log
 
   std::string folder_;
   std::function<void(const std::string&)> status_;

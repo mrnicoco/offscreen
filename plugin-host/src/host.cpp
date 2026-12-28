@@ -3,6 +3,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include "log.h"
 #include "sha256.h"
 
 namespace offscreen {
@@ -63,6 +64,7 @@ struct Host::Layer {
   fs::path draft;                                 // where it goes
   std::fstream file;
   int64_t baked = 0;                              // how much is there, from the start
+  Clock::time_point began {};                     // to load
   Clock::time_point told {};                      // when its progress was last sent
   bool baking = false;                            // the process works for the bake, and not for a wish
   std::set<size_t> windows;
@@ -86,6 +88,7 @@ Host::Host(std::string folder, std::function<void(const std::string&)> status, s
   std::error_code e;
   for (auto& f : fs::directory_iterator(pathFrom(folder_ + "/cache"), e))  // the server keeps the originals
     if (f.path().extension() == ".part" || f.path().extension() == ".new" || f.last_write_time(e) < fs::file_time_type::clock::now() - std::chrono::hours(24 * 60)) fs::remove(f.path(), e);
+  log("Offscreen Plugins starts, version " OFFSCREEN_VERSION);
   wanted_ = settings_.server;
   small_ = std::make_unique<Carrier>(), large_ = std::make_unique<Carrier>();
   thinker_ = std::thread([this] { think(); });
@@ -102,7 +105,7 @@ Host::~Host() {
 
 void Host::tell(const std::string& s) {
   { std::lock_guard guard(lock_); if (s == said_) return; said_ = s; }
-  status_(s);
+  log(s), status_(s);
 }
 
 void Host::connect(const std::string& server) {
@@ -120,11 +123,13 @@ void Host::look() {
       library_.scan(stop_, [this](const Progress& p) {
         { std::lock_guard guard(lock_); progress_ = p; }
         sayProgress();
+        if (!p.name.empty()) log("Checking plugin " + std::to_string(p.done + 1) + " of " + std::to_string(p.of) + ": " + p.name);
         if (!p.name.empty()) searching_("Checking plugin " + std::to_string(p.done + 1) + " of " + std::to_string(p.of) + ": " + p.name, double(p.done) / double(p.of));
       }, [this] { sayPlugins("plugins"); });
       if (stop_) return;
       { std::lock_guard guard(lock_); progress_ = {}; }
-      looked_ = true, sayPlugins("ready"), searching_(summary(), 1);
+      looked_ = true, sayPlugins("ready"), searching_(summary(), 1), log(summary());
+      for (auto& p : library_.list()) if (p.contains("problem")) log("Not used: " + p.value("name", "") + ", because " + p.value("problem", ""));
     }
     std::unique_lock guard(lock_);
     news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || again_; });
@@ -209,7 +214,7 @@ void Host::think() {
       if (!tasks_.empty()) task = std::move(tasks_.front()), tasks_.pop_front();
     }
     try { if (task) task(); }
-    catch (const std::exception& e) { say({ { "type", "problem" }, { "message", e.what() } }); }
+    catch (const std::exception& e) { log(std::string("Problem: ") + e.what()), say({ { "type", "problem" }, { "message", e.what() } }); }
     auto now = Clock::now();
     for (auto& [name, l] : layers_) {
       pump(name, *l);
@@ -263,14 +268,17 @@ void Host::obey(const Json& j) {
     if (key == l.key && j.at("project") == l.project && !j.value("again", false)) return;  // it is known, and whatever runs for it goes on
     l.key = key;
     l.project = j.at("project"), l.job = j.at("job"), ++l.id;
-    l.wishes.clear(), l.given = l.loaded = l.stale = l.busy = false, l.files.clear(), l.bake.clear(), l.file.close(), l.baked = 0;
+    std::erase_if(l.wishes, [](auto& w) { return w.from >= 0; });  // a window that is still on its way opens anyway
+    l.given = l.loaded = l.stale = l.busy = false, l.files.clear(), l.bake.clear(), l.file.close(), l.baked = 0;
     for (auto& p : l.job.at("chain")) if (auto f = p.value("state", ""); !f.empty()) l.files.push_back(f);
     if (auto f = l.job.value("input", ""); !f.empty()) l.files.push_back(f);
+    log("New job for " + called(name) + ", with " + std::to_string(l.job.value("notes", Json::array()).size()) + " notes");
   } else if (l.job.is_null()) throw Error("there is no job for this layer yet");
   else if (what == "render") {
     l.wishes.push_back({ j.value("ref", Json()), std::max<int64_t>(0, j.at("from")), j.at("to") });
   } else if (what == "bake") {
     if (l.stale) return;                          // the server hears of the change, and sends another job
+    if (l.bake != l.key) log("Asked to record " + called(name));
     if (fs::exists(pathFrom(bakePath(l.key)))) return deliver(name, l.project, l.key);
     if (l.bake == l.key) return;
     l.bakeAt = Clock::now() + std::chrono::milliseconds(int64_t(1000 * std::clamp(j.value("after", 0.0), 0.0, 60.0)));
@@ -280,6 +288,7 @@ void Host::obey(const Json& j) {
     l.file << wavHead(0);
   } else if (what == "window") {
     auto index = j.at("index").get<size_t>();
+    log(std::string("Asked to ") + (j.value("open", true) ? "open" : "close") + " the window of plugin " + std::to_string(index + 1) + " in " + called(name));
     if (!l.child || !l.loaded) l.wishes.push_back({ {}, -1, int64_t(index) });  // opens once the plugin is there
     else l.child->write(packed({ { { "do", "window" }, { "id", l.id }, { "index", index }, { "open", j.value("open", true) } }, {} }));
   }
@@ -312,7 +321,7 @@ void Host::deliver(const std::string& name, const std::string& project, const st
     catch (const std::exception& e) { why = e.what(); }
     post([this, name, project, key, why] {
       going_.erase(project + "/" + key);
-      if (why.empty()) say({ { "type", "baked" }, { "layer", name }, { "project", project }, { "key", key } });
+      if (why.empty()) log("Recorded and sent " + called(name)), say({ { "type", "baked" }, { "layer", name }, { "project", project }, { "key", key } });
       else problem(name, why);
     });
   });
@@ -355,13 +364,14 @@ void Host::prepare(const std::string& name, Layer& l) {
     l.child = startChild({ "worker" });
     if (!l.child) throw Error("could not start a process for the plugins");
     l.life = ++lives_;
+    log("Starting a process for " + called(name));
     l.reader = std::thread([this, name, life = l.life, child = l.child.get()] {
       for (Message m; receive(*child, m); m = {}) post([this, name, life, m = std::move(m)]() mutable { answered(name, life, std::move(m)); });
       post([this, name, life] { ended(name, life); });
     });
   }
   l.child->write(packed({ { { "do", "job" }, { "id", l.id }, { "layer", name }, { "job", l.job }, { "paths", paths }, { "states", states }, { "input", file(l.job, "input") } }, {} }));
-  l.given = true, l.since = Clock::now();
+  l.given = true, l.since = l.began = Clock::now();
 }
 
 // Asks for one second at a time: first what somebody waits to hear, and only while the line keeps up, then the bake.
@@ -407,10 +417,14 @@ void Host::answered(const std::string& name, int life, Message m) {
   if (type == "window") {
     auto index = j.at("index").get<size_t>();
     if (j.at("open")) l.windows.insert(index); else l.windows.erase(index);
+    log(std::string(j["open"] ? "Opened" : "Closed") + " the window of plugin " + std::to_string(index + 1) + " in " + called(name));
     return say({ { "type", "window" }, { "layer", name }, { "index", index }, { "at", l.place(index) }, { "open", j["open"] } });
   }
   if (!current) return;                           // about a job that was replaced
-  if (type == "loaded") l.loaded = true;
+  if (type == "loaded") {
+    l.loaded = true;
+    log("Loaded " + called(name) + " in " + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - l.began).count()) + " ms");
+  }
   else if (type == "problem") l.busy = false, l.bake.clear(), problem(name, j.at("message"));
   else if (type == "piece" && l.busy && l.baking) {
     auto frames = j["frames"].get<int64_t>();
@@ -443,6 +457,7 @@ void Host::answered(const std::string& name, int life, Message m) {
     l.wishes.clear(), l.busy = false, l.stale = true, l.bake.clear();
     Json news { { "type", "changed" }, { "layer", name }, { "project", l.project }, { "index", j["index"] }, { "at", l.place(j["index"]) }, { "moved", j["moved"] }, { "holding", j["holding"] } };
     if (j["holding"]) return say(news);
+    log("A change in the window of " + called(name));
     auto mark = hex(sha256(m.bytes)), path = folder_ + "/cache/" + mark + ".vstpreset";
     write(path, m.bytes);
     news["state"] = "plugins/" + mark + ".vstpreset";
@@ -471,7 +486,16 @@ void Host::drop(Layer& l) {
   l.child = nullptr, l.life = 0, l.given = l.loaded = l.busy = l.stale = false, l.wishes.clear(), l.bake.clear(), l.file.close();
 }
 
+std::string Host::called(const std::string& name) const {
+  auto it = layers_.find(name);
+  std::string out;
+  if (it != layers_.end() && it->second->job.is_object())
+    for (auto& p : it->second->job["chain"]) out += (out.empty() ? "" : " + ") + library_.nameOf(p.value("plugin", ""));
+  return out.empty() ? name : out + " (" + name + ")";
+}
+
 void Host::problem(const std::string& name, const std::string& message, bool crashed) {
+  log("Problem with " + called(name) + ": " + message);
   say({ { "type", "problem" }, { "layer", name }, { "message", message }, { "crashed", crashed } });
   if (auto it = layers_.find(name); it != layers_.end()) {
     it->second->wishes.clear(), it->second->bake.clear();

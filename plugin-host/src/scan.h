@@ -18,6 +18,7 @@ class Library {
   // {"plugin", "name", "maker", "version", "kinds": ["Instrument", "Synth"], "instrument"}, or a "problem"
   Json list() const;
   std::string pathOf(const std::string& uid) const;  // empty if it is not there
+  std::string nameOf(const std::string& uid) const;  // the class if it is not there
   Json parameters(const std::string& uid) const;
 
  private:

@@ -66,7 +66,7 @@ const start = () => {
   child = spawn(program, ['connect', url], { env: { ...process.env, OFFSCREEN_PLUGINS_DATA: folder, OFFSCREEN_PLUGINS_PATH: plugins, OFFSCREEN_PLUGINS_BROWSER: 'none' }, stdio: ['ignore', 'pipe', 'inherit'] })
   child.stdout.on('data', async d => {
     process.stdout.write(d)
-    const login = /open (\S+)/.exec(d)?.[1]
+    const login = /open (http\S+)/.exec(d)?.[1]
     if (!login) return
     const q = new URL(login).searchParams
     challenge = q.get('code_challenge')

@@ -31,6 +31,7 @@ export type State = {
   searching: boolean                        // and whether it still looks for more
   scan: Scan | null                         // how far that is
   windows: string[]                         // the plugins whose window is open there
+  opening: string[]                         // and those that still load
   moved: { [at: string]: Record<string, number> }  // what was turned in such a window, by the address of the plugin
 }
 
@@ -42,7 +43,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, plugins: [], searching: false, scan: null, windows: [], moved: {},
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
 }
 
 export class Studio {
@@ -60,6 +61,7 @@ export class Studio {
   #retry = 0
   #previews = new Map<string, { ref: number; asked: number }>()  // of layers whose recording is not there yet
   #described = new Set<string>()
+  #wishes = new Map<number, string>()  // for the windows of plugins
   #quiet: ReturnType<typeof setTimeout> | undefined
 
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
@@ -116,19 +118,19 @@ export class Studio {
         for (const b of bakes) if (b.state === 'ready') this.#dropPreview(b.path); else if (!before.has(b.key)) this.#preview(b.path)
       },
       done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
-      mistake: (message: string, ref?: number) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
+      mistake: (message: string, ref?: number) => { const at = this.#wishes.get(ref ?? 0); if (at) this.#set({ opening: this.state.opening.filter(w => w !== at) }); this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
-      computer: (computer, plugins, searching, scan) => { if (!computer) this.#described.clear(); this.#set({ computer, plugins, searching, scan, ...(computer ? {} : { windows: [], baking: {} }) }) },
+      computer: (computer, plugins, searching, scan) => { if (!computer) this.#described.clear(); this.#set({ computer, plugins, searching, scan, ...(computer ? {} : { windows: [], opening: [], baking: {} }) }) },
       scanning: scan => this.#set({ scan, searching: true }),
       described: (plugin, from, parameters) => {
         this.#parameters = { ...this.#parameters, [plugin.toUpperCase()]: [...(this.#parameters[plugin.toUpperCase()] ?? []).slice(0, from), ...parameters] }
         if (this.state.catalogue) this.#set({ catalogue: { ...this.state.catalogue, parameters: this.#parameters } })
       },
-      window: (at, open) => this.#set({ windows: [...this.state.windows.filter(w => w !== at), ...(open ? [at] : [])] }),
+      window: (at, open) => this.#set({ opening: this.state.opening.filter(w => w !== at), windows: [...this.state.windows.filter(w => w !== at), ...(open ? [at] : [])] }),
       changed: (path, at, moved) => { this.#set({ moved: { ...this.state.moved, [at]: { ...this.state.moved[at], ...moved } } }); this.#preview(path) },
       piece: (head, sound) => { if (this.#previews.get(head.path)?.ref === head.ref) this.#player?.piece?.(head.path, head.from, head.frames, sound) },
-      trouble: message => this.tell(message.charAt(0).toUpperCase() + message.slice(1)),
+      trouble: (message, path) => { this.#set({ opening: this.state.opening.filter(w => !path || !w.startsWith(`${path}/`)) }); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       lost: () => {
         if (!mine()) return
         this.#set({ connection: 'lost' })
@@ -256,7 +258,11 @@ export class Studio {
     this.#link?.ask(++this.#ref, { do: 'describe', plugin: name })
   }
   searchPlugins() { this.#link?.ask(++this.#ref, { do: 'scan' }) }
-  openWindow(at: string, open: boolean) { this.#link?.ask(++this.#ref, { do: 'window', at, open }) }
+  openWindow(at: string, open: boolean) {
+    if (open && !this.state.opening.includes(at)) this.#set({ opening: [...this.state.opening, at] })
+    this.#wishes.set(++this.#ref, at)
+    this.#link?.ask(this.#ref, { do: 'window', at, open })
+  }
 
   // ----- looking -----
 
