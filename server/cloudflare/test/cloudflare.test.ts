@@ -57,7 +57,10 @@ test('nobody gets in without the password', async () => {
   for (const path of ['/api/projects', '/api/catalogue', '/index.html', '/files/beat/renders/a.wav']) assert.equal((await fetch(url + path)).status, 401, path)
   assert.equal((await fetch(`${url}/mcp`, { method: 'POST', body: '{}' })).status, 401)
   assert.equal((await fetch(`${url}/login`, { method: 'POST', body: new URLSearchParams({ password: 'a wrong password' }) })).status, 403)
-  assert.match(await (await ask('/')).text(), /<title>Offscreen/)
+  const page = await ask('/')
+  assert.match(await page.text(), /<title>Offscreen/)
+  assert.deepEqual([page.headers.get('x-frame-options'), page.headers.get('x-offscreen-shows')], ['DENY', null])
+  assert.equal((await json('/there/is/none.js')).status, 404)
 })
 
 test('a page and Claude edit the same project, and it is still there after a restart', async () => {
