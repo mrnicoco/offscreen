@@ -3,7 +3,7 @@ import { type Gesture, studio } from '../core/studio.ts'
 import type { Spec } from '../core/types.ts'
 import type { Found } from '../sound/address.ts'
 import { baseOf } from '../sound/evaluate.ts'
-import { format, fromKnob, tidy, toKnob } from './scale.ts'
+import { format, fromKnob, tidy, toKnob, wrap } from './scale.ts'
 
 // "Boom, Body, Compressor: Threshold −12 dB"
 export const describe = (found: Found, value: number) => {
@@ -24,7 +24,7 @@ export function turn(found: Found): Turn {
   let position = toKnob(spec, from), value = from, gesture: Gesture | undefined
   return {
     by(distance) {
-      position = Math.min(1, Math.max(0, position + distance))
+      position = spec.round ? (wrap((position + distance) * 360 - 180) + 180) / 360 : Math.min(1, Math.max(0, position + distance))
       value = tidy(fromKnob(spec, position))
       gesture ??= studio.gesture()
       gesture.update([{ op: 'set', at: found.at, value }])

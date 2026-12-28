@@ -47,7 +47,7 @@ const download = (address: string, name: string) => { const a = Object.assign(do
 
 // The finished sound and everything else that leaves Offscreen.
 export function ExportWindow({ close }: { close: () => void }) {
-  const id = useStudio(s => s.id)!, loop = useStudio(s => s.loop), name = useStudio(s => s.project!.name || s.id!), [part, setPart] = useState(false), [stems, setStems] = useState(false), [around, setAround] = useState(false), [busy, setBusy] = useState(false), [made, setMade] = useState<Made>()
+  const id = useStudio(s => s.id)!, loop = useStudio(s => s.loop), name = useStudio(s => s.project!.name || s.id!), [part, setPart] = useState(false), [stems, setStems] = useState(false), [around, setAround] = useState(() => studio.state.headphones), [busy, setBusy] = useState(false), [made, setMade] = useState<Made>()
   const render = async () => {
     setBusy(true); setMade(undefined)
     try {

@@ -24,7 +24,7 @@ const filler = new Set(['the', 'of', 'in', 'on', 'to', 'a', 'an', 'with', 'by', 
 
 // Other words that people use for a setting.
 const also: Record<string, string> = {
-  level_db: 'volume loudness gain fader', pan: 'pan left right balance', cutoff_hz: 'filter brightness tone', hz: 'pitch tuning', decay_s: 'length tail', gain_db: 'volume', wet: 'amount', mix: 'wet dry amount',
+  level_db: 'volume loudness gain fader', pan: 'pan left right balance', cutoff_hz: 'filter brightness tone', hz: 'pitch tuning', decay_s: 'length tail', gain_db: 'volume', wet: 'amount', mix: 'wet dry amount', azimuth_deg: 'azimuth angle around left right behind surround spatial', elevation_deg: 'elevation above below up', distance_m: 'far near close', width_deg: 'spread',
   threshold_db: 'squash', attack_ms: 'fast slow', release_ms: 'fast slow', drive_db: 'distortion', equaliser: 'eq', compressor: 'dynamics', reverb: 'room space hall', delay: 'echo', saturation: 'distortion warm',
 }
 
@@ -34,8 +34,10 @@ export function places(project: Project, catalogue: Catalogue): Place[] {
   const add = (at: string, where: string[]) => {
     const found = resolve(project, catalogue, at)
     if (!found) return
-    for (const s of settingsOf(catalogue, found)) {
-      const setting = resolve(project, catalogue, s.at)!
+    const around = found.kind === 'layer' ? Object.keys(catalogue.place ?? {}).map(name => ({ name, at: `${at}/${name}` })) : []
+    for (const s of [...settingsOf(catalogue, found), ...around]) {
+      const setting = resolve(project, catalogue, s.at)
+      if (!setting) continue  // a layer inside a track has no place
       out.push({ found: setting, name: title(s.name), key: s.name, spec: setting.spec!, where: where.join(', '), layer: setting.layer })
       if (isObj(setting.value)) for (const m of objects(setting.value.modulators)) add(`${s.at}/${idOf(m)}`, [...where, title(s.name), title(idOf(m))])
     }

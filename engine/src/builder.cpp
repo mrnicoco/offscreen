@@ -815,7 +815,7 @@ void build(Engine& engine, const Json& project, const std::string& folder, const
 Json Engine::catalogue() {
   auto list = [](Part& p) {
     Json out = Json::object();
-    p.visit([&](const char* name, Setting&, Spec s) { out[name] = { { "initial", s.initial }, { "low", s.low }, { "high", s.high }, { "unit", s.unit } }; });
+    p.visit([&](const char* name, Setting&, Spec s) { out[name] = { { "initial", s.initial }, { "low", s.low }, { "high", s.high }, { "unit", s.unit } }; if (s.round) out[name]["round"] = true; });
     return out;
   };
   Json out;

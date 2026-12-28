@@ -1,0 +1,61 @@
+/* The places of the sounds. */
+.mix-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.film-strip { position: relative; flex: none; height: 44px; border-radius: 12px; background: var(--panel); overflow: hidden; cursor: ew-resize; touch-action: none; }
+.film-strip canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.film-strip .loop { position: absolute; top: 0; bottom: 0; background: var(--move-pale); }
+.film-strip .now, .movement .now { position: absolute; top: 0; bottom: 0; left: -1.5px; width: 3px; background: var(--ink); pointer-events: none; }
+.stage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); gap: 10px; }
+.view { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-radius: 14px; background: var(--lane); overflow: hidden; }
+.view.recording { box-shadow: inset 0 0 0 3px var(--alert); }
+.view > h2 { flex: none; display: flex; align-items: baseline; gap: 10px; padding: 10px 14px 0; font-size: 14px; white-space: nowrap; }
+.view > h2 span { font-size: 13px; font-weight: 400; }
+.room { position: relative; flex: 1; min-height: 0; }
+.room > svg { position: absolute; inset: 0; display: block; touch-action: none; }
+.room .film { position: absolute; border-radius: 3px; background: #0b0c0d; }
+.ground text { fill: var(--soft); font-size: 12px; }
+.ground .floor { fill: var(--panel); }
+.ground .wedge { fill: var(--tint); }
+.ground .ring { fill: none; stroke: var(--line); }
+.ground .ring[data-main] { stroke-width: 2; }
+.ground .screen { fill: none; stroke: var(--ink); stroke-width: 7; stroke-linecap: round; }
+.ground .frame { fill: none; stroke: var(--ink); stroke-width: 3; }
+.ground .head { fill: var(--ink); }
+.way { fill: none; stroke: var(--move-line); stroke-width: 2; stroke-dasharray: 1 5; stroke-linecap: round; pointer-events: none; }
+.puck { cursor: grab; }
+.puck:focus { outline: none; }
+.puck:focus-visible .hit { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 3 3; }
+.puck .hit { fill: transparent; }
+.puck .halo { fill: var(--c); opacity: .3; }
+.puck .ear { fill: var(--c); }
+.puck .core { fill: var(--c); stroke: var(--lane); stroke-width: 2; }
+.puck text { fill: var(--ink); font-size: 13px; font-weight: 500; paint-order: stroke; stroke: var(--lane); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+.puck[data-on] .core { fill: var(--move); stroke: var(--ink); stroke-width: 4; }
+.puck[data-on] text { font-weight: 700; }
+.puck[data-off] { opacity: .3; }
+
+.position { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: 14px; background: var(--panel); line-height: 1.45; }
+.position > * { flex: none; }
+.position h2 { font-size: 15px; }
+.position .knobs { justify-content: space-between; }
+.position .choices .button { height: 28px; padding: 0 11px; }
+.position .record { align-self: flex-start; }
+.position .record::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--alert); }
+.position .record[aria-pressed=true] { background: var(--alert); color: var(--flip); }
+.position .record[aria-pressed=true]::before { background: currentColor; }
+.position .hint { padding: 9px 12px; border-radius: 10px; background: var(--move-pale); }
+
+.dial-of-place { flex: none; width: 46px; height: 46px; border-radius: 50%; cursor: grab; touch-action: none; }
+.dial-of-place .plate { fill: var(--panel); stroke: var(--line); }
+.dial-of-place .front { fill: none; stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }
+.dial-of-place .ears { fill: var(--mid); }
+.dial-of-place .dot { fill: var(--c); }
+.dial-of-place[data-moves] .dot { fill: var(--move); stroke: var(--ink); stroke-width: 1.5; }
+
+.movement { flex: 1; min-height: 0; display: flex; gap: 6px; padding: 0 8px 8px; }
+.movement .titles { flex: none; width: 128px; display: flex; flex-direction: column; gap: 4px; }
+.movement .titles button { display: flex; flex-direction: column; justify-content: center; padding: 0 8px; text-align: left; }
+.movement .titles button:hover { background: var(--hover); }
+.movement .titles button[aria-pressed=true] { background: var(--move-pale); }
+.movement .titles b { font-weight: 600; }
+.movement .lines { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+.movement .curve-lane { flex: none; border-radius: 8px; background: var(--lane); overflow: hidden; }

@@ -2,6 +2,7 @@
 import type { Spec } from '../core/types.ts'
 import { readAs, typedAs } from './reads.ts'
 
+export const wrap = (degrees: number) => ((degrees + 180) % 360 + 360) % 360 - 180
 const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x))
 
 const quietest = -60  // a level knob starts here, and its last bit goes down to silence
@@ -39,7 +40,10 @@ const isShare = (s: Spec) => s.unit === '' && s.high <= (s.depth ? 2 : 1) && s.l
 export function format(spec: Spec, value: number): string {
   const words = spec.reads && readAs(spec.reads, spec.steps, value)
   if (words !== undefined) return words
+  if (spec.round && !spec.depth) { const a = Math.round(wrap(value)); return a === 0 ? 'Front' : Math.abs(a) === 180 ? 'Behind' : `${Math.abs(a)}° ${a > 0 ? 'left' : 'right'}` }
   switch (spec.unit) {
+    case '°': return `${number(value, 0)}°`
+    case 'm': return `${number(value, Math.abs(value) >= 10 ? 0 : 1)} m`
     case 'Hz': return Math.abs(value) >= 1000 ? `${number(value / 1000)} kHz` : `${number(value)} Hz`
     case 's': return Math.abs(value) < 1 ? `${number(value * 1000, value * 1000 >= 10 ? 0 : 1)} ms` : `${number(value)} s`
     case 'ms': return Math.abs(value) >= 1000 ? `${number(value / 1000)} s` : `${number(value)} ms`
@@ -57,6 +61,7 @@ export function format(spec: Spec, value: number): string {
 export function parse(spec: Spec, text: string): number | undefined {
   const known = spec.reads && typedAs(spec.reads, spec.steps, text)
   if (known !== undefined) return known
+  if (spec.round) { const word = { f: 0, b: 180, l: 90, r: -90 }[text.trim().charAt(0).toLowerCase()]; if (word !== undefined) return word }
   const found = /^\s*([-−+]?\d*[.,]?\d+)\s*(k?hz|k|ms|s|%|°)?/i.exec(text)
   if (!found) return undefined
   let v = Number(found[1]!.replace('−', '-').replace(',', '.'))
@@ -66,6 +71,7 @@ export function parse(spec: Spec, text: string): number | undefined {
   if (spec.unit === 'ms' && unit === 's') v *= 1000
   if (spec.unit === 'turns') v /= 360
   if (isShare(spec)) v /= 100
+  if (spec.round) return wrap(/r/i.test(text) ? -v : v)  // "30 right"
   return Number.isFinite(v) ? clamp(v, spec.low, spec.high) : undefined
 }
 
