@@ -1,13 +1,13 @@
 // Lets in one person, with one password. Browsers get a cookie. Claude's connectors get tokens through OAuth 2.1:
 // they register themselves, the person types the password on a page of this server, and the code is bound with PKCE.
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
-import { chmod, readFile, rename, writeFile } from 'node:fs/promises'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 import { promisify } from 'node:util'
+import type { Store } from './store.ts'
 
 type Client = { id: string; name: string; redirects: string[]; made: number }
 type Grant = { client: string; until: number }
-type State = { clients: Client[]; sessions: Record<string, number>; access: Record<string, Grant>; refresh: Record<string, Grant> }
+type Code = { client: string; redirect: string; challenge: string; until: number }
+type State = { codes?: Record<string, Code>; clients: Client[]; sessions: Record<string, number>; access: Record<string, Grant>; refresh: Record<string, Grant> }
 
 const hour = 3600e3, day = 24 * hour
 const digest = (secret: string) => createHash('sha256').update(secret).digest('base64url')
@@ -19,21 +19,20 @@ const escape = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`
 const claude = new Set(['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'])
 const loopback = (u: URL) => u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
 
-export async function body(req: IncomingMessage, limit: number): Promise<Buffer> {
-  const parts: Buffer[] = []
+export async function body(req: Request, limit: number): Promise<Buffer> {
+  const parts: Uint8Array[] = []
   let size = 0
-  for await (const part of req) {
+  for await (const part of req.body ?? []) {
     if ((size += part.length) > limit) throw Object.assign(new Error('the request is too large'), { status: 413 })
     parts.push(part)
   }
   return Buffer.concat(parts)
 }
 
-export function send(res: ServerResponse, status: number, content: string | object, headers: Record<string, string> = {}) {
+export function send(status: number, content: string | object, headers: Record<string, string> = {}): Response {
   const page = typeof content === 'string'
-  res.writeHead(status, { 'content-type': page ? 'text/html; charset=utf-8' : 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
-    'x-frame-options': 'DENY', 'referrer-policy': 'same-origin', ...headers })
-  res.end(page ? content : JSON.stringify(content))
+  return new Response(page ? content : JSON.stringify(content), { status, headers: { 'content-type': page ? 'text/html; charset=utf-8' : 'application/json', 'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin', ...headers } })
 }
 
 const door = (title: string, text: string, action: string, hidden: Record<string, string>, wrong: string) => `<!DOCTYPE html><html lang="en"><meta charset="utf-8">
@@ -44,19 +43,19 @@ body{font:17px/1.5 system-ui,sans-serif;max-width:24rem;margin:18vh auto;padding
 
 export class Access {
   #url: string
-  #file: string
+  #store: Store
   #password: string | undefined
   #state: State = { clients: [], sessions: {}, access: {}, refresh: {} }
-  #codes = new Map<string, { client: string; redirect: string; challenge: string; until: number }>()
   #failures = 0
   #closedUntil = 0
   #writing: Promise<unknown> = Promise.resolve()
 
   // Without a password everybody who reaches the server is let in, so main.ts only allows that on this computer.
-  constructor(url: string, file: string, password: string | undefined) { this.#url = url; this.#file = file; this.#password = password }
+  constructor(url: string, store: Store, password: string | undefined) { this.#url = url; this.#store = store; this.#password = password }
 
   async load() {
-    try { this.#state = JSON.parse(await readFile(this.#file, 'utf8')) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
+    const kept = await this.#store.loadAccess()
+    if (kept) this.#state = JSON.parse(kept)
     // A new password closes everything that the old one opened.
     if (this.#password === undefined) return
     const mark = (await slow(this.#password, 'offscreen', 32)).toString('base64url'), state = this.#state as State & { password?: string }
@@ -65,50 +64,48 @@ export class Access {
   }
 
   // Who is asking, or undefined.
-  person(req: IncomingMessage): boolean {
+  person(req: Request): boolean {
     if (this.#password === undefined) return true
-    const cookie = /(?:^|;\s*)offscreen=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1]
+    const cookie = /(?:^|;\s*)offscreen=([\w-]+)/.exec(req.headers.get('cookie') ?? '')?.[1]
     return cookie !== undefined && (this.#state.sessions[digest(cookie)] ?? 0) > Date.now()
   }
-  connector(req: IncomingMessage): { token: string; clientId: string; scopes: string[]; expiresAt: number } | undefined {
+  connector(req: Request): { token: string; clientId: string; scopes: string[]; expiresAt: number } | undefined {
     if (this.#password === undefined) return { token: 'local', clientId: 'local', scopes: [], expiresAt: Math.floor(Date.now() / 1000) + 3600 }
-    const token = /^Bearer ([\w-]+)$/i.exec(req.headers.authorization ?? '')?.[1]
+    const token = /^Bearer ([\w-]+)$/i.exec(req.headers.get('authorization') ?? '')?.[1]
     const grant = token && this.#state.access[digest(token)]
     return grant && grant.until > Date.now() ? { token, clientId: grant.client, scopes: [], expiresAt: Math.floor(grant.until / 1000) } : undefined
   }
   clientName(id: string): string { return this.#state.clients.find(c => c.id === id)?.name ?? 'Claude' }
 
-  refuse(res: ServerResponse) {
-    send(res, 401, { error: 'unauthorized' }, { 'www-authenticate': `Bearer resource_metadata="${this.#url}/.well-known/oauth-protected-resource/mcp"` })
+  refuse(): Response {
+    return send(401, { error: 'unauthorized' }, { 'www-authenticate': `Bearer resource_metadata="${this.#url}/.well-known/oauth-protected-resource/mcp"` })
   }
-  loginPage(res: ServerResponse, wrong = '') { send(res, wrong ? 403 : 200, door('Offscreen', 'Log in to your studio.', '/login', {}, wrong)) }
+  loginPage(wrong = ''): Response { return send(wrong ? 403 : 200, door('Offscreen', 'Log in to your studio.', '/login', {}, wrong)) }
 
-  // Answers the requests about access, and tells whether it did.
-  async handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  // Answers the requests about access, or gives undefined for any other.
+  async handle(req: Request, url: URL): Promise<Response | undefined> {
     const at = `${req.method} ${url.pathname}`
     if (at === 'GET /.well-known/oauth-protected-resource' || at === 'GET /.well-known/oauth-protected-resource/mcp')
-      send(res, 200, { resource: `${this.#url}/mcp`, authorization_servers: [this.#url], bearer_methods_supported: ['header'] })
-    else if (at === 'GET /.well-known/oauth-authorization-server')
-      send(res, 200, { issuer: this.#url, authorization_endpoint: `${this.#url}/oauth/authorize`, token_endpoint: `${this.#url}/oauth/token`, registration_endpoint: `${this.#url}/oauth/register`,
+      return send(200, { resource: `${this.#url}/mcp`, authorization_servers: [this.#url], bearer_methods_supported: ['header'] })
+    if (at === 'GET /.well-known/oauth-authorization-server')
+      return send(200, { issuer: this.#url, authorization_endpoint: `${this.#url}/oauth/authorize`, token_endpoint: `${this.#url}/oauth/token`, registration_endpoint: `${this.#url}/oauth/register`,
         response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'],
         authorization_response_iss_parameter_supported: true })
-    else if (at === 'POST /oauth/register') await this.#register(req, res)
-    else if (at === 'GET /oauth/authorize') this.#ask(res, url.searchParams)
-    else if (at === 'POST /oauth/authorize') await this.#allow(req, res)
-    else if (at === 'POST /oauth/token') await this.#token(req, res)
-    else if (at === 'POST /login') await this.#login(req, res)
-    else return false
-    return true
+    if (at === 'POST /oauth/register') return this.#register(req)
+    if (at === 'GET /oauth/authorize') return this.#ask(url.searchParams)
+    if (at === 'POST /oauth/authorize') return this.#allow(req)
+    if (at === 'POST /oauth/token') return this.#token(req)
+    if (at === 'POST /login') return this.#login(req)
   }
 
-  async #login(req: IncomingMessage, res: ServerResponse) {
+  async #login(req: Request): Promise<Response> {
     const form = new URLSearchParams((await body(req, 1e4)).toString())
     const wrong = await this.#wrong(form.get('password') ?? '')
-    if (wrong) return this.loginPage(res, wrong)
+    if (wrong) return this.loginPage(wrong)
     const key = fresh()
     this.#state.sessions[digest(key)] = Date.now() + 90 * day
     await this.#save()
-    send(res, 303, '', { location: '/', 'set-cookie': `offscreen=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${90 * 86400}${this.#url.startsWith('https:') ? '; Secure' : ''}` })
+    return send(303, '', { location: '/', 'set-cookie': `offscreen=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${90 * 86400}${this.#url.startsWith('https:') ? '; Secure' : ''}` })
   }
 
   // Guessing gets slower: from the fifth mistake on, everybody waits, up to a minute.
@@ -119,20 +116,20 @@ export class Access {
     return 'This is not the password.'
   }
 
-  async #register(req: IncomingMessage, res: ServerResponse) {
-    const no = (why: string) => send(res, 400, { error: 'invalid_client_metadata', error_description: why })
+  async #register(req: Request): Promise<Response> {
+    const no = (why: string) => send(400, { error: 'invalid_client_metadata', error_description: why })
     let j: { redirect_uris?: unknown; client_name?: unknown }
     try { j = JSON.parse((await body(req, 1e5)).toString()) } catch { return no('this is not JSON') }
     const redirects = j?.redirect_uris
     if (!Array.isArray(redirects) || !redirects.length || redirects.length > 10 || !redirects.every(r => typeof r === 'string' && this.#mayReturn(r)))
-      return send(res, 400, { error: 'invalid_redirect_uri', error_description: 'only Claude and programs on your own computer can connect' })
+      return send(400, { error: 'invalid_redirect_uri', error_description: 'only Claude and programs on your own computer can connect' })
     const client = { id: fresh(), name: (typeof j.client_name === 'string' ? j.client_name : 'Claude').slice(0, 60), redirects, made: Date.now() }
     const used = new Set([...Object.values(this.#state.refresh), ...Object.values(this.#state.access)].map(g => g.client))
     const waiting = this.#state.clients.filter(c => !used.has(c.id))
     const old = new Set(waiting.slice(0, Math.max(0, waiting.length - 50)))  // registering is open to all, so the list has a limit
     this.#state.clients = [...this.#state.clients.filter(c => !old.has(c)), client]
     await this.#save()
-    send(res, 201, { client_id: client.id, client_name: client.name, redirect_uris: redirects, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' })
+    return send(201, { client_id: client.id, client_name: client.name, redirect_uris: redirects, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' })
   }
   #mayReturn(uri: string): boolean { try { return claude.has(uri) || loopback(new URL(uri)) } catch { return false } }
 
@@ -150,33 +147,35 @@ export class Access {
     if (q.has('resource') && q.get('resource')!.replace(/\/$/, '') !== `${this.#url}/mcp`) return 'The request is for another server.'
     return { client, redirect }
   }
-  #ask(res: ServerResponse, q: URLSearchParams, wrong = '') {
+  #ask(q: URLSearchParams, wrong = ''): Response {
     const r = this.#request(q)
-    if (typeof r === 'string') return send(res, 400, { error: 'invalid_request', error_description: r })
+    if (typeof r === 'string') return send(400, { error: 'invalid_request', error_description: r })
     const host = new URL(r.redirect).hostname, mine = host === 'localhost' || host.startsWith('127.') || host === '[::1]'
     const keep = Object.fromEntries(['client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'state', 'resource'].flatMap(k => (q.has(k) ? [[k, q.get(k)!]] : [])))
-    send(res, wrong ? 403 : 200, door('Connect to Offscreen', `"${r.client.name}" wants to read and change your projects. It will return to ${mine ? 'a program on this computer. Only continue if you have just started it yourself' : host}.`, '/oauth/authorize', keep, wrong))
+    return send(wrong ? 403 : 200, door('Connect to Offscreen', `"${r.client.name}" wants to read and change your projects. It will return to ${mine ? 'a program on this computer. Only continue if you have just started it yourself' : host}.`, '/oauth/authorize', keep, wrong))
   }
-  async #allow(req: IncomingMessage, res: ServerResponse) {
+  async #allow(req: Request): Promise<Response> {
     const form = new URLSearchParams((await body(req, 1e5)).toString()), r = this.#request(form)
-    if (typeof r === 'string') return send(res, 400, { error: 'invalid_request', error_description: r })
+    if (typeof r === 'string') return send(400, { error: 'invalid_request', error_description: r })
     const wrong = await this.#wrong(form.get('password') ?? '')
-    if (wrong) return this.#ask(res, form, wrong)
+    if (wrong) return this.#ask(form, wrong)
     const code = fresh(), back = new URL(r.redirect)
-    for (const [c, x] of this.#codes) if (x.until < Date.now()) this.#codes.delete(c)
-    this.#codes.set(digest(code), { client: r.client.id, redirect: r.redirect, challenge: form.get('code_challenge')!, until: Date.now() + 60e3 })
+    const codes = (this.#state.codes ??= {})
+    codes[digest(code)] = { client: r.client.id, redirect: r.redirect, challenge: form.get('code_challenge')!, until: Date.now() + 60e3 }
+    await this.#save()
     back.searchParams.set('code', code)
     if (form.has('state')) back.searchParams.set('state', form.get('state')!)
     back.searchParams.set('iss', this.#url)
-    send(res, 303, '', { location: back.href })
+    return send(303, '', { location: back.href })
   }
 
-  async #token(req: IncomingMessage, res: ServerResponse) {
+  async #token(req: Request): Promise<Response> {
     const form = new URLSearchParams((await body(req, 1e5)).toString()), client = form.get('client_id') ?? ''
-    const no = (error: string) => send(res, 400, { error })
+    const no = (error: string) => send(400, { error })
     if (form.get('grant_type') === 'authorization_code') {
-      const key = digest(form.get('code') ?? ''), code = this.#codes.get(key)
-      this.#codes.delete(key)  // a code works once, right or wrong
+      const key = digest(form.get('code') ?? ''), code = this.#state.codes?.[key]
+      if (code) delete this.#state.codes![key]  // a code works once, right or wrong
+      if (code) await this.#save()
       if (!code || code.until < Date.now() || code.client !== client || code.redirect !== form.get('redirect_uri') || digest(form.get('code_verifier') ?? '') !== code.challenge) return no('invalid_grant')
     } else if (form.get('grant_type') === 'refresh_token') {
       const key = digest(form.get('refresh_token') ?? ''), grant = this.#state.refresh[key]
@@ -187,18 +186,14 @@ export class Access {
     this.#state.access[digest(access)] = { client, until: Date.now() + hour }
     this.#state.refresh[digest(refresh)] = { client, until: Date.now() + 60 * day }
     await this.#save()
-    send(res, 200, { access_token: access, token_type: 'Bearer', expires_in: 3600, refresh_token: refresh })
+    return send(200, { access_token: access, token_type: 'Bearer', expires_in: 3600, refresh_token: refresh })
   }
 
   #save(): Promise<unknown> {
     const now = Date.now(), s = this.#state
     for (const [k, until] of Object.entries(s.sessions)) if (until < now) delete s.sessions[k]
-    for (const list of [s.access, s.refresh]) for (const [k, g] of Object.entries(list)) if (g.until < now) delete list[k]
+    for (const list of [s.access, s.refresh, s.codes ?? {}]) for (const [k, g] of Object.entries(list)) if (g.until < now) delete list[k]
     const text = JSON.stringify(s)
-    return (this.#writing = this.#writing.catch(() => {}).then(async () => {
-      await writeFile(`${this.#file}.new`, text, { mode: 0o600 })
-      await chmod(`${this.#file}.new`, 0o600)
-      await rename(`${this.#file}.new`, this.#file)
-    }))
+    return (this.#writing = this.#writing.catch(() => {}).then(() => this.#store.saveAccess(text)))
   }
 }
