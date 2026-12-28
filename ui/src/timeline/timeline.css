@@ -22,6 +22,7 @@
 .timeline .range.on span { background: var(--move-bright); }
 .timeline .range span:first-child { left: 0; border-radius: 4px 0 0 4px; }
 .timeline .range span:last-child { right: 0; border-radius: 0 4px 4px 0; }
+.timeline .hint { position: sticky; left: 240px; padding-left: 8px; line-height: 21px; color: var(--soft); pointer-events: none; }
 .timeline .times { position: absolute; left: 0; right: 0; top: 21px; bottom: 0; overflow: clip; }
 .timeline .scene { position: absolute; top: 3px; height: 17px; padding-left: 5px; border-left: 2px solid var(--ink); font-weight: 500; }
 .timeline .cue { position: absolute; top: 20px; width: 11px; height: 11px; margin-left: -5px; rotate: 45deg; border-radius: 2px; background: var(--ink); z-index: 1; }
@@ -50,6 +51,8 @@
 .mini.solo[aria-pressed=true] { background: #ffd34d; color: var(--ink); }
 .timeline .row.layer .mini { height: 20px; }
 
+.timeline .lane .head { align-items: center; }
+.timeline .lane .head .name { display: block; max-width: 100%; height: 26px; text-align: left; font-weight: 500; }
 .timeline .body { position: relative; flex: 1; min-width: 0; }
 .timeline .body canvas { position: absolute; top: 0; pointer-events: none; }
 .timeline .clip { position: absolute; top: 3px; bottom: 4px; border-radius: 5px; overflow: clip; cursor: grab; touch-action: none; }
@@ -57,6 +60,7 @@
 .timeline .clip .name { position: sticky; left: 238px; display: inline-block; max-width: min(100%, 420px); padding: 2px 8px 0; font-weight: 500; pointer-events: none; }
 .timeline .clip .name b { margin-left: 7px; padding: 0 4px; border-radius: 3px; background: #fff; font-weight: 600; font-size: 12px; }
 .timeline .clip .name i { margin-left: 7px; font-style: normal; font-weight: 400; color: #3c3f44; }
+.timeline .clip.roomy:hover .name, .timeline .clip.roomy.chosen .name { padding-left: 25px; }
 .timeline .edge { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
 .timeline .edge.start { left: 0; }
 .timeline .edge.end { right: 0; }
@@ -71,7 +75,7 @@
 .timeline .gain { left: 50%; bottom: 3px; width: 34px; height: 13px; margin-left: -17px; cursor: ns-resize; }
 .timeline .gain::after { content: ''; position: absolute; left: 2px; right: 2px; top: 4px; height: 5px; border-radius: 3px; background: var(--ink); box-shadow: 0 0 0 1.5px #fff; }
 .timeline .ghost { position: absolute; top: 3px; bottom: 4px; border-radius: 5px; border: 2px dashed var(--ink); background: rgb(255 255 255 / .7); padding: 1px 7px; font-weight: 500; overflow: hidden; white-space: nowrap; pointer-events: none; }
-.timeline .end { position: absolute; top: 80px; bottom: 0; right: 0; background: #d9dce0; opacity: .75; pointer-events: none; }
+.timeline .beyond { position: absolute; top: 80px; bottom: 0; right: 0; background: #d9dce0; opacity: .75; pointer-events: none; }
 
 .timeline .playhead { position: absolute; top: 80px; bottom: 0; width: 0; z-index: 4; pointer-events: none; }
 .timeline .playhead > div { position: absolute; left: -1px; top: 0; bottom: 0; width: 2px; background: var(--ink); box-shadow: 0 0 0 1px rgb(255 255 255 / .6); }

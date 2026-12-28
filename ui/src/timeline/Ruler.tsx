@@ -25,6 +25,7 @@ export function Ruler({ width }: { width: number }) {
         {loop.to > loop.from && <div data-loop="move" className={loop.on ? 'range on' : 'range'} style={{ left: loop.from * zoom, width: (loop.to - loop.from) * zoom }}>
           <span data-loop="from" /><b>{(loop.to - loop.from) * zoom > 70 ? 'Loop' : ''}</b><span data-loop="to" />
         </div>}
+        {loop.to <= loop.from && <span className="hint">Drag here to loop a part</span>}
       </div>
       <div className="times" onPointerDown={e => { if (e.button === 0) { e.preventDefault(); scrub(e) } }}>
         {scenes.map((m, i) => <span key={m.id} className="scene cut" style={{ left: m.at_seconds * zoom, width: ((scenes[i + 1]?.at_seconds ?? length) - m.at_seconds) * zoom }} onDoubleClick={() => studio.setLoop({ from: m.at_seconds, to: scenes[i + 1]?.at_seconds ?? length, on: true })}>{m.name || `Scene ${i + 1}`}</span>)}

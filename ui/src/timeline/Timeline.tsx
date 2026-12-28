@@ -158,7 +158,7 @@ export function Timeline() {
           {rows.map((r, i) => (
             <RowAndLanes key={r.at} row={r} parts={parts[r.at] ?? nothing} inside={insideOf(r, rows, parts)} lanes={share(undefined, lanesUnder(r, rows, lanes))} last={i === rows.length - 1} width={width} />
           ))}
-          <div className="end" style={{ left: head + width }} />
+          <div className="beyond" style={{ left: head + width }} />
           <Playhead />
           <Marks />
         </div>

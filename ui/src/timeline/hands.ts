@@ -104,7 +104,7 @@ export function dragHandle(e: Down, handle: Handle, part: Part) {
     cursor: handle === 'gain' ? 'ns' : 'ew',
     move(by, event, _dx, dy) {
       const ops = [...base]
-      if (handle === 'gain') for (const { part: p } of clips) ops.push(gain(p, p.gain - dy * (event.shiftKey ? 0.04 : 0.2)))
+      if (handle === 'gain') for (const { part: p } of clips) ops.push(...gain(p, p.gain - dy * (event.shiftKey ? 0.04 : 0.2)))
       else if (handle === 'in' || handle === 'out') {
         const sign = handle === 'in' ? 1 : -1
         for (const { part: p } of clips) ops.push(...fade(p, handle, (handle === 'in' ? p.fadeIn : p.fadeOut) + sign * by))
@@ -124,7 +124,7 @@ export function dragHandle(e: Down, handle: Handle, part: Part) {
 }
 export function resetHandle(handle: Handle, part: Part) {
   const { part: p, ops } = asClip(part, studio.state.project!), tempo = table.tempo
-  if (handle === 'gain' && p.gain) studio.edit(`Level of ${count([p])} back to 0 dB`, [...ops, gain(p, 0)])
+  if (handle === 'gain' && p.gain) studio.edit(`Level of ${count([p])} back to 0 dB`, [...ops, ...gain(p, 0)])
   if (handle === 'in' || handle === 'out') studio.edit(`No fade ${handle} on ${count([p])}`, [...ops, ...fade(p, handle, 0)])
   if (handle === 'end' && p.kind === 'clip' && !p.open) studio.edit(`Full length of ${count([p])}`, trimEnd({ ...p, fadeOut: 0 }, Infinity, tempo, 0))
 }
@@ -181,6 +181,8 @@ export function scrub(e: Down) {
 
 export function dragLoop(e: Down, what: 'new' | 'move' | 'from' | 'to') {
   const old = studio.state.loop, at = secondsAt(e.clientX)
+  const body = what === 'move'
+  if (body && !old.on) what = 'new'  // a loop that is off does not stand in the way of a new one
   let range = { from: old.from, to: old.to }
   pullTime(e, {
     cursor: what === 'move' ? 'grab' : 'ew',
@@ -193,7 +195,7 @@ export function dragLoop(e: Down, what: 'new' | 'move' | 'from' | 'to') {
       studio.setLoop({ ...range, on: range.to > range.from }, false)
     },
     end(moved) {
-      if (!moved) { if (what !== 'new') studio.setLoop({ on: !old.on }); else studio.seek(table.tempo.frame(at)) } else studio.setLoop({ ...range, on: range.to > range.from })
+      if (!moved) { if (what !== 'new' || body) studio.setLoop({ on: !old.on }); else studio.seek(table.tempo.frame(at)) } else studio.setLoop({ ...range, on: range.to > range.from })
     },
     cancel: () => studio.setLoop(old),
   })

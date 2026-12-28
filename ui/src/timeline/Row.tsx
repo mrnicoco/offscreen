@@ -66,16 +66,16 @@ export const RowBody = memo(function RowBody({ row, parts, inside }: { row: Row;
 })
 
 const PartBox = memo(function PartBox({ part: p, zoom, chosen }: { part: Part; zoom: number; chosen: boolean }) {
-  const width = Math.max(3, (p.end - p.start) * zoom - 1), roomy = width > 40
+  const width = Math.max(3, (p.end - p.start) * zoom - 1), roomy = width > 64
   const times = useStudio(s => (p.pattern ? uses(s.project!, p.pattern.id).length : 1))
   return (
-    <div className={chosen ? 'clip chosen' : 'clip'} data-part={p.at} style={{ left: p.start * zoom, width }} role="button" aria-pressed={chosen} aria-label={p.name || 'Layer'} title={p.name}>
-      <span className="name cut">{p.name}{times > 1 && width > 70 && <b title="This pattern is used in several places, and an edit changes all of them">{times}×</b>}{p.gain !== 0 && width > 90 && <i>{p.gain > 0 ? '+' : '−'}{Math.abs(p.gain).toFixed(1)} dB</i>}</span>
+    <div className={`clip${chosen ? ' chosen' : ''}${roomy ? ' roomy' : ''}`} data-part={p.at} style={{ left: p.start * zoom, width }} role="button" aria-pressed={chosen} aria-label={p.name || 'Layer'} title={p.name}>
+      <span className="name cut">{width > 26 && p.name}{times > 1 && width > 70 && <b title="This pattern is used in several places, and an edit changes all of them">{times}×</b>}{p.gain !== 0 && width > 90 && <i>{p.gain > 0 ? '+' : '−'}{Math.abs(p.gain).toFixed(1)} dB</i>}</span>
       {width > 16 && <><span className="edge start" data-handle="start" title="Drag to trim" /><span className="edge end" data-handle="end" title={p.kind === 'placement' ? 'Drag to repeat or to trim' : 'Drag to trim'} /></>}
       {roomy && p.name !== '' && <>
         <span className="dot in" data-handle="in" title="Fade in" style={{ left: Math.min(width - 14, p.fadeIn * zoom + 7) }} />
         <span className="dot out" data-handle="out" title="Fade out" style={{ right: Math.min(width - 14, p.fadeOut * zoom + 7) }} />
-        <span className="gain" data-handle="gain" title={`Level ${p.gain.toFixed(1)} dB. Drag up or down.`} />
+        {width > 110 && <span className="gain" data-handle="gain" title={`Level ${p.gain.toFixed(1)} dB. Drag up or down.`} />}
       </>}
     </div>
   )

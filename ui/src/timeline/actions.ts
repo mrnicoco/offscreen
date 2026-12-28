@@ -27,7 +27,7 @@ export function deleteParts(parts = selectedParts()) {
 }
 export function muteParts(parts = selectedParts()) {
   const on = parts.some(p => !p.mute)
-  if (parts.length) studio.select({ items: each(parts, `${on ? 'Muted' : 'Unmuted'} ${count(parts)}`, p => [mute(p, on)]).map(p => p.at) })
+  if (parts.length) studio.select({ items: each(parts, `${on ? 'Muted' : 'Unmuted'} ${count(parts)}`, p => mute(p, on)).map(p => p.at) })
 }
 // Puts copies of clips so that the first begins at `start`.
 function paste(parts: Part[], start: number, label: string) {

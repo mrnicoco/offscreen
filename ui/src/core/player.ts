@@ -19,6 +19,7 @@ export interface Player {
   now(): number                          // the moment of the film that is heard
   peak(at: string): number               // in dB, of what is heard now
   reduction(at: string): number          // in dB, by how much a compressor or limiter holds back now
+  baked?(): void                         // a plugin layer has a new recording
   close(): void
 }
 export type PlayerEvents = { mistake(message: string): void; playing(on: boolean): void }

@@ -15,7 +15,10 @@ export const listProjects = () => get<Listed[]>('/api/projects')
 export const readCatalogue = () => get<Catalogue>('/api/catalogue')
 export const createProject = (id: string, project: Project) => get<{ id: string }>('/api/projects', { method: 'POST', body: JSON.stringify({ id, project }) })
 
+// The recording of a layer that plays a plugin of another computer.
+export type Bake = { path: string; key: string; state: 'ready' | 'old' | 'missing' }
 export type LinkEvents = PlayerEvents & {
+  bakes(bakes: Bake[]): void
   player(player: Player): void          // comes first, and again after a lost connection
   project(project: Project, edits: Edit[]): void
   edit(edit: Edit): void
@@ -50,6 +53,7 @@ export function connect(id: string, events: LinkEvents): Link {
     switch (m.type) {
       case 'project': return events.project(m.project, m.edits)
       case 'edit': return events.edit(m.edit)
+      case 'bakes': return events.bakes(m.bakes)
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
       default: return stream?.hear(m)

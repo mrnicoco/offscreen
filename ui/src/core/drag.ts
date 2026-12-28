@@ -69,8 +69,9 @@ export function startDrag(down: Parameters<typeof pull>[0], what: Carried, { lab
     },
     end(moved, e) {
       const target = moved ? under(e, what)?.[1] : undefined
+      target?.drop(what, e)
       end()
-      if (target) target.drop(what, e); else if (!moved) click?.()
+      if (!moved) click?.()
     },
     cancel: end,
   })
