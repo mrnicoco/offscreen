@@ -2,7 +2,7 @@
 // and each slice is a new request, because a request may only calculate for 30 seconds.
 import { DurableObject } from 'cloudflare:workers'
 import { Mistake, type Obj } from '../src/address.ts'
-import { inLibrary, wavHead, wavLength } from '../src/files.ts'
+import { inLibrary, wavHead, wavLength, write24 } from '../src/files.ts'
 import { Ear, type Heard, type Listening, type Note } from '../src/hearing.ts'
 import { type Measure, Meter, Sections } from '../src/loudness.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
@@ -49,11 +49,8 @@ export class Renderer extends DurableObject<Env> {
     out.set(now.rest)
     for (let done = 0, at = now.rest.length; done < frames;) {
       const { sound } = now.engine.sound({ do: 'render', frames: Math.min(4800, frames - done) })
-      for (let i = 0; i < sound.length; ++i) {
-        const v = Math.round(Math.max(-1, Math.min(8388607 / 8388608, sound[i])) * 8388608)
-        out[at++] = v; out[at++] = v >> 8; out[at++] = v >> 16
-        if (i & 1) { now.meter.add(sound[i - 1], sound[i]); now.ear?.add(sound[i - 1], sound[i]); now.sections?.add(sound[i - 1], sound[i]) }
-      }
+      at = write24(sound, out, at)
+      for (let i = 1; i < sound.length; i += 2) { now.meter.add(sound[i - 1], sound[i]); now.ear?.add(sound[i - 1], sound[i]); now.sections?.add(sound[i - 1], sound[i]) }
       done += sound.length / 2
     }
     now.left -= frames

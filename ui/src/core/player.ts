@@ -1,5 +1,6 @@
 // What plays the project. The rest of the interface only knows `Player`, so the sound can come from the server
 // (streamed.ts) or be calculated in this browser, and either can be exchanged for the other.
+import type { Measure } from '../../../server/src/loudness.ts'
 import type { Op, Project } from './types.ts'
 
 export type Range = { from: number; to: number }
@@ -24,6 +25,8 @@ export interface Player {
   // What the studio PC plays right now is heard instead of the recording, from a sample of the layer, until `dropPieces`.
   piece?(layer: string, from: number, frames: number, sound?: Float32Array): void
   dropPieces?(layer: string): void
+  // Writes the sound as a file on this computer. Only where the sound is calculated here.
+  write?(part: { from?: number; to?: number; headphones?: boolean }, told: (done: number) => void): Promise<{ file: Blob; measured: Measure }>
   close(): void
 }
 export type PlayerEvents = { mistake(message: string): void; playing(on: boolean): void }

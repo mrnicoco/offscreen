@@ -182,3 +182,16 @@ test('a sampler only fetches the recordings that its notes play', async () => {
   await wait(400)
   assert.match((await run(w => w.log.splice(0))).join(), /a1.wav/)  // which the server doesn't have
 })
+
+test('a part of the film is written as a file here', async () => {
+  const instrument = { offscreen: 1, length_seconds: 4, tracks: [{ id: 'keys', source: { type: 'sampler', notes: [{ beat: 0, pitch: 'A3', beats: 4 }], groups: [{ id: 'all', zones: [{ id: 'a3', file: 'library/test/a3.wav', root: 'A3' }] }] } }] }
+  await run((w, p) => w.player.load(p), instrument)
+  const { size, head, peak, told } = await run(async w => {
+    const told: number[] = [], { file, measured } = await w.player.write({ from: 0.5, to: 1.5 }, n => told.push(n)), bytes = new Uint8Array(await file.arrayBuffer())
+    return { size: file.size, head: String.fromCharCode(...bytes.slice(0, 4)), peak: measured.peak, told }
+  })
+  assert.deepEqual([size, head, told.at(-1)], [44 + 48000 * 6, 'RIFF', 1])
+  assert.ok(peak > -20 && peak < -6, `${peak}`)
+  assert.match(await run(w => w.player.write({ from: 2, to: 1 }).catch(e => e.message)), /nothing to write/)
+  await run((w, p) => w.player.load(p), project)
+})

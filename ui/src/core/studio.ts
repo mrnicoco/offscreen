@@ -237,6 +237,7 @@ export class Studio {
   peak(at: string) { return this.#player?.peak(at) ?? -Infinity }
   reduction(at: string) { return this.#player?.reduction(at) ?? 0 }
   waveform(at: string): Promise<Waveform> { return this.#player?.waveform(at) ?? Promise.reject(new Error('no project is open')) }
+  get writer() { const p = this.#player; return p?.write?.bind(p) }
   strike(at: string, pitch: number, velocity = 0.8, seconds = 2) { return this.#player?.strike(at, pitch, velocity, seconds) ?? (() => {}) }
   // While a hand still pulls on the loop, only its picture changes.
   setLoop(loop: Partial<Range & { on: boolean }>, heard = true) {

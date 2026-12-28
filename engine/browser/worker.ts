@@ -1,8 +1,9 @@
 // The engine in the background of a web page. The player starts it twice: one plays the project, and one calculates single
 // sounds and waveforms, so that these never hold up the playback.
 import type { Obj } from '../../server/src/address.ts'
-import { inLibrary, soundsOf } from '../../server/src/files.ts'
+import { inLibrary, soundsOf, wavHead, write24 } from '../../server/src/files.ts'
 import { glides } from '../../server/src/heard.ts'
+import { type Measure, Meter } from '../../server/src/loudness.ts'
 import { Engine, EngineMistake } from '../wasm/engine.ts'
 
 export type Order =
@@ -14,7 +15,8 @@ export type Order =
   | { do: 'loop'; from: number; to: number }
   | { do: 'sound'; ref: number; at: string; pitch: number; velocity: number; seconds: number }
   | { do: 'waveform'; ref: number; at: string }
-export type Answer = { ref?: number; mistake?: string; sound?: Float32Array; waveform?: { rate: number; peaks: number[] } }
+  | { do: 'write'; files: string; project: Obj; from: number; to: number; headphones: boolean }  // for a worker that does nothing else
+export type Answer = { ref?: number; mistake?: string; sound?: Float32Array; waveform?: { rate: number; peaks: number[] }; written?: number; file?: Blob; measured?: Measure }
 export type Piece = { jump: number; sound: Float32Array; from: number; peaks: Record<string, number>; reductions: Record<string, number>; last: boolean }
 
 const rate = 48000, pieceFrames = 2400, ahead = 0.4 * rate  // an edit is heard after about `ahead`
@@ -150,6 +152,24 @@ async function work() {
   setTimeout(() => { working = false; work() })
 }
 
+// Calculates a part of the film as a WAV file, as fast as this computer can.
+async function write({ files: at, project, from, to, headphones }: Extract<Order, { do: 'write' }>) {
+  files = at; engine = await Engine.start()
+  await fetchFiles(project)
+  await bring({ project, folder })
+  const start = Math.round(from * 3000) / 3000, frames = Math.round((to - start) * rate), meter = new Meter(), parts: Uint8Array<ArrayBuffer>[] = [new Uint8Array(wavHead(frames))]
+  if (frames <= 0) throw new EngineMistake('there is nothing to write between these times')
+  engine!.ask({ do: 'load', project, folder, seconds: start, listen: headphones ? 'headphones' : 'stereo' })
+  for (let done = 0; done < frames;) {
+    const { sound } = engine!.sound({ do: 'render', frames: Math.min(rate, frames - done) }), part = new Uint8Array(sound.length * 3)
+    write24(sound, part, 0)
+    for (let i = 1; i < sound.length; i += 2) meter.add(sound[i - 1]!, sound[i]!)
+    parts.push(part); done += sound.length / 2
+    say({ written: done / frames })
+  }
+  say({ file: new Blob(parts, { type: 'audio/wav' }), measured: meter.result() })
+}
+
 onmessage = async ({ data }: MessageEvent<Order>) => {
   try {
     switch (data.do) {
@@ -174,6 +194,7 @@ onmessage = async ({ data }: MessageEvent<Order>) => {
         loop = { from: Math.round(data.from * 3000) / 3000, to: Math.round(data.to * 3000) / 3000 }  // the engine counts in steps of 16 samples
         if (loaded) engine!.ask({ do: 'loop', ...loop })
         return
+      case 'write': return await write(data)
       default: jobs.push(data); return work()
     }
   } catch (e) { say({ mistake: explain(e) }) }

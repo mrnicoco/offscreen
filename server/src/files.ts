@@ -41,8 +41,14 @@ export function jobAt(bakes: Bake[] | undefined, path: string): Bake {
 }
 
 export function wavHead(frames: number, float = false): Uint8Array {  // 48 kHz stereo, in 24 bits or 32-bit float
-  const b = Buffer.alloc(44), bytes = float ? 8 : 6, size = frames * bytes
-  b.write('RIFF', 0); b.writeUInt32LE(36 + size, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(float ? 3 : 1, 20); b.writeUInt16LE(2, 22)
-  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * bytes, 28); b.writeUInt16LE(bytes, 32); b.writeUInt16LE(bytes * 4, 34); b.write('data', 36); b.writeUInt32LE(size, 40)
-  return b
+  const out = new Uint8Array(44), b = new DataView(out.buffer), bytes = float ? 8 : 6, size = frames * bytes
+  for (const [at, text] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']] as const) out.set(new TextEncoder().encode(text), at)
+  b.setUint32(4, 36 + size, true); b.setUint32(16, 16, true); b.setUint16(20, float ? 3 : 1, true); b.setUint16(22, 2, true)
+  b.setUint32(24, 48000, true); b.setUint32(28, 48000 * bytes, true); b.setUint16(32, bytes, true); b.setUint16(34, bytes * 4, true); b.setUint32(40, size, true)
+  return out
+}
+// Puts 32-bit samples into a file of 24 bits, from the byte `at` on, and returns where the next one goes.
+export function write24(sound: Float32Array, out: Uint8Array, at: number): number {
+  for (const x of sound) { const v = Math.round(Math.max(-1, Math.min(8388607 / 8388608, x)) * 8388608); out[at++] = v; out[at++] = v >> 8; out[at++] = v >> 16 }
+  return at
 }
