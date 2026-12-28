@@ -245,7 +245,8 @@ void playing() {
   std::printf("%u packets, and %u gaps\n", page.packets + other.packets, page.gaps + other.gaps);
   w.say({ { "do", "live" }, { "line", "second" } });
   CHECK(other.until([&] { return other.ended; }));
-  CHECK(turn(true) && turn(false));               // the second page played, and nobody does now
+  // The end of the first line is told before or after the answer to the second. Then the second page played, and nobody does now.
+  CHECK(turn(true) || turn(true)), CHECK(turn(false));
   w.say({ { "do", "render" }, { "id", 2 }, { "from", 48000 }, { "to", 57600 } });
   float x = 0;
   if (auto m = w.next("piece"); m.bytes.size() > 4) std::memcpy(&x, m.bytes.data(), 4);
