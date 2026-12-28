@@ -81,6 +81,6 @@ export async function listen(socket: WebSocket, project: Project, program: strin
     }
   })
   project.on('edit', onEdit)
-  say(opening(project))
+  say(opening(project, 'server'))
   await load().catch(failed)
 }

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { Obj } from './address.ts'
+import type { Obj, Op } from './address.ts'
 import type { Disk } from './disk.ts'
 import { command, Engine } from './engine.ts'
 import { measure } from './loudness.ts'
@@ -25,14 +25,12 @@ export class Native implements Sound {
     try { return await job(work) } finally { await rm(work, { recursive: true, force: true }) }
   }
 
-  importMidi(id: string, project: Obj | undefined, name: string, midi: Uint8Array, seconds: number, ownTempo: boolean) {
+  importMidi(id: string, project: Obj, name: string, midi: Uint8Array, { seconds, ownTempo, track }: { seconds: number; ownTempo: boolean; track?: string }) {
     return this.#inWork(id, async work => {
-      const input = join(work, `${name}.mid`), before = join(work, 'before.json'), after = join(work, 'after.json')
-      await writeFile(input, midi)
-      if (project) await writeFile(before, JSON.stringify(project))
-      const into = project ? ['--into', before, '--at', String(seconds), ...(ownTempo ? ['--own-tempo'] : [])] : []
-      const remarks = (await command(this.program, ['import-midi', input, after, ...into])).split('\n').slice(1).join('\n').trim()
-      return { project: JSON.parse(await readFile(after, 'utf8')) as Obj, remarks }
+      const file = join(work, `${name}.mid`)
+      await writeFile(file, midi)
+      const { reply } = await this.#checker.ask({ do: 'import-midi', project, folder: this.#disk.folder(id), name, file, seconds, own_tempo: ownTempo, ...(track ? { track } : {}) })
+      return { ops: reply.ops as unknown as Op[], remarks: ((reply.remarks ?? []) as string[]).join('\n') }
     })
   }
 
