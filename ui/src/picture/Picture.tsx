@@ -112,13 +112,14 @@ function Chip({ signal }: { signal: Signal }) {
       const sharp = Math.min(2, devicePixelRatio || 1), w = 46, h = 18, c = el.getContext('2d')!
       el.width = w * sharp; el.height = h * sharp
       c.scale(sharp, sharp)
-      c.strokeStyle = '#d94300'; c.lineWidth = 1.5; c.beginPath()
+      const css = getComputedStyle(el)
+      c.strokeStyle = css.getPropertyValue('--move-line'); c.lineWidth = 1.5; c.beginPath()
       for (let x = 0; x <= w; ++x) {
         const k = (studio.now() + (x - w / 2) / w * 3) * signal.rate, a = signal.values[Math.floor(k)] ?? signal.values[0] ?? 0, b = signal.values[Math.floor(k) + 1] ?? a
         c.lineTo(x, h - 2 - (h - 4) * (a + (b - a) * (k - Math.floor(k))))
       }
       c.stroke()
-      c.fillStyle = '#111214'; c.fillRect(w / 2 - 0.5, 0, 1, h)
+      c.fillStyle = css.color; c.fillRect(w / 2 - 0.5, 0, 1, h)
     })
   }, [signal])
   return (
