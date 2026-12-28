@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { format, fromKnob, parse, toKnob } from './scale.ts'
+import { format, fromKnob, parse, toKnob, wrap } from './scale.ts'
 
 const specs = {
   level: { initial: 0, low: -120, high: 24, unit: 'dB' }, threshold: { initial: -20, low: -80, high: 0, unit: 'dB' },
   cutoff: { initial: 2000, low: 20, high: 20000, unit: 'Hz' }, pitch: { initial: 110, low: 0, high: 20000, unit: 'Hz' },
   decay: { initial: 0, low: 0, high: 600, unit: 's' }, attack: { initial: 5, low: 0.1, high: 1000, unit: 'ms' }, ratio: { initial: 4, low: 1, high: 100, unit: ':1' },
   pan: { initial: 0, low: -1, high: 1, unit: '' }, depth: { initial: 0, low: -1e6, high: 1e6, unit: '' }, depthOfLevel: { initial: 0, low: -144, high: 144, unit: 'dB', depth: true as const }, phase: { initial: 0, low: -1, high: 1, unit: 'turns' },
+  direction: { initial: 0, low: -180, high: 180, unit: '°', round: true as const },
 }
 
 test('a knob goes from the lowest to the highest value and back', () => {
@@ -30,6 +31,16 @@ test('values are written with a unit that suits them', () => {
   assert.equal(format(specs.pan, -0.25), '−25 %')
 })
 
+test('a direction goes round and is written with its side', () => {
+  assert.equal(wrap(190), -170)
+  assert.equal(wrap(-540), -180)
+  assert.equal(format(specs.direction, 30), '30° left')
+  assert.equal(format(specs.direction, -90), '90° right')
+  assert.equal(format(specs.direction, 0), 'Front')
+  assert.equal(format(specs.direction, 180), 'Behind')
+  assert.equal(parse(specs.direction, '45 right'), -45)
+  assert.equal(parse(specs.direction, 'behind'), 180)
+})
 test('typed values are understood, and kept in range', () => {
   assert.equal(parse(specs.cutoff, '1.5k'), 1500)
   assert.equal(parse(specs.decay, '35 ms'), 0.035)

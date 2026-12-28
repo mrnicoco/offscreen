@@ -30,6 +30,7 @@ export type Layer = {
   id: string; name?: string; kind?: 'layer' | 'track' | 'group' | 'bus'; colour?: string
   start?: number; mute?: boolean; solo?: boolean; level_db?: Setting; pan?: Setting
   source?: Source; children?: Layer[]; clips?: Clip[]; inserts?: Effect[]; sends?: Send[]
+  azimuth_deg?: Setting; elevation_deg?: Setting; distance_m?: Setting; width_deg?: Setting  // around the listener
   key?: number | string; choke?: string; gated?: boolean
 }
 export type Comment = { id: string; at_seconds: number; address?: string; text: string; by?: string; done?: boolean }
@@ -47,10 +48,10 @@ export type Project = {
 // A step of the history. The server sends the operations of new steps only.
 export type Edit = { n: number; at: string; by: string; label: string; ops?: Op[]; undoes?: number[] }
 
-export type Spec = { initial: number; low: number; high: number; unit: string; depth?: true; reads?: string[]; steps?: number }  // a depth counts both ways from zero
+export type Spec = { initial: number; low: number; high: number; unit: string; depth?: true; reads?: string[]; steps?: number; round?: true }  // a depth counts both ways from zero, and what is round goes on after its end
 export type Specs = Record<string, Spec>
 export type Catalogue = {
-  layer: Specs; send: Specs; sources: Record<string, Specs>; oscillator: Specs; effects: Record<string, Specs>
+  layer: Specs; place?: Specs; send: Specs; sources: Record<string, Specs>; oscillator: Specs; effects: Record<string, Specs>
   equaliser_band: Specs; modulators: Record<string, Specs>; drum_kit: Layer[]
   choices?: Choices
   parameters?: Record<string, Parameter[]>  // of the plugins that the studio PC described, by their class

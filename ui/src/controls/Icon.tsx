@@ -9,6 +9,7 @@ const paths = {
   plus: [, 'M7 2v10M2 7h10'],
   open: ['M4 2.5l6 4.5l-6 4.5z'],
   theme: ['M7 1.5a5.5 5.5 0 000 11z', 'M7 1.5a5.5 5.5 0 100 11a5.5 5.5 0 000-11'],
+  headphones: [, 'M2 9V7a5 5 0 0110 0v2M2.6 8.5v3M11.4 8.5v3'],
   loop: [, 'M4 3.5h6a2.5 2.5 0 012.5 2.5v2A2.5 2.5 0 0110 10.5H4A2.5 2.5 0 011.5 8V6A2.5 2.5 0 014 3.5M8 1.5L10 3.5L8 5.5'],
 } satisfies Record<string, (string | undefined)[]>
 

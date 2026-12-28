@@ -12,10 +12,10 @@ export type Found = Step & {
 }
 
 // What an address can lead to from here: named items first, then settings, as the engine does.
-type Here = { kind: Kind | 'project'; value: Obj; specs: Specs; moves?: Spec }
+type Here = { kind: Kind | 'project'; value: Obj; specs: Specs; moves?: Spec; places?: boolean }
 
 const titles: { [name: string]: string } = {
-  level_db: 'Level', pan: 'Position', hz: 'Frequency', cutoff_hz: 'Cutoff', threshold_db: 'Threshold', knee_db: 'Knee', makeup_db: 'Make-up',
+  level_db: 'Level', pan: 'Position', azimuth_deg: 'Direction', elevation_deg: 'Height', distance_m: 'Distance', width_deg: 'Width', hz: 'Frequency', cutoff_hz: 'Cutoff', threshold_db: 'Threshold', knee_db: 'Knee', makeup_db: 'Make-up',
   input_db: 'Input', output_db: 'Output', ceiling_db: 'Ceiling', drive_db: 'Drive', gain_db: 'Gain', q: 'Sharpness', fm: 'FM', detune_cents: 'Detune',
   dark_hz: 'Darkness', thin_hz: 'Thinness', cross: 'Ping-pong', damping_hz: 'Damping', floor_db: 'Silent at', full_db: 'Full at',
   offset_s: 'Start at', filter_octaves: 'Filter amount', fade_in_s: 'Fades in', smooth_ms: 'Smoothness', floor: 'Lowest at', full: 'Highest at', signal: 'Film', eq: 'Equaliser', lfo: 'LFO', envelope: 'Envelope', follow: 'Follower', file: 'Recording',
@@ -78,9 +78,12 @@ function* itemsOf(here: Here): Generator<[Kind, Obj]> {
   if (here.kind === 'setting') for (const m of objects(v.modulators)) yield ['modulator', m]
 }
 
+// Tracks, groups and buses have a place around the listener, and layers inside a track don't.
+export const holdsTracks = (layer: Obj) => layer.kind === 'group' && !layer.source && !layer.clips
+
 export function resolve(root: Project | Obj, catalogue: Catalogue, address: string): Found | undefined {
   const project = root as Obj
-  let here: Here = { kind: 'project', value: project, specs: {} }
+  let here: Here = { kind: 'project', value: project, specs: {}, places: true }
   let at = '', layer = ''
   const trail: Step[] = []
   let found: Found | undefined
@@ -100,6 +103,7 @@ export function resolve(root: Project | Obj, catalogue: Catalogue, address: stri
       if (here.kind === 'project' && part === 'master') kind = 'layer', value = here.value.master ?? none, name = 'Master'
       else if (here.kind === 'layer' && part === 'source' && isObj(here.value.source)) kind = 'source', value = here.value.source, name = title(String(here.value.source.type))
       else if (Object.hasOwn(here.specs, part)) kind = 'setting', value = here.value[part], name = title(part), spec = here.specs[part]
+      else if (here.kind === 'layer' && here.places !== undefined && catalogue.place && Object.hasOwn(catalogue.place, part)) kind = 'setting', value = here.value[part], name = title(part), spec = catalogue.place[part]
       else return undefined
     }
     at = join(at, part)
@@ -108,7 +112,7 @@ export function resolve(root: Project | Obj, catalogue: Catalogue, address: stri
     trail.push(step)
     found = { ...step, value, spec, layer, trail }
     const inside: Obj = isObj(value) ? value : {}
-    here = { kind, value: inside, specs: kind === 'setting' ? {} : specsOf(catalogue, kind, inside, here.moves), moves: kind === 'setting' ? spec : undefined }
+    here = { kind, value: inside, specs: kind === 'setting' ? {} : specsOf(catalogue, kind, inside, here.moves), moves: kind === 'setting' ? spec : undefined, ...(kind === 'layer' && here.places && at !== 'master' ? { places: holdsTracks(inside) } : {}) }
   }
   return found
 }

@@ -9,6 +9,7 @@ const margin = 9  // room for the handles
 export type Axis = { low: number; high: number; toY(value: number): number; toValue(y: number): number }
 
 export function axisOf(spec: Spec, base: number, curve: Point[], height: number, least = 0.3): Axis {
+  if (spec.round) { const all = [base, ...curve.map(p => base + p[1])]; spec = { ...spec, low: Math.min(spec.low, Math.min(...all) - 180), high: Math.max(spec.high, Math.max(...all) + 180) } }  // it may turn more than once
   const used = [base, ...curve.map(p => base + p[1])].map(v => toKnob(spec, v))
   let low = Math.min(...used), high = Math.max(...used)
   const room = Math.max((high - low) * 0.2, (least - (high - low)) / 2)

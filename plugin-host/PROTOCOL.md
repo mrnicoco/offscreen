@@ -70,7 +70,7 @@ All packets are little-endian and begin with eight bytes: the kind, one byte mor
 
 | From the page | |
 | --- | --- |
-| 1, keys | The byte is how many events follow, and the number that of the first. Each is a MIDI message in three bytes, and a 0. A packet repeats the 24 events before it, and comes again a few times within 80 ms, so a lost packet loses no key. If some are missing for good, the program lets go of everything |
+| 1, keys | The byte is how many events follow, and the number that of the first. Each is a MIDI message in three bytes, and a 0. A packet holds the last 24 events, and comes again a few times within 80 ms, so a lost packet loses no key. If some are missing for good, the program lets go of everything |
 | 2, ping | Four times a second. The byte is 1 while somebody records: then a pause is not used for something else. A time in 64 bits follows, which comes back. After 2 seconds without a word, every key is let go, and after 10 the line ends |
 
 | From the program | |

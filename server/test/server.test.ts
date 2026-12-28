@@ -251,12 +251,13 @@ test('Claude writes patterns, measures tracks by section, and copies a project w
 test('a browser hears the project and the edits of others', async () => {
   const cookie = await login(), project = await server.projects.create('heard', await example('patterns'))
   const socket = new WebSocket(`${server.url.replace('http', 'ws')}/live?project=heard`, { headers: { cookie, origin: server.url } })
-  const told: Obj[] = [], sound: { counter: number; at: number; peak: number }[] = []
+  const told: Obj[] = [], sound: { counter: number; at: number; peak: number; left: number; right: number }[] = []
   socket.on('message', (data: Buffer, binary) => {
     if (!binary) return void told.push(JSON.parse(String(data)))
     let peak = 0
-    for (let i = 12; i < data.length; i += 2) peak = Math.max(peak, Math.abs(data.readInt16LE(i)))
-    sound.push({ counter: data.readUInt32LE(0), at: data.readDoubleLE(4), peak })
+    const power = [0, 0]
+    for (let i = 12; i < data.length; i += 2) { const v = data.readInt16LE(i); peak = Math.max(peak, Math.abs(v)); power[(i / 2) % 2] += v * v }
+    sound.push({ counter: data.readUInt32LE(0), at: data.readDoubleLE(4), peak, left: power[0], right: power[1] })
   })
   const until = async (what: () => unknown) => { for (let i = 0; i < 300 && !what(); ++i) await tick(10); assert.ok(what()) }
   const send = (m: object) => socket.send(JSON.stringify(m))
@@ -278,7 +279,16 @@ test('a browser hears the project and the edits of others', async () => {
   await until(() => told.some(m => m.type === 'done' && m.ref === 'e'))
   send({ do: 'edit', label: 'Wrong', ops: [{ op: 'remove', at: 'nobody' }], ref: 'w' })
   await until(() => told.some(m => m.type === 'mistake' && m.ref === 'w'))
-  send({ do: 'undo', edit: 3 }); send({ do: 'loop', from: 6, to: 6.25 }); send({ do: 'seek', seconds: 6 })
+  // On headphones, a sound at the left is louder in the left ear. In the stereo mix, its place changes nothing.
+  send({ do: 'edit', label: 'Left', ops: [{ op: 'set', at: 'bass/azimuth_deg', value: 90 }, { op: 'set', at: 'drums/azimuth_deg', value: 90 }, { op: 'set', at: 'answer/azimuth_deg', value: 90 }, { op: 'set', at: 'master/level_db', value: 0 }], ref: 'l' })
+  await until(() => told.some(m => m.type === 'done' && m.ref === 'l'))
+  const sides = async () => { const from = sound.length + 3; await until(() => sound.length > from + 6); const some = sound.slice(from); return Math.sqrt(some.reduce((n, s) => n + s.left, 0) / some.reduce((n, s) => n + s.right, 0)) }
+  send({ do: 'headphones', on: true })
+  const around = await sides()
+  send({ do: 'headphones', on: false })
+  const stereo = await sides()
+  assert.ok(around > 1.2 * stereo && Math.abs(stereo - 1) < 0.1, `${around} ${stereo}`)
+  send({ do: 'undo', edit: 4 }); send({ do: 'undo', edit: 3 }); send({ do: 'loop', from: 6, to: 6.25 }); send({ do: 'seek', seconds: 6 })
   const heardAt = (from: number, layer: string) => Math.max(...told.slice(from).filter(m => m.type === 'meters').map(m => (m.peaks as Record<string, number>)[layer]))
   let since = sound.length
   await until(() => sound.length > since + 9)
