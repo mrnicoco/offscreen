@@ -18,7 +18,7 @@ export function fresh(used: Iterable<string>, name: string): string {
 
 // Everything inside a layer shares one set of names in an address, so a new id must be free among all of them.
 function namesIn(layer: Obj, catalogue: Catalogue): string[] {
-  return ['source', ...Object.keys(catalogue.layer), ...['children', 'inserts', 'sends'].flatMap(k => objects(layer[k]).map(idOf))]
+  return ['source', ...Object.keys(catalogue.layer), ...Object.keys(catalogue.place ?? {}), ...['children', 'inserts', 'sends'].flatMap(k => objects(layer[k]).map(idOf))]
 }
 const layerAt = (project: Obj, catalogue: Catalogue, at: string): Obj => {
   if (!at) return { children: project.tracks ?? [] }
@@ -35,6 +35,7 @@ export const movements: { type: Movement; name: string }[] = [
 
 // A first depth that is clearly heard and not extreme, in the unit of the setting.
 export function firstDepth(spec: Spec, base: number): number {
+  if (spec.round) return 45
   const span = spec.high - spec.low
   const by = spec.unit === 'dB' ? 6 : spec.unit === 'semitones' ? 1 : spec.unit === 'cents' ? 10 : spec.unit === 'octaves' ? 1
     : ['Hz', 's', 'ms', 'x', ':1'].includes(spec.unit) ? Math.abs(base) / 2 || span / 100 : span / 4

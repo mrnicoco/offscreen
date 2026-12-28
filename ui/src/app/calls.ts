@@ -4,7 +4,7 @@ import { choices, setTheme } from '../core/theme.ts'
 import type { Call } from '../find/things.ts'
 import { openWindow } from '../find/find.ts'
 import { addMarker } from '../picture/Picture.tsx'
-import { side, writeComment } from '../talk/side.ts'
+import { side, turnTo, writeComment } from '../talk/side.ts'
 import { addMenu } from '../timeline/actions.ts'
 import { getProgram } from './program.ts'
 import { showTime } from '../timeline/view.ts'
@@ -29,4 +29,7 @@ export const calls: (Call & { run: () => void })[] = [
   { name: 'Search for new plugins', hint: 'on the studio PC', words: 'vst scan instruments effects windows computer', run: () => studio.searchPlugins() },
   { name: 'Download the plugin program', hint: 'for the studio PC, Windows', words: 'install update vst exe computer get', run: getProgram },
   { name: 'Open the mixer', words: 'faders levels', run: () => studio.show('mixer') },
+  { name: 'Mix around you', hint: 'the places of the sounds', words: 'spatial surround position 3d binaural screen', run: () => turnTo('mix') },
+  { name: 'Edit on the timeline', words: 'screen clips', run: () => turnTo('edit') },
+  { name: 'Headphones or stereo', words: 'binaural listen spatial', run: () => studio.wear(!studio.state.headphones) },
 ]

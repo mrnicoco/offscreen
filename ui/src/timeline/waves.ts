@@ -12,7 +12,7 @@ let version = 0, project: string | null = null
 
 // Everything about a layer that its outline depends on. Where it plays, and how loud, does not matter.
 function soundOf(layer: Layer): string {
-  const { clips: _c, name: _n, colour: _k, start: _s, mute: _m, solo: _o, level_db: _l, pan: _p, sends: _e, ...sound } = layer
+  const { clips: _c, name: _n, colour: _k, start: _s, mute: _m, solo: _o, level_db: _l, pan: _p, sends: _e, azimuth_deg: _a, elevation_deg: _h, distance_m: _d, width_deg: _w, ...sound } = layer
   return JSON.stringify(sound)
 }
 function ask(at: string, entry: Known) {
