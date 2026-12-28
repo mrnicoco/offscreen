@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # one file that needs no installer
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # one file that needs nothing else
 option(OFFSCREEN_TEST_PLUGINS "Build the plugins that the tests use" OFF)
 
 include(FetchContent)
@@ -83,7 +83,13 @@ target_link_libraries(offscreen-plugins PRIVATE host)
 set(OFFSCREEN_VERSION "own build" CACHE STRING "What the log calls this version")
 target_compile_definitions(host PRIVATE OFFSCREEN_VERSION="${OFFSCREEN_VERSION}")
 if(WIN32)
-  target_sources(offscreen-plugins PRIVATE src/app.manifest)
+  set(NUMBERS 0,0,0,0)
+  if(OFFSCREEN_VERSION MATCHES "^([0-9]+)-0?([0-9]+)-0?([0-9]+) ")
+    set(NUMBERS ${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0)
+  endif()
+  configure_file(src/program.rc program.rc @ONLY)
+  target_sources(offscreen-plugins PRIVATE src/app.manifest ${CMAKE_CURRENT_BINARY_DIR}/program.rc)
+  set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/program.rc PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(offscreen-plugins PRIVATE ws2_32 advapi32 gdi32 comctl32)
   target_link_options(offscreen-plugins PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)  # no black window beside the icon
 endif()

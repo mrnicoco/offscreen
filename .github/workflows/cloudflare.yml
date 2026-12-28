@@ -65,7 +65,8 @@ jobs:
       - name: Add the plugin program, which the site offers for download
         run: |
           mkdir -p ui/dist/program
-          gh release download plugin-program -D ui/dist/program -p offscreen-plugins.exe -p version.txt || echo "there is none yet"
+          gh release download plugin-program -D ui/dist/program -p offscreen-plugins-setup.exe -p version.txt || true
+          [ -f ui/dist/program/offscreen-plugins-setup.exe ] || { rm -rf ui/dist/program; echo "there is none yet"; exit 0; }
           ls ui/dist/program
         env:
           GH_TOKEN: ${{ github.token }}

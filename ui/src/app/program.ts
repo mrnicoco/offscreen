@@ -18,8 +18,8 @@ export function isOlder(has: string | null, latest: string | null): boolean {
 
 export async function getProgram(): Promise<void> {
   await lookForProgram()
-  const a = Object.assign(document.createElement('a'), program.state.latest ? { href: '/program/offscreen-plugins.exe', download: 'offscreen-plugins.exe' }
-    : { href: 'https://github.com/mrnicoco/offscreen/releases/download/plugin-program/offscreen-plugins.exe' })  // a server of one's own may not have it
+  const a = Object.assign(document.createElement('a'), program.state.latest ? { href: '/program/offscreen-plugins-setup.exe', download: 'offscreen-plugins-setup.exe' }
+    : { href: 'https://github.com/mrnicoco/offscreen/releases/download/plugin-program/offscreen-plugins-setup.exe' })  // a server of one's own may not have it
   document.body.append(a); a.click(); a.remove()
-  studio.tell('On the studio PC, quit the old program beside the clock first. Then start this one.')
+  studio.tell('Start it on the studio PC. It replaces the old program, and keeps the login and the plugins.')
 }
