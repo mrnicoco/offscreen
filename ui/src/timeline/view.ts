@@ -18,7 +18,7 @@ type View = {
   line: number | null             // the second that the hand snaps to
   box: Box | null                 // a rectangle that selects
   ghost: { row: string; start: number; end: number; name: string } | null  // where something would land
-  insert: { at: string; after: boolean } | null  // where a row would land
+  insert: { at: string; where: 'before' | 'after' | 'into' } | null  // where a row would land
   renaming: string | null
 }
 export const view = new Store<View>({ zoom: 40, from: 0, to: 3000, open: {}, grid: kept<Snap>('snap', 'bar'), line: null, box: null, ghost: null, insert: null, renaming: null })

@@ -4,6 +4,7 @@ import { studio } from '../core/studio.ts'
 import type { Op, Project } from '../core/types.ts'
 import { create, isDrums, kindOf } from '../notes/patterns.ts'
 import { addClip, asClip, copyTo, fade, gain, moveSound, moveTo, toTrack, trimEnd, trimStart } from './parts.ts'
+import { moveTrack } from './moveTrack.ts'
 import { layerAt, type Part, playsNotes, type Row, title } from './rows.ts'
 import { head, partAt, selectedParts, secondsAt, snapped, table, view } from './view.ts'
 import { lasts } from './waves.ts'
@@ -204,30 +205,43 @@ export function dragLoop(e: Down, what: 'new' | 'move' | 'from' | 'to') {
 // ----- Rows -----
 
 // Drags a row up or down among the others that share its place.
+// A track goes between the others, or into a group. A layer stays in its track.
 export function dragRow(e: Down, row: Row, click: () => void) {
-  const parent = row.at.slice(0, Math.max(0, row.at.lastIndexOf('/')))
-  let target: { row: Row; after: boolean } | undefined
+  const above = (at: string) => at.slice(0, Math.max(0, at.lastIndexOf('/'))), free = row.kind !== 'layer'
+  let target: { into: string; before?: string } | undefined
+  const after = (into: string, id: string): typeof target => {
+    const list = (into ? layerAt(studio.state.project!, into)!.children! : studio.state.project!.tracks).map(l => l.id), next = list[list.indexOf(id) + 1]
+    return { into, ...(next === undefined ? {} : { before: next }) }
+  }
   pull(e, {
     move(_dx, _dy, event) {
       cursor('grab')
       target = undefined
-      const list = table.rows.filter(r => r.at.slice(0, Math.max(0, r.at.lastIndexOf('/'))) === parent)
-      for (const r of list) {
+      let insert: typeof view.state.insert = null
+      const seen = table.rows.filter(r => (free ? r.kind !== 'layer' && r.at !== row.at && !r.at.startsWith(`${row.at}/`) : above(r.at) === above(row.at)))
+      for (const r of seen) {
         const el = document.querySelector(`[data-row="${CSS.escape(r.at)}"]`)?.getBoundingClientRect()
         if (!el) continue
-        if (event.clientY > el.top + el.height / 2) target = { row: r, after: true }
-        else { target ??= { row: r, after: false }; break }
+        const part = (event.clientY - el.top) / el.height
+        if (part > 1 && r !== seen.at(-1)) continue
+        const group = free && r.kind === 'group', full = group && r.open && !!r.layer.children?.length
+        if (group && !full && part > 0.25 && part < 0.75) { target = { into: r.at }; insert = { at: r.at, where: 'into' } }
+        else if (full && part > 0.4 && part <= 1) { target = { into: r.at, before: r.layer.children![0]!.id }; insert = { at: r.at, where: 'after' } }
+        else if (part < 0.5) { target = { into: above(r.at), before: r.layer.id }; insert = { at: r.at, where: 'before' } }
+        // Below everything is outside of every group.
+        else { const out = free && part > 1; target = out ? { into: '' } : after(above(r.at), r.layer.id); insert = { at: r.at, where: 'after' } }
+        break
       }
-      view.set({ insert: target ? { at: target.row.at, after: target.after } : null })
+      view.set({ insert })
     },
     end(moved) {
       cursor(); view.set({ insert: null })
       if (!moved) return click()
-      const siblings = (parent ? layerAt(studio.state.project!, parent)!.children! : studio.state.project!.tracks).map(l => l.id), id = row.layer.id
-      if (!target || target.row.at === row.at) return
-      const rest = siblings.filter(x => x !== id), to = rest.indexOf(target.row.layer.id) + (target.after ? 1 : 0)
-      if (siblings.indexOf(id) === to) return
-      studio.edit(`Moved ${title(row.layer)}`, [{ op: 'move', at: row.at, to: parent ? `${parent}/children` : 'tracks', ...(rest[to] ? { before: rest[to] } : {}) }])
+      if (!target || (target.into === above(row.at) && (target.before === row.layer.id || after(target.into, row.layer.id)!.before === target.before))) return
+      const made = moveTrack(studio.state.project!, row.at, target.into, target.before)
+      if (!made) return
+      studio.edit(`Moved ${title(row.layer)}`, made.ops)
+      studio.select({ layer: made.at, setting: null, items: [] })
     },
     cancel() { cursor(); view.set({ insert: null }) },
   })

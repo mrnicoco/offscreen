@@ -42,6 +42,8 @@
 .timeline .row.before::before, .timeline .row.after::before { content: ''; position: absolute; left: 0; right: 0; height: 3px; background: var(--move); z-index: 7; }
 .timeline .row.before::before { top: -2px; }
 .timeline .row.after::before { bottom: -2px; }
+.timeline .row.into { box-shadow: inset 0 0 0 3px var(--move); }
+.timeline .row.into > .head { background: var(--move-pale); }
 .timeline .head { position: sticky; left: 0; z-index: 5; width: 232px; flex: none; display: flex; align-items: center; gap: 4px; padding-right: 5px; background: var(--desk); box-shadow: 1px 0 0 var(--line); cursor: pointer; touch-action: none; }
 .timeline .row.chosen > .head { background: #fff; }
 .timeline .row.group > .head { font-weight: 600; }

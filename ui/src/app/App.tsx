@@ -37,7 +37,7 @@ export function App() {
 }
 
 function Studio() {
-  const [height, setHeight] = useState(() => kept('lower', 340)), tab = useStudio(s => s.tab)
+  const [height, setHeight] = useState(() => kept('lower', Math.min(340, Math.round(innerHeight * 0.42)))), tab = useStudio(s => s.tab)
   const limit = (h: number) => Math.min(Math.max(h, 120), innerHeight - 52 - 180)
   const { Panel } = lower.find(p => p.id === tab)!
   const toggleLayer = (what: 'mute' | 'solo') => {

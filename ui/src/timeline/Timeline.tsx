@@ -198,7 +198,7 @@ const lanesUnder = (row: Row, rows: Row[], lanes: string[]) => lanes.filter(at =
 })
 
 const RowAndLanes = memo(function RowAndLanes({ row, parts, inside, lanes, width }: { row: Row; parts: Part[]; inside: Part[]; lanes: string[]; last: boolean; width: number }) {
-  const chosen = useStudio(s => s.selection.layer === row.at), insert = useStore(view, s => (s.insert?.at === row.at ? (s.insert.after ? 'after' : 'before') : undefined))
+  const chosen = useStudio(s => s.selection.layer === row.at), insert = useStore(view, s => (s.insert?.at === row.at ? s.insert.where : undefined))
   return (
     <>
       <div className={`row ${row.kind}${chosen ? ' chosen' : ''}${insert ? ` ${insert}` : ''}`} data-row={row.at} style={{ height: heights[row.kind], ['--c' as string]: row.colour }}>

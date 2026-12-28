@@ -25,6 +25,14 @@ export function placeFor(project: Project, chosen: string): string {
   for (let n = parts.length; n > 0; --n) { const at = parts.slice(0, n).join('/'), l = layerAt(project, at); if (l?.kind === 'group') return at }
   return ''
 }
+// Sound effects belong to the SFX and instruments to the score, unless another group of the person's own is chosen.
+export function homeOf(project: Project, chosen: string, name: string): string {
+  const kinds: Record<string, RegExp> = { 'Sound effect': /^(sfx|fx|effects|sound effects)$/i, Drums: /^(score|music)$/i, Synth: /^(score|music)$/i }
+  const find = (words?: RegExp) => words && project.tracks.find(t => t.kind === 'group' && words.test(t.name ?? t.id))?.id, home = find(kinds[name]), into = placeFor(project, chosen)
+  if (name === 'Group' || name === 'Reverb') return ''
+  const other = [/^dialogue$/i, ...Object.values(kinds)].some(words => find(words) === into)
+  return home && (!into || other) ? home : into
+}
 export function addTrack(project: Project, item: Made, into: string): { ops: Op[]; at: string } {
   const list = into ? layerAt(project, into)?.children ?? [] : project.tracks, id = fresh([...list.map(l => l.id), 'master', 'source', 'level_db', 'pan'], item.name ?? 'track')
   // Reverbs stay at the end, as the others send to them.

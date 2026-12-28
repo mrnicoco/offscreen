@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { apply, type Obj, type Op } from '../../../server/src/address.ts'
 import { Tempo } from '../core/time.ts'
 import type { Project } from '../core/types.ts'
+import { moveTrack } from './moveTrack.ts'
 import { addClip, asClip, copyTo, cut, fade, moveTo, toTrack, trimEnd, trimStart } from './parts.ts'
 import { layerAt, partsOf, rowsOf } from './rows.ts'
 
@@ -75,4 +76,22 @@ test('a sound without clips becomes one when it needs to', () => {
   const twice = after(p, addClip(layerAt(p, 'break')!, 'break', 12, 8).ops)
   assert.deepEqual(see(twice, 'break').map(x => x.start), [8, 12])
   assert.ok(tempo)
+})
+
+test('a track that moves into a group keeps what others know about it', () => {
+  const project = {
+    offscreen: 1, length_seconds: 10, comments: [{ id: 'c', at_seconds: 1, address: 'boom/body', text: '?' }],
+    tracks: [
+      { id: 'boom', children: [{ id: 'body', source: { type: 'tone' } }], sends: [{ to: 'hall' }] },
+      { id: 'rain', level_db: { value: 0, modulators: [{ id: 'duck', type: 'follow', track: 'boom/body', depth: -6 }] } },
+      { id: 'sfx', kind: 'group', children: [{ id: 'boom', source: { type: 'noise' } }] }, { id: 'hall', kind: 'bus' },
+    ],
+  } as unknown as Project
+  const { ops, at } = moveTrack(project, 'boom', 'sfx')!, after = structuredClone(project)
+  for (const op of ops) apply(after as unknown as Obj, op)
+  assert.equal(at, 'sfx/boom-2')
+  assert.deepEqual(after.tracks.map(t => t.id), ['rain', 'sfx', 'hall'])
+  assert.equal((after.tracks[0]!.level_db as { modulators: { track: string }[] }).modulators[0]!.track, 'sfx/boom-2/body')
+  assert.equal(after.comments![0]!.address, 'sfx/boom-2/body')
+  assert.equal(moveTrack(project, 'sfx', 'sfx'), undefined)
 })

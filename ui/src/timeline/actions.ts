@@ -9,7 +9,7 @@ import { duplicateLayer, flip, removeLayer } from '../sound/edits.ts'
 import { idOf, objects } from '../sound/types.ts'
 import { asClip, copyTo, cut, mute, remove } from './parts.ts'
 import { count, after } from './hands.ts'
-import { addTrack, newTracks, placeFor } from './newTracks.ts'
+import { addTrack, homeOf, newTracks } from './newTracks.ts'
 import { layerAt, type Part, type Row, title } from './rows.ts'
 import { partAt, secondsAt, selectedParts, showTime, table, view } from './view.ts'
 
@@ -140,7 +140,7 @@ export function automationMenu(row: Row, place: Element): MenuItem[] {
 export function addMenu(files: () => void): MenuItem[] {
   return [
     ...newTracks.map(t => ({ label: t.name, hint: t.hint, run: () => {
-      const { project, catalogue, selection } = studio.state, { ops, at } = addTrack(project!, t.make(catalogue!, studio.now()), t.name === 'Group' || t.name === 'Reverb' ? '' : placeFor(project!, selection.layer))
+      const { project, catalogue, selection } = studio.state, { ops, at } = addTrack(project!, t.make(catalogue!, studio.now()), homeOf(project!, selection.layer, t.name))
       studio.edit(`New track: ${t.name}`, ops)
       studio.select({ layer: at, setting: null, items: t.name === 'Sound effect' ? [`${at}/clips/first`] : [] })
       if (t.name === 'Sound effect') studio.show('sound')

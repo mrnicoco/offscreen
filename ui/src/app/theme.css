@@ -38,6 +38,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 30px; padding: 0 10px; border-radius: var(--round); background: var(--field); white-space: nowrap; }
 .button:hover:not(:disabled) { background: var(--hover); }
+.button:disabled { opacity: .5; }
 .button.quiet { background: none; padding: 0 7px; height: 28px; }
 .button.quiet:hover:not(:disabled) { background: var(--hover); }
 .button.small { height: 26px; padding: 0 8px; }
