@@ -94,6 +94,7 @@ All of it needs the login cookie, except on a server without a password.
 | `GET` at the same address | Whether it has arrived: `{size, whole}` |
 | `GET /files/<id>/<folder>/<name>` | Read a file of `recordings`, `film`, `renders`, `baked` or `plugins`. Players can jump in it |
 | `WS /live?project=<id>` | Play, edit and hear. The messages are described in `src/live.ts` |
+| `WS /plugins` | For the program that plays plugins, with a key from the login of connectors. `src/plugins.ts` gives it its work, and `plugin-host/PROTOCOL.md` describes the messages |
 
 A large file goes in parts, one after the other: `PUT ...?from=<bytes already sent>&size=<bytes of the whole file>`. Every part but the last has the same size, from 5 to 90 MB. After a cut, ask how much has arrived and go on from there.
 

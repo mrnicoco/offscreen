@@ -3,7 +3,9 @@ import { DurableObject } from 'cloudflare:workers'
 import readme from '../../engine/README.md'
 import { type App, createApp } from '../src/app.ts'
 import { Mistake } from '../src/address.ts'
-import { bakesOf, carryOut, change, opening } from '../src/messages.ts'
+import * as z from 'zod'
+import { bakesOf, carryOut, changes, opening } from '../src/messages.ts'
+import { isWish, Plugins, wishes } from '../src/plugins.ts'
 import type { Project } from '../src/projects.ts'
 import { Keep } from './keep.ts'
 import type { Renderer } from './renderer.ts'
@@ -27,9 +29,13 @@ export default {
   },
 } satisfies ExportedHandler<Env>
 
+const wish = z.discriminatedUnion('do', [...changes, ...wishes])
+const computers = 'pc:'  // marks the connections of the plugin program. No project can have this name
+
 export class Studio extends DurableObject<Env> {
   #keep: Keep
   #app: Promise<App> | undefined
+  #plugins: Plugins | undefined
   #followed = new WeakSet<Project>()
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -49,10 +55,19 @@ export class Studio extends DurableObject<Env> {
           const found = await this.env.PAGES.fetch(new URL(path, url))
           return found.ok ? new Response(found.body, found) : undefined
         },
+      }).then(app => {
+        this.#plugins = new Plugins(app.projects, { computer: () => this.#computer(), pages: id => this.ctx.getWebSockets(id).filter(s => !this.#isComputer(s)) })
+        return app
       })
       this.#app.catch(() => { this.#app = undefined })
     }
     return this.#app
+  }
+
+  #isComputer(socket: WebSocket) { return this.ctx.getTags(socket).includes(computers) }
+  #computer(): WebSocket | undefined {  // the one that connected last
+    const since = (s: WebSocket) => (s.deserializeAttachment() as { since: number }).since
+    return this.ctx.getWebSockets(computers).filter(s => s.readyState === WebSocket.OPEN).sort((a, b) => since(b) - since(a))[0]
   }
 
   // Tells the pages of a project which plugin layers have their sound.
@@ -64,13 +79,20 @@ export class Studio extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const at = new URL(req.url), app = await this.#open(at.origin)
-    if (at.pathname !== '/live') {
+    if (at.pathname !== '/live' && at.pathname !== '/plugins') {
       const answer = await app.fetch(req)
       // Somebody who is logged in must read why a file is refused, and the connection breaks if its content is left unread.
       if ([400, 409].includes(answer.status) && req.body && !req.bodyUsed) await req.body.pipeTo(new WritableStream()).catch(() => {})
       return answer
     }
     if (req.headers.get('upgrade') !== 'websocket') return new Response('this address is for live connections', { status: 426 })
+    if (at.pathname === '/plugins') {
+      if (!app.computer(req)) return new Response('log in first', { status: 401 })
+      const { 0: theirs, 1: ours } = new WebSocketPair()
+      this.ctx.acceptWebSocket(ours, [computers])
+      ours.serializeAttachment({ since: Date.now(), url: at.origin })
+      return new Response(null, { status: 101, webSocket: theirs })
+    }
     const project = await app.live(req)
     if (project instanceof Response) return project
     const { 0: theirs, 1: ours } = new WebSocketPair()
@@ -78,18 +100,35 @@ export class Studio extends DurableObject<Env> {
     ours.serializeAttachment({ project: project.id, url: at.origin })
     ours.send(JSON.stringify(opening(project, 'browser')))
     if (project.bakes?.length) ours.send(JSON.stringify(bakesOf(project.bakes)))
+    this.#plugins!.greet(ours)
     this.ctx.waitUntil(this.#follow(project).recheck().catch(console.error))
     return new Response(null, { status: 101, webSocket: theirs })
   }
 
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
+    if (this.#isComputer(socket)) {
+      await this.#open((socket.deserializeAttachment() as { url: string }).url)
+      if (socket === this.#computer()) await this.#plugins!.heard(data).catch(console.error)
+      return
+    }
     const say = (m: object) => socket.send(JSON.stringify(m)), { project, url } = socket.deserializeAttachment() as { project: string; url: string }
     let w
-    try { w = change.parse(JSON.parse(String(data))) } catch { return say({ type: 'mistake', message: 'this message was not understood' }) }
-    try { say({ type: 'done', ref: w.ref, edit: (await carryOut(this.#follow(await (await this.#open(url)).projects.get(project)), 'You', w)).n }) }
+    try { w = wish.parse(JSON.parse(String(data))) } catch { return say({ type: 'mistake', message: 'this message was not understood' }) }
+    try {
+      const p = this.#follow(await (await this.#open(url)).projects.get(project))
+      if (isWish(w)) { await this.#plugins!.asked(p, w, socket); say({ type: 'done', ref: w.ref }) }
+      else say({ type: 'done', ref: w.ref, edit: (await carryOut(p, 'You', w)).n })
+    }
     catch (e) {
       if (!(e instanceof Mistake)) console.error(e)
       say({ type: 'mistake', ref: w.ref, message: e instanceof Mistake ? e.message : 'something went wrong in the server' })
     }
   }
+
+  async webSocketClose(socket: WebSocket) {
+    if (!this.#isComputer(socket)) return
+    await this.#open((socket.deserializeAttachment() as { url: string }).url)
+    this.#plugins!.gone()
+  }
+  webSocketError(socket: WebSocket) { return this.webSocketClose(socket) }
 }
