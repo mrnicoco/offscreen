@@ -29,6 +29,7 @@ export type Carried =
   | { kind: 'pattern'; id: string }
   | { kind: 'modulator'; type: string; settings: Record<string, unknown> }
   | { kind: 'signal'; id: string }
+  | { kind: 'effect'; at: string }
 
 export type Drop = {
   accepts(what: Carried): boolean

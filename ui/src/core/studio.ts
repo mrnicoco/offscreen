@@ -8,6 +8,7 @@ import type { Catalogue, Edit, Obj, Op, Project } from './types.ts'
 // and `items` are clips and placements, such as "boom/clips/first" or "drums/source/placements/verse".
 export type Selection = { layer: string; setting: string | null; items: string[] }
 
+export type Tab = 'sound' | 'notes' | 'mixer'
 export type State = {
   id: string | null
   project: Project | null
@@ -17,6 +18,8 @@ export type State = {
   playing: boolean
   loop: Range & { on: boolean }
   listen: Listen
+  tab: Tab          // the panel below the timeline
+  lanes: string[]   // the settings whose automation is open on the timeline
   connection: 'none' | 'opening' | 'open' | 'lost'
   message: string | null
 }
@@ -29,7 +32,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, connection: 'none', message: null,
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], connection: 'none', message: null,
 }
 
 export class Studio {
@@ -188,6 +191,13 @@ export class Studio {
   // ----- looking -----
 
   select(change: Partial<Selection>) { this.#set({ selection: { ...this.state.selection, ...change } }) }
+  show(tab: Tab) { this.#set({ tab }) }
+  // Opens the automation of a setting on the timeline.
+  automate(at: string) {
+    this.#set({ lanes: this.state.lanes.includes(at) ? this.state.lanes : [...this.state.lanes, at] })
+    this.select({ setting: at })
+  }
+  closeLane(at: string) { this.#set({ lanes: this.state.lanes.filter(l => l !== at) }) }
   tell(message: string | null) { this.#set({ message }) }
 }
 
