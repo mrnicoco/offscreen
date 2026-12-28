@@ -2,7 +2,7 @@
 import type { Project } from '../core/types.ts'
 import { idOf, isObj, join, objects, type Catalogue, type Json, type Obj, type Spec, type Specs } from './types.ts'
 
-export type Kind = 'layer' | 'source' | 'oscillator' | 'effect' | 'band' | 'send' | 'modulator' | 'setting'
+export type Kind = 'layer' | 'source' | 'oscillator' | 'effect' | 'band' | 'send' | 'modulator' | 'plugin' | 'setting'
 export type Step = { at: string; kind: Kind; name: string }
 export type Found = Step & {
   value: Json | undefined  // undefined for a setting that the project leaves out
@@ -34,6 +34,8 @@ const plain = (item: Obj, kind: Kind) => {
 
 export const standardOscillators: Obj[] = [{ id: 'main', wave: 'saw' }]
 
+const pluginSpec: Spec = { initial: 0, low: 0, high: 1, unit: '' }
+
 const specsOf = (catalogue: Catalogue, kind: Kind, item: Obj, moves?: Spec): Specs => {
   const type = String(item.type ?? '')
   if (kind === 'layer') return catalogue.layer
@@ -42,6 +44,7 @@ const specsOf = (catalogue: Catalogue, kind: Kind, item: Obj, moves?: Spec): Spe
   if (kind === 'oscillator') return catalogue.oscillator
   if (kind === 'band') return catalogue.equaliser_band
   if (kind === 'send') return catalogue.send
+  if (kind === 'plugin') return {}
   const own = catalogue.modulators[type] ?? {}
   if (!moves || !own.depth) return own
   const span = moves.high - moves.low  // a depth is in the unit of what it moves
@@ -57,6 +60,7 @@ function* itemsOf(here: Here): Generator<[Kind, Obj]> {
     for (const s of objects(v.sends)) yield ['send', s]
   }
   if (here.kind === 'source' && v.type === 'synth') for (const o of v.oscillators === undefined ? standardOscillators : objects(v.oscillators)) yield ['oscillator', o]
+  if (here.kind === 'source' && v.type === 'plugin') for (const p of objects(v.plugins)) yield ['plugin', p]
   if (here.kind === 'effect') for (const b of objects(v.bands)) yield ['band', b]
   if (here.kind === 'setting') for (const m of objects(v.modulators)) yield ['modulator', m]
 }
@@ -67,9 +71,17 @@ export function resolve(root: Project | Obj, catalogue: Catalogue, address: stri
   let at = '', layer = ''
   const trail: Step[] = []
   let found: Found | undefined
-  for (const part of address.split('/')) {
+  const parts = address.split('/')
+  for (let i = 0; i < parts.length; ++i) {
+    let part = parts[i]
     let kind: Kind | undefined, value: Json | undefined, name = '', spec: Spec | undefined
     for (const [k, item] of itemsOf(here)) if (idOf(item) === part) { kind = k, value = item, name = plain(item, k); break }
+    if (!kind && here.kind === 'plugin' && part === 'parameters') {  // the shared settings of a plugin go by their number
+      const number = parts[++i], all = here.value.parameters
+      if (number === undefined) return undefined
+      part = `parameters/${number}`, kind = 'setting', name = `Setting ${number}`, spec = pluginSpec
+      value = isObj(all) ? all[number] : undefined
+    }
     if (!kind) {
       if (here.kind === 'project' && part === 'master') kind = 'layer', value = here.value.master ?? {}, name = 'Master'
       else if (here.kind === 'layer' && part === 'source' && isObj(here.value.source)) kind = 'source', value = here.value.source, name = title(String(here.value.source.type))
