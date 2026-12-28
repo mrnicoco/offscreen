@@ -14,6 +14,6 @@ export default defineConfig({
   plugins: [react()],
   resolve: { alias: engine },
   worker: { format: 'es' },
-  build: { assetsInlineLimit: 0 },  // the part that feeds the speakers has to be a file
+  build: { assetsInlineLimit: 0, rolldownOptions: { input: [here('index.html'), here('car.html')] } },  // the part that feeds the speakers has to be a file
   server: { fs: { allow: ['..'] }, proxy: { '/api': server, '/files': server, '/live': { target: server.replace(/^http/, 'ws'), ws: true } } },
 })

@@ -15,6 +15,7 @@ export type Order =
   | { do: 'loop'; from: number; to: number }
   | { do: 'sound'; ref: number; at: string; pitch: number; velocity: number; seconds: number }
   | { do: 'waveform'; ref: number; at: string }
+  | { do: 'part'; ref: number; from: number; to: number }  // a part of the film, all at once
   | { do: 'write'; files: string; project: Obj; from: number; to: number; headphones: boolean }  // for a worker that does nothing else
 export type Answer = { ref?: number; mistake?: string; sound?: Float32Array; waveform?: { rate: number; peaks: number[] }; written?: number; file?: Blob; measured?: Measure }
 export type Piece = { jump: number; sound: Float32Array; from: number; peaks: Record<string, number>; reductions: Record<string, number>; last: boolean }
@@ -138,6 +139,14 @@ function fill() {
   } catch (e) { playing = false; say({ mistake: explain(e) }) }
 }
 
+function part(from: number, to: number): Float32Array {
+  // A jump fades over from the sound before. The second one fades from the same place, so nothing of an older version is heard.
+  for (let i = 0; i < 2; ++i) engine!.ask({ do: 'seek', seconds: from })
+  const out = new Float32Array(2 * Math.round((to - from) * rate))
+  for (let at = 0; at < out.length;) { const { sound } = engine!.sound({ do: 'render', frames: Math.min(rate, (out.length - at) / 2) }); out.set(sound, at); at += sound.length }
+  return out
+}
+
 async function work() {
   if (working || following || !loaded) return
   const next = jobs.findIndex(j => j.do === 'sound'), job = jobs.splice(Math.max(0, next), 1)[0]  // a key that was struck goes first
@@ -145,9 +154,14 @@ async function work() {
   working = true
   const { ref, ...command } = job
   try {
-    await bring({ ...command, all: job.do === 'waveform' })
-    if (job.do === 'sound') { const { sound } = engine!.sound(command); say({ ref, sound }, [sound.buffer]) }
-    else say({ ref, waveform: engine!.ask(command).reply })
+    if (job.do === 'part') {
+      if (named.size) { await bring({ project: loaded, folder }); engine!.ask({ do: 'load', project: loaded, folder, listen: headphones ? 'headphones' : 'stereo' }) }
+      const sound = part(job.from, job.to); say({ ref, sound }, [sound.buffer])
+    } else {
+      await bring({ ...command, all: job.do === 'waveform' })
+      if (job.do === 'sound') { const { sound } = engine!.sound(command); say({ ref, sound }, [sound.buffer]) }
+      else say({ ref, waveform: engine!.ask(command).reply })
+    }
   } catch (e) { say({ ref, mistake: explain(e) }) }
   setTimeout(() => { working = false; work() })
 }

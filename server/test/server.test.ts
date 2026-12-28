@@ -439,7 +439,7 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   page.send({ do: 'plugins' })  // a page that opens now sees it too
   assert.deepEqual((await page.next('plugins', m => m.scan)).scan, { done: 11, of: 87, name: 'Surge XT' })
   pc.send({ type: 'ready', computer: 'STUDIO', plugins })
-  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', shows: false, version: '', searching: false, plugins })
+  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', shows: false, live: false, version: '', searching: false, plugins })
   pc.send({ type: 'baking', layer, project: 'window', key: job.key, done: 0.5 })
   assert.deepEqual(await page.next('baking'), { type: 'baking', path: 'strings/source', key: job.key, done: 0.5 })
   const bring = async (name: string) => {
@@ -480,6 +480,19 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   const events = [{ do: 'down', x: 4, y: 5, button: 0, keys: 1 }, { do: 'up', button: 0 }]
   page.send({ do: 'hand', at: 'strings/source/synth', seen: 1, events })
   assert.deepEqual(await pc.next('hand'), { do: 'hand', layer, at: 'strings/source/synth', seen: 1, events })
+
+  // A direct line between the page and the computer: the server only carries the offer and the answer.
+  const line = 'line-0001', offer = 'v=0\r\n'
+  page.send({ do: 'live', path: 'strings/source', line, offer, ref: 20 })
+  assert.match((await page.next('mistake')).message, /too old/)
+  pc.send({ type: 'ready', computer: 'STUDIO', live: true, plugins })
+  assert.equal((await page.next('plugins', m => m.live)).live, true)
+  page.send({ do: 'live', path: 'strings/source', line, offer, ref: 21 })
+  assert.deepEqual(await pc.next('live'), { do: 'live', layer, line, offer })
+  pc.send({ type: 'live', layer, line, answer: 'v=1\r\n' })
+  assert.deepEqual(await page.next('live'), { type: 'live', path: 'strings/source', line, answer: 'v=1\r\n' })
+  page.send({ do: 'live', path: 'strings/source', line, over: true, ref: 22 })
+  assert.deepEqual(await pc.next('live'), { do: 'live', layer, line, over: true })
 
   page.send({ do: 'render', path: 'strings/source', ref: 4, from: 48000, to: 96000 })
   assert.deepEqual(await pc.next('render'), { do: 'render', layer, ref: 4, from: 48000, to: 96000 })

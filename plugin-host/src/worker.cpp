@@ -8,8 +8,11 @@
 //   {"do": "hand", "index", "seen", "whole", "over", "events"}
 //       from somebody who looks at the window elsewhere: the last picture that arrived there, and what they did since (screen.h).
 //       `whole` asks for all of it again, and `over` ends it, as 15 seconds without a word do
+//   {"do": "live", "line", "offer"}           somebody wants to play the plugins from a page (live.h), or with "over", no longer
 // It says:
 //   {"type": "loaded", "id"}
+//   {"type": "live", "line", "answer"}, or "over" and "why"
+//   {"type": "live", "plays": true}           renders have to wait, and those that were asked for are dropped. False: they may go on
 //   {"type": "piece", "id", "from", "frames", "end"}    and the sound: 32-bit float stereo, or nothing if it is silent
 //   {"type": "changed", "id", "index", "moved": {"<parameter>": value}, "holding"}
 //       and the new settings as a .vstpreset file, unless a knob is still held. What it renders from now on has the change
@@ -27,6 +30,7 @@
 #include <mutex>
 #include <thread>
 #include "commands.h"
+#include "live.h"
 #include "platform.h"
 #include "player.h"
 #include "remote.h"
@@ -127,6 +131,7 @@ class Worker {
     }
     if (!delivered_) delivered_ = true, deliver();
     noticeChanges();
+    live_.look();
     for (;;) {
       Message m;
       {
@@ -137,7 +142,40 @@ class Worker {
       try { obey(m.json); }
       catch (const std::exception& e) { say({ { "type", "problem" }, { "id", m.json.value("id", 0) }, { "message", e.what() } }); }
     }
+    takeTurns();
     if (player_ && !changing()) next();
+  }
+
+  // Whoever plays comes first. Only when nothing has sounded for a while do the plugins calculate a recording, and they
+  // go back at the next key, or once there is nothing left to calculate.
+  void takeTurns() {
+    bool open = live_.open(), plays = open && (live_.wanted() || !live_.rests());
+    if (open != hurries_) hurry(hurries_ = open);
+    if (plays != told_) {
+      told_ = plays;
+      if (plays) wishes_.clear();
+      say({ { "type", "live" }, { "plays", plays } });
+    }
+    if (!open) return giveBack();
+    for (auto& s : slots_) if (s.plugin && s.plugin->renewed) live_.hold();   // such as after another instrument was loaded into a sampler
+    if (!live_.held() || !player_) return;
+    if (!live_.wanted() && !plays) {
+      if (!wishes_.empty()) return;
+      if (Clock::now() - rendered_ < std::chrono::seconds(1)) return;  // the next part may be on its way
+    }
+    bool afresh = false;
+    Live::Setup setup;
+    for (auto& s : slots_) {
+      afresh = afresh || !s.plugin->live() || s.plugin->renewed;
+      if (s.plugin->live()) { if (s.plugin->renewed) s.plugin->restart(); } else s.plugin->live(true);
+      setup.chain.push_back(s.plugin.get());
+    }
+    player_->still(setup);
+    live_.release(std::move(setup), afresh);
+  }
+
+  void giveBack() {
+    for (auto& s : slots_) if (s.plugin && s.plugin->live()) s.plugin->live(false), fresh_ = true;
   }
 
   void obey(const Json& j) {
@@ -145,6 +183,12 @@ class Worker {
     if (what == "job") return open(j);
     if (what == "render") {
       if (j.at("id") == id_) wishes_.push_back({ j.at("from"), j.at("to") });
+      return;
+    }
+    if (what == "live") {
+      auto line = j.at("line").get<std::string>();
+      if (j.contains("offer")) live_.answer(line, j["offer"]);
+      else live_.hangUp("it was ended", line);
       return;
     }
     if (what == "rested") {                // somebody who looks from elsewhere never goes to another window
@@ -175,6 +219,7 @@ class Worker {
   }
 
   void open(const Json& j) {
+    live_.hold();                          // for a moment, unless there is something to load
     player_ = nullptr, wishes_.clear(), id_ = j.at("id"), layer_ = j.at("layer");
     auto& job = j.at("job");
     auto& chain = job.at("chain");
@@ -228,6 +273,12 @@ class Worker {
 
   void next() {
     while (!wishes_.empty()) {
+      if (live_.open()) {
+        if (told_) return wishes_.clear();   // it was asked before the word arrived that somebody plays
+        live_.hold();
+        if (live_.wanted()) return loop_->wake();
+      }
+      giveBack();
       auto& w = wishes_.front();
       w.to = std::min(w.to, player_->length());
       if (w.from >= w.to) {
@@ -244,6 +295,7 @@ class Worker {
   }
 
   void deliver() {
+    rendered_ = Clock::now();
     if (!player_ || wishes_.empty()) return;
     if (!trouble_.empty()) {
       wishes_.clear(), fresh_ = true;
@@ -321,7 +373,10 @@ class Worker {
   std::deque<Wish> wishes_;
   int id_ = 0;
   bool fresh_ = true, inside_ = false, again_ = false, delivered_ = true;
-  Clock::time_point lastChange_ {};
+  Clock::time_point lastChange_ {}, rendered_ {};
+  bool told_ = false;                      // that somebody plays
+  bool hurries_ = false;
+  Live live_ { [](const Json& j) { say(j); }, [this] { loop_->wake(); } };
   Remote remote_ { [](Message m) { say(m.json, std::move(m.bytes)); }, [this](size_t index) {
     { std::lock_guard guard(lock_); inbox_.push_back({ { { "do", "rested" }, { "index", index } }, {} }); }
     loop_->wake();

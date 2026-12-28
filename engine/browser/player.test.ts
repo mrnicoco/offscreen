@@ -195,3 +195,39 @@ test('a part of the film is written as a file here', async () => {
   assert.match(await run(w => w.player.write({ from: 2, to: 1 }).catch(e => e.message)), /nothing to write/)
   await run((w, p) => w.player.load(p), project)
 })
+
+test('a part of the film sounds the same after another version of it', async () => {
+  const louder = structuredClone(project); louder.tracks[1].level_db = -3
+  const [a, b, again]: number[][] = await run(async (_, [a, b]) => {
+    const worker = new Worker('/engine/browser/worker.ts', { type: 'module' }), out = []
+    worker.postMessage({ do: 'start', files: `${location.origin}/files/` })
+    for (const [ref, version] of [a, b, a].entries()) {
+      worker.postMessage({ do: 'load', project: version, headphones: false })
+      worker.postMessage({ do: 'part', ref, from: 4, to: 7 })
+      out.push(await new Promise((done, failed) => { worker.onmessage = ({ data }) => (data.sound ? done(Array.from(data.sound)) : failed(new Error(data.mistake))) }))
+    }
+    worker.terminate()
+    return out
+  }, [project, louder])
+  assert.equal(a!.length, 2 * 3 * 48000)
+  const apart = (x: number[], y: number[]) => x.reduce((most, v, i) => Math.max(most, Math.abs(v - y[i]!)), 0)
+  assert.ok(apart(a!, b!) > 0.01)
+  assert.ok(apart(a!, again!) < 1e-4, `${apart(a!, again!)} apart`)
+  const engine = await Engine.start()
+  engine.ask({ do: 'load', project: louder }); engine.ask({ do: 'seek', seconds: 4 }); engine.ask({ do: 'seek', seconds: 4 })
+  assert.ok(apart(b!, Array.from(engine.sound({ do: 'render', frames: 3 * 48000 }).sound)) < 1e-4)
+})
+
+test('a part of the film has the recordings of its instruments', async () => {
+  const instrument = { offscreen: 1, length_seconds: 4, tracks: [{ id: 'keys', source: { type: 'sampler', notes: [{ start: 0, pitch: 'A3', length: 3 }], groups: [{ id: 'all', zones: [{ id: 'a3', file: 'library/test/a3.wav', root: 'A3' }] }] } }] }
+  const peak: number = await run(async (_, project) => {
+    const worker = new Worker('/engine/browser/worker.ts', { type: 'module' })
+    worker.postMessage({ do: 'start', files: `${location.origin}/files/` })
+    worker.postMessage({ do: 'load', project, headphones: false })
+    worker.postMessage({ do: 'part', ref: 1, from: 0.5, to: 1.5 })
+    const sound: Float32Array = await new Promise((done, failed) => { worker.onmessage = ({ data }) => (data.sound ? done(data.sound) : failed(new Error(data.mistake))) })
+    worker.terminate()
+    return sound.reduce((most, x) => Math.max(most, Math.abs(x)), 0)
+  }, instrument)
+  assert.ok(peak > 0.1, `${peak}`)
+})

@@ -19,6 +19,7 @@ cd ui && npm ci && npm run dev       # http://localhost:5173, passes the rest on
 | `timeline` | Tracks, clips and patterns over time, the loop and the zoom |
 | `picture` | The film, its scenes, and what sounds can follow in it |
 | `notes` | The note editor, the drum editor and the library of patterns |
+| `live` | Playing the plugins of the studio PC at once: the direct line, the buffer that evens out the network, and MIDI keyboards |
 | `sound` | Layers, effects, modulators, automation curves and the mixer |
 | `sampler` | The library of instruments, how new ones come in, and the editor of a sampler |
 | `mix` | The screen with the places of the sounds around the listener, and their movement |

@@ -1,5 +1,4 @@
-// Measures what the engine calculated: loudness (ITU-R BS.1770), peak and silences.
-
+// Measures sound from the engine: loudness (ITU-R BS.1770), peak and silences.
 export type Measure = {
   seconds: number
   loudness: number | null             // LUFS over the whole file, or null for silence

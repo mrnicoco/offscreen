@@ -18,6 +18,7 @@ export type Env = {
   FILES: R2Bucket
   PAGES: Fetcher
   OFFSCREEN_PASSWORD?: string
+  ANTHROPIC_API_KEY?: string  // to understand free speech in the car. Without it, the car page knows its fixed commands
   OFFSCREEN_STORAGE?: string  // bytes in R2. It is free up to 10 GB, and costs money beyond
 }
 
@@ -61,7 +62,7 @@ export class Studio extends DurableObject<Env> {
   #open(url: string): Promise<App> {
     if (!this.#app) {
       this.#app = createApp({
-        url, password: this.env.OFFSCREEN_PASSWORD ?? '', store: this.#keep, plugins: () => this.#plugins, sound: new Wasm(this.#keep, this.env.RENDERER), readme,
+        url, password: this.env.OFFSCREEN_PASSWORD ?? '', store: this.#keep, plugins: () => this.#plugins, claude: this.env.ANTHROPIC_API_KEY ? { key: this.env.ANTHROPIC_API_KEY } : undefined, sound: new Wasm(this.#keep, this.env.RENDERER), readme,
         page: async path => new Response(null, { headers: { [shows]: path } }),
       }).then(app => {
         this.#plugins = new Plugins(app.projects, { computer: () => this.#computer(), pages: id => this.ctx.getWebSockets(id).filter(s => !this.#isComputer(s)) })

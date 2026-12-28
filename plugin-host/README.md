@@ -11,11 +11,13 @@ It keeps itself up to date. Every six hours it looks at [the release on GitHub](
 
 A program from before the installer can't do that: download the installer once and start it. It replaces the old one, and keeps the login and the list of plugins. To remove the program, use "Installed apps" in the settings of Windows.
 
-It then stays beside the clock and connects by itself. It only calls out to the server, and nothing on the home network is opened. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence. The window of the program and the icon beside the clock show how far it is, and which plugin is being checked.
+It then stays beside the clock and connects by itself. It only calls out to the server. Nothing on the home network is opened, except while somebody plays live. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence. The window of the program and the icon beside the clock show how far it is, and which plugin is being checked.
 
 Whatever you change in the window of a plugin is saved in the project: a knob when you let go of it, and a preset at the latest when you go to another window. It comes back with the project.
 
 The windows also open in the browser, on another computer than this one. There you can use the mouse, the wheel and the keys as if you sat here. Meanwhile the mouse of this PC moves by itself, and the window stays above the others. The hand only reaches the windows of the plugin, and not the rest of the PC. The PC must be unlocked.
+
+You can also play a plugin live from another computer in the same network, with a MIDI keyboard there: "Play live" in the Notes tab of the Studio. The keys and the sound go directly between the two computers. Windows may ask whether this program may use the network: allow it for private networks. A cable gives the shortest delay. On Wi-Fi, the Studio holds back a little more sound, as much as the network needs. The first time a large instrument is loaded, wait until it has read its samples.
 
 A PC that sleeps can't play plugins. Under "Keep this PC awake", choose how long this program holds it: while it is used, until 2 or 8 hours after the last use, or as long as it is connected. At first it is off, and Windows decides. Whatever you choose:
 
@@ -35,6 +37,7 @@ Only 64-bit VST 3 plugins are found, in the usual folder (`C:\Program Files\Comm
 - `host.cpp` keeps the connection, and one process for each layer. `PROTOCOL.md` describes the messages.
 - `worker.cpp` is that process. It plays beside the window of the plugin, and if the plugin crashes, only this process ends.
 - `player.cpp` turns a job into notes and movements, in blocks of 256 samples. From the start, the sound is always the same if the plugin allows it. From the middle, the plugins first play the two seconds before.
+- `live.cpp` plays for somebody at a keyboard elsewhere, in blocks of 128 samples, and holds the direct line to the page.
 - `remote.cpp` shows a window to a page, and `screen_win.cpp` takes its pictures and moves the mouse.
 - `update.cpp` gets a newer version, and `update_win.cpp` has it installed and brings the old one back if needed.
 - `awake.cpp` decides whether the PC may sleep.
@@ -53,4 +56,4 @@ build/tests/tour <folder>                                                     # 
 
 [Inno Setup](https://jrsoftware.org/isinfo.php) makes the installer from `installer/offscreen.iss`, and `tests/installer_test.ps1` tries it. `tests/update_test.ps1` lets the program update itself.
 
-It also builds on Linux, for the tests, but without windows. It uses Steinberg's VST 3 SDK (MIT licence), curl and JSON for Modern C++. VST is a registered trademark of Steinberg Media Technologies GmbH.
+It also builds on Linux, for the tests, but without windows. It uses Steinberg's VST 3 SDK (MIT licence), curl, JSON for Modern C++, and for the direct line libdatachannel and libjuice (MPL 2.0), usrsctp, plog and Mbed TLS. VST is a registered trademark of Steinberg Media Technologies GmbH.

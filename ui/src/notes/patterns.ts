@@ -1,5 +1,5 @@
 // The library: patterns belong to the project, and tracks place them. Editing a pattern changes every placement.
-import { nameOf, type Layer, type Note, type Obj, type Op, type Pattern, type Placement, type Project } from '../core/types.ts'
+import { type Control, nameOf, type Layer, type Note, type Obj, type Op, type Pattern, type Placement, type Project } from '../core/types.ts'
 import type { Tempo } from '../core/time.ts'
 import { beatOf, beatsOf, tidy } from './notes.ts'
 
@@ -68,6 +68,12 @@ function freeName(project: Project, name: string): string {
 const listOf = (track: string) => `${track}/source/placements`
 
 export const writeNotes = (pattern: Pattern, notes: Note[], label: string): Change => ({ label: `${label} in ${nameOf(pattern)}`, ops: [{ op: 'set', at: `patterns/${pattern.id}/notes`, value: notes as Obj[] }] })
+
+/** The same with the pedal and other controls, for a recording. */
+export function writeTake(pattern: Pattern, notes: Note[], controls: Control[] | undefined, label: string): Change {
+  const change = writeNotes(pattern, notes, label)
+  return controls ? { ...change, ops: [...change.ops, { op: 'set', at: `patterns/${pattern.id}/controls`, value: controls as unknown as Obj[] }] } : change
+}
 
 export function place(pattern: Pattern, track: string, layer: Layer, beat: number): Change & { placement: string } {
   const placement = freePlacement(layer, pattern.id)

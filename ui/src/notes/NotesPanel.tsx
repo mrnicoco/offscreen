@@ -6,17 +6,20 @@ import { keep as remember, kept } from '../core/keep.ts'
 import type { Shortcuts } from '../core/keys.ts'
 import { type Gesture, studio } from '../core/studio.ts'
 import { nameOf, type Layer, type Obj, type Note, type Op, type Placement } from '../core/types.ts'
+import { useStore } from '../core/store.ts'
 import { useKeys } from '../core/useKeys.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { useTempo } from '../core/useTempo.ts'
+import { connectKeyboard, forgetKeyboard, hearKeys, keyboard, type Hears } from '../live/keyboard.ts'
+import { endLive, goLive, live, playLive, plays, stayLive } from '../live/live.ts'
 import { count, lag } from './click.ts'
 import { fillRow, fills, moveHits, rowsOf, type Row } from './drums.ts'
 import { gridName, quantize, snap, stepOf, steps, type Grid } from './grid.ts'
 import { lengthName, Library } from './Library.tsx'
 import { choose, load, save } from './midi.ts'
 import { add, beatOf, beatsOf, clamp, copy, find, merge, move, pitchOf, remove, tidy, type Edited, type Picked } from './notes.ts'
-import { create, discard, gather, insidePattern, isDrums, lengthOf, makeOwn, onTrack, patternAt, place, players, rename, resize, startOf, uses, writeNotes } from './patterns.ts'
-import { padLetters, pianoLetters, Recorder } from './recorder.ts'
+import { create, discard, gather, insidePattern, isDrums, lengthOf, makeOwn, onTrack, patternAt, place, players, rename, resize, startOf, uses, writeNotes, writeTake } from './patterns.ts'
+import { bendOf, padLetters, pianoLetters, Recorder, withControls } from './recorder.ts'
 import { Surface, type Draft } from './Surface.tsx'
 import './notes.css'
 
@@ -29,7 +32,7 @@ type Recording = { recorder: Recorder; gesture: Gesture; before: Note[]; pattern
 
 export function NotesPanel() {
   const project = useStudio(s => s.project), selection = useStudio(s => s.selection), catalogue = useStudio(s => s.catalogue)
-  const listen = useStudio(s => s.listen), playing = useStudio(s => s.playing), id = useStudio(s => s.id)
+  const listen = useStudio(s => s.listen), computer = useStudio(s => s.computer), canLive = useStudio(s => s.live), playing = useStudio(s => s.playing), id = useStudio(s => s.id)
   const root = useRef<HTMLDivElement>(null), said = useRef<HTMLDivElement>(null)
   const [grid, setGrid] = useState<Grid>(() => kept('grid', { step: 0.25, triplet: false, snap: true })), [renaming, setRenaming] = useState<string>()
   const [loosePattern, setLoose] = useState<{ track: string; pattern: string }>()  // on the table without being in the film
@@ -112,21 +115,53 @@ export function NotesPanel() {
       if (hit?.pad) studio.strike(`${track}/${hit.pad}`, pitch, velocity)
       return () => {}
     }
+    if (plays(`${track}/source`)) {  // on the studio PC, which plays the key as long as it is held
+      playLive(0x90, pitch, Math.max(1, Math.round(velocity * 127)))
+      return () => playLive(0x80, pitch, 0)
+    }
     const stop = track ? studio.strike(track, pitch, velocity, 4) : () => {}
     return () => { setTimeout(stop, 120) }
   }
-  const now = () => Math.max(0, studio.now() - (recording.current ? lag() : 0))
-  const press = (name: string, pitch: number, velocity: number) => {
+  const now = (ago = 0) => Math.max(0, studio.now() - ago / 1000 - (recording.current ? lag() : 0))
+  const press = (name: string, pitch: number, velocity: number, ago = 0) => {
     sounding.current.get(pitch)?.()
     sounding.current.set(pitch, strike(pitch, velocity))
-    const r = recording.current, at = r && studio.state.playing ? inside(now()) : undefined
-    if (r && at !== undefined) { r.recorder.press(name, pitch, velocity, at, performance.now() / 60000 * tempo.bpm(now()), drums); setTaken([...r.recorder.taken]) }
+    const r = recording.current, at = r && studio.state.playing ? inside(now(ago)) : undefined
+    if (r && at !== undefined) { r.recorder.press(name, pitch, velocity, at, (performance.now() - ago) / 60000 * tempo.bpm(now()), drums); setTaken([...r.recorder.taken]) }
   }
   const release = (name: string, pitch: number) => {
     sounding.current.get(pitch)?.(); sounding.current.delete(pitch)
     const r = recording.current
     if (r) { r.recorder.release(name, performance.now() / 60000 * tempo.bpm(now())); setTaken([...r.recorder.taken]) }
   }
+
+  // A MIDI keyboard. Its pedal holds the keys here, unless the studio PC does that.
+  const pedal = useRef<{ down: boolean; later: Set<number> }>({ down: false, later: new Set() })
+  const hear: Hears = (status, a, b, ago) => {
+    const kind = status >> 4, name = `midi ${a}`, there = plays(`${track}/source`), foot = pedal.current
+    if (kind === 9 && b) { foot.later.delete(a); return press(name, a, tidy(b / 127), ago) }
+    if (kind === 8 || kind === 9) {
+      const r = recording.current
+      r?.recorder.release(name, (performance.now() - ago) / 60000 * tempo.bpm(now()))
+      if (foot.down && !there) return void foot.later.add(a)
+      return release(name, a)
+    }
+    if (kind === 11 && a >= 120) return playLive(status, a, b)
+    const id = kind === 11 ? `cc${a}` : kind === 13 ? 'pressure' : kind === 14 ? 'bend' : undefined
+    if (there) playLive(0x80 | (status & 0x70), a, b)
+    if (id === 'cc64') {
+      foot.down = b >= 64
+      if (!foot.down) { for (const key of foot.later) release(`midi ${key}`, key); foot.later.clear() }
+    }
+    const at = id && recording.current && studio.state.playing && !drums ? inside(now(ago)) : undefined
+    if (at !== undefined) recording.current!.recorder.control(id!, kind === 11 ? b / 127 : kind === 13 ? a / 127 : bendOf(a, b), at)
+  }
+  const hears = useRef(hear); hears.current = hear
+  useEffect(() => hearKeys((...key) => hears.current(...key)), [])
+  // The line belongs to one track.
+  const lines = useStore(live, l => l.path), lineIs = useStore(live, l => l.is), delay = useStore(live, l => l.delay), midi = useStore(keyboard, k => k), sourceHere = `${track}/source`
+  useEffect(() => { if (track && live.state.path && live.state.path !== sourceHere) endLive() }, [sourceHere])
+  useEffect(() => { stayLive(!!taken) }, [!!taken, lineIs])
 
   // ----- recording: the pattern loops, and each pass adds to the last -----
   const stopRecording = () => {
@@ -135,11 +170,11 @@ export function NotesPanel() {
     recording.current = undefined
     r.stop(); setTaken(undefined)
     const played = r.recorder.finish(performance.now() / 60000 * tempo.bpm(studio.now()))
-    if (!played.length) return r.gesture.cancel()
+    if (!played.length && !r.recorder.moved.size) return r.gesture.cancel()
     const base = patternAt(r.gesture.base(), r.pattern)
     if (!base) return r.gesture.cancel()
     const out = [...(base.notes ?? []), ...played], what = `${played.length} ${drums ? (played.length === 1 ? 'hit' : 'hits') : played.length === 1 ? 'note' : 'notes'}`
-    const { label, ops } = writeNotes(base, out, `Recorded ${what}`)
+    const { label, ops } = writeTake(base, out, r.recorder.moved.size ? withControls(base.controls, r.recorder.moved, base.beats) : undefined, `Recorded ${what}`)
     r.gesture.update(ops); r.gesture.commit(label)
     studio.tell(`Kept ${what} as you played ${played.length === 1 ? 'it' : 'them'}. Quantize when you like.`)
   }
@@ -337,6 +372,11 @@ export function NotesPanel() {
           onClick={e => show(e, 'Tracks', all.map(x => ({ label: nameOf(x.layer), checked: x.track === track, run: () => studio.select({ layer: x.track, setting: null, items: [] }) })))}>{layer ? nameOf(layer) : 'No track'} ▾</button>
         <button className="button rec" aria-pressed={!!taken} disabled={!placement || !pattern} onClick={() => (taken ? stopRecording() : startRecording())}
           title={placement ? 'Play the pads or the keys while the pattern loops' : 'Put the pattern in the film first, then record'}>{taken ? 'Stop' : 'Record'}</button>
+        {layer?.source?.type === 'plugin' && <button className="button live" aria-pressed={lines === sourceHere && lineIs !== 'off'} disabled={lines !== sourceHere && !computer}
+          title={!computer ? 'The studio PC is not connected' : 'Play the plugin on the studio PC with the keys, and hear it here at once'}
+          onClick={() => { if (lines === sourceHere) endLive(); else if (canLive) void goLive(sourceHere); else studio.tell('The program on the studio PC is too old for this. Update it in the menu "Studio PC" at the top.') }}>{lines !== sourceHere ? 'Play live' : lineIs === 'opening' ? 'Connecting…' : delay === null ? 'Live' : `Live, ${delay} ms`}</button>}
+        <button className="button" aria-haspopup="menu" title="Play with a MIDI keyboard that is connected to this computer" onClick={e => midi.is === 'on'
+          ? show(e, 'MIDI keyboard', [{ title: midi.names.length ? midi.names.join(', ') : 'None is connected' }, { label: 'Stop listening to it', run: forgetKeyboard }]) : void connectKeyboard()}>{midi.is === 'on' && midi.names.length ? `${midi.names[0]} ▾` : 'MIDI keyboard'}</button>
         <div className="group" role="group" aria-label="Grid">
           {steps.map(s => <button key={s.step} className="button" aria-pressed={grid.step === s.step} onClick={() => setGrid({ ...grid, step: s.step })}>{s.name}</button>)}
           <button className="button" aria-pressed={grid.triplet} title="Three steps where there were two" onClick={() => setGrid({ ...grid, triplet: !grid.triplet })}>Triplet</button>

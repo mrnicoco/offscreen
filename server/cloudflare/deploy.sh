@@ -25,7 +25,7 @@ set --
 [ ! -f ../ui/dist/index.html ] || set -- --assets ../ui/dist
 if [ -n "${OFFSCREEN_PASSWORD:-}" ]; then
   [ "${#OFFSCREEN_PASSWORD}" -ge 12 ] || { echo "OFFSCREEN_PASSWORD needs 12 characters or more"; exit 1; }
-  jq -n '{ OFFSCREEN_PASSWORD: env.OFFSCREEN_PASSWORD }' > "$work/secrets.json"
+  jq -n '{ OFFSCREEN_PASSWORD: env.OFFSCREEN_PASSWORD } + (if (env.ANTHROPIC_API_KEY // "") != "" then { ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY } else {} end)' > "$work/secrets.json"
   set -- "$@" --secrets-file "$work/secrets.json"
 else echo "there is no OFFSCREEN_PASSWORD secret, so a studio without a password stays closed"; fi
 quiet npx wrangler deploy "$@"
