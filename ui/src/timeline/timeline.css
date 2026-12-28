@@ -1,0 +1,98 @@
+.timeline { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.timeline .whole { flex: none; height: 44px; padding: 5px 10px; background: #141517; cursor: pointer; touch-action: none; }
+.timeline .map { position: relative; height: 34px; }
+.timeline .map canvas { position: absolute; inset: 0; width: 100%; height: 34px; filter: brightness(1.75) saturate(.8); }
+.timeline .frame { position: absolute; top: -2px; bottom: -2px; border: 2px solid #fff; border-radius: 5px; background: rgb(255 255 255 / .1); cursor: grab; }
+.timeline .frame i { position: absolute; top: 0; bottom: 0; width: 10px; cursor: ew-resize; }
+.timeline .frame i:first-child { left: -5px; }
+.timeline .frame i:last-child { right: -5px; }
+.timeline .map .now { position: absolute; left: 0; top: -3px; bottom: -3px; width: 2px; background: var(--move-bright); pointer-events: none; }
+
+.timeline .scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+.timeline .film { position: relative; min-height: 100%; padding-bottom: 60px; }
+.timeline .top { position: sticky; top: 0; z-index: 6; display: flex; height: 80px; background: var(--desk); box-shadow: 0 1px 0 var(--line); }
+.timeline .corner { position: sticky; left: 0; z-index: 2; width: 232px; flex: none; display: flex; align-items: flex-end; gap: 3px; padding: 6px; background: var(--desk); }
+
+.timeline .ruler { position: relative; flex: none; cursor: pointer; touch-action: none; }
+.timeline .loop { position: absolute; left: 0; right: 0; top: 0; height: 21px; background: #d9dce0; cursor: crosshair; }
+.timeline .range { position: absolute; top: 1px; height: 19px; border-radius: 4px; background: #a9afb7; color: #fff; display: flex; align-items: center; justify-content: center; cursor: grab; }
+.timeline .range.on { background: var(--ink); }
+.timeline .range b { font-weight: 500; font-size: 12px; pointer-events: none; }
+.timeline .range span { position: absolute; top: 0; bottom: 0; width: 12px; background: var(--mid); cursor: ew-resize; }
+.timeline .range.on span { background: var(--move-bright); }
+.timeline .range span:first-child { left: 0; border-radius: 4px 0 0 4px; }
+.timeline .range span:last-child { right: 0; border-radius: 0 4px 4px 0; }
+.timeline .hint { position: sticky; left: 240px; padding-left: 8px; line-height: 21px; color: var(--soft); pointer-events: none; }
+.timeline .times { position: absolute; left: 0; right: 0; top: 21px; bottom: 0; overflow: clip; }
+.timeline .scene { position: absolute; top: 3px; height: 17px; padding-left: 5px; border-left: 2px solid var(--ink); font-weight: 500; }
+.timeline .scene > .cut { display: block; }
+.timeline .scene > i { position: absolute; left: -6px; top: -3px; width: 11px; height: 22px; cursor: ew-resize; }
+.timeline .point { position: absolute; top: 20px; z-index: 1; }
+.timeline .cue { position: absolute; width: 11px; height: 11px; margin-left: -5px; rotate: 45deg; border-radius: 2px; background: var(--ink); cursor: ew-resize; }
+.timeline .cue:hover { background: var(--move); }
+.timeline .said { position: absolute; top: 19px; width: 13px; height: 13px; margin-left: -1px; border-radius: 7px 7px 7px 0; rotate: 0deg; background: var(--move-bright); z-index: 2; }
+.timeline .said:hover { background: var(--move); }
+.timeline .naming { position: absolute; left: 0; top: -2px; width: 150px; height: 22px; padding: 0 5px; border: 1px solid var(--ink); border-radius: 3px; background: #fff; z-index: 3; }
+.timeline .tick { position: absolute; bottom: 0; height: 21px; border-left: 1px solid var(--line); padding-left: 4px; color: var(--soft); white-space: nowrap; pointer-events: none; }
+
+.timeline .row { position: relative; display: flex; border-bottom: 1px solid #dcdfe3; background: #f0f1f3; }
+.timeline .row.group, .timeline .row.bus { background: #e9ebee; }
+.timeline .row.layer { background: #f6f7f8; }
+.timeline .row.chosen { background: #fff; }
+.timeline .row.before::before, .timeline .row.after::before { content: ''; position: absolute; left: 0; right: 0; height: 3px; background: var(--move); z-index: 7; }
+.timeline .row.before::before { top: -2px; }
+.timeline .row.after::before { bottom: -2px; }
+.timeline .row.into { box-shadow: inset 0 0 0 3px var(--move); }
+.timeline .row.into > .head { background: var(--move-pale); }
+.timeline .head { position: sticky; left: 0; z-index: 5; width: 232px; flex: none; display: flex; align-items: center; gap: 4px; padding-right: 5px; background: var(--desk); box-shadow: 1px 0 0 var(--line); cursor: pointer; touch-action: none; }
+.timeline .row.chosen > .head { background: #fff; }
+.timeline .row.group > .head { font-weight: 600; }
+.timeline .row.track > .head { font-weight: 500; }
+.timeline .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); }
+.timeline .fold { width: 18px; height: 26px; flex: none; display: grid; place-items: center; color: var(--soft); }
+.timeline .fold[aria-expanded=true] svg { rotate: 90deg; }
+.timeline .head .field { height: 26px; }
+.mini { width: 22px; height: 24px; flex: none; display: grid; place-items: center; font-weight: 500; color: var(--soft); box-shadow: inset 0 0 0 1px #c3c8ce; }
+.mini:hover { background: var(--field); color: var(--ink); }
+.mini.moves { color: var(--move-text); box-shadow: inset 0 0 0 1px var(--move); }
+.mini[aria-pressed=true] { background: var(--ink); color: #fff; box-shadow: none; }
+.mini.solo[aria-pressed=true] { background: #ffd34d; color: var(--ink); }
+.timeline .row.layer .mini { height: 20px; }
+
+.timeline .lane .head { align-items: center; }
+.timeline .lane .head .name { display: block; max-width: 100%; height: 26px; text-align: left; font-weight: 500; }
+.timeline .body { position: relative; flex: 1; min-width: 0; }
+.timeline .body canvas { position: absolute; top: 0; pointer-events: none; }
+.timeline .clip { position: absolute; top: 3px; bottom: 4px; border-radius: 5px; overflow: clip; cursor: grab; touch-action: none; }
+.timeline .clip:hover { background: rgb(255 255 255 / .22); }
+.timeline .clip .name { position: sticky; left: 238px; display: inline-block; max-width: min(100%, 420px); padding: 2px 8px 0; font-weight: 500; pointer-events: none; }
+.timeline .clip .name b { margin-left: 7px; padding: 0 4px; border-radius: 3px; background: #fff; font-weight: 600; font-size: 12px; }
+.timeline .clip .name i { margin-left: 7px; font-style: normal; font-weight: 400; color: #3c3f44; }
+.timeline .clip.roomy:hover .name, .timeline .clip.roomy.chosen .name { padding-left: 25px; }
+.timeline .edge { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
+.timeline .edge.start { left: 0; }
+.timeline .edge.end { right: 0; }
+.timeline .clip:hover .edge, .timeline .clip.chosen .edge { background: rgb(17 18 20 / .2); }
+.timeline .clip .edge:hover { background: rgb(17 18 20 / .55); }
+.timeline .dot, .timeline .gain { opacity: 0; position: absolute; }
+.timeline .clip:hover :is(.dot, .gain), .timeline .clip.chosen :is(.dot, .gain) { opacity: 1; }
+.timeline .dot { top: 1px; width: 15px; height: 15px; border: 2px solid transparent; cursor: ew-resize; }
+.timeline .dot::after { content: ''; position: absolute; inset: 0; border-radius: 6px; background: #fff; border: 2.5px solid var(--ink); }
+.timeline .dot:hover::after, .timeline .gain:hover::after { background: var(--move-bright); }
+.timeline .dot.in { translate: 0 0; }
+.timeline .gain { left: 50%; bottom: 3px; width: 34px; height: 13px; margin-left: -17px; cursor: ns-resize; }
+.timeline .gain::after { content: ''; position: absolute; left: 2px; right: 2px; top: 4px; height: 5px; border-radius: 3px; background: var(--ink); box-shadow: 0 0 0 1.5px #fff; }
+.timeline .ghost { position: absolute; top: 3px; bottom: 4px; border-radius: 5px; border: 2px dashed var(--ink); background: rgb(255 255 255 / .7); padding: 1px 7px; font-weight: 500; overflow: hidden; white-space: nowrap; pointer-events: none; }
+.timeline .beyond { position: absolute; top: 80px; bottom: 0; right: 0; background: #d9dce0; opacity: .75; pointer-events: none; }
+
+.timeline .playhead { position: absolute; top: 80px; bottom: 0; width: 0; z-index: 4; pointer-events: none; }
+.timeline .playhead > div { position: absolute; left: -1px; top: 0; bottom: 0; width: 2px; background: var(--ink); box-shadow: 0 0 0 1px rgb(255 255 255 / .6); }
+.timeline .playhead span { position: sticky; top: 74px; display: block; width: 12px; height: 9px; margin: -8px 0 0 -5px; background: var(--ink); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.timeline .snapline { position: absolute; top: 80px; bottom: 0; width: 1px; background: var(--move); z-index: 4; pointer-events: none; }
+.timeline .marquee { position: absolute; z-index: 4; border: 1.5px solid var(--ink); background: rgb(17 18 20 / .08); border-radius: 3px; pointer-events: none; }
+
+.timeline .clipbar { position: absolute; z-index: 4; display: flex; align-items: center; gap: 1px; height: 33px; padding: 3px; border-radius: 8px; background: var(--ink); color: #fff; box-shadow: 0 6px 20px rgb(17 18 20 / .35); }
+.timeline .clipbar button { height: 27px; padding: 0 10px; font-weight: 500; white-space: nowrap; }
+.timeline .clipbar button:hover { background: #3c3f44; }
+.timeline .clipbar button[aria-pressed=true] { background: #ffd34d; color: var(--ink); }
+html[data-cursor] .timeline .clipbar { display: none; }

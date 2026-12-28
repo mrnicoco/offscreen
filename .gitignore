@@ -3,5 +3,6 @@ build/
 node_modules/
 /projects/
 .env
+ui/dist/
 engine/wasm/dist/
 .wrangler/
