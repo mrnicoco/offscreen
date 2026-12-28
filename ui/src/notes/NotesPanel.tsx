@@ -225,23 +225,28 @@ export function NotesPanel() {
     if (best) return openPlacement(best.track, best.placement)
     if (track) { studio.select({ items: [] }); queueMicrotask(() => setLoose({ track, pattern: which })) }
   }
-  // The bar of the playhead if it is free there, else the nearest free bar.
-  const freeBeat = (on: Layer, beats: number) => {
+  // The bar of the playhead if it is free there, else the nearest free bar. The last one may go on after the film.
+  const freeBeat = (on: Layer, beats: number): number | undefined => {
     const at = tempo.bar(Math.max(starts, tempo.beats(studio.now()))).beat - starts, end = tempo.beats(project.length_seconds) - starts
     const taken = (on.source?.placements ?? []).map(p => [p.beat ?? 0, (p.beat ?? 0) + (p.beats ?? patternAt(project, p.pattern)?.beats ?? 0)] as const)
-    const ok = (b: number) => b >= 0 && b + beats <= end + 1e-6 && !taken.some(([from, to]) => from < b + beats - 1e-6 && to > b + 1e-6)
-    for (let k = 0; k * bar <= end; ++k) for (const b of [at + k * bar, at - k * bar]) if (ok(b)) return tidy(b)
-    return Math.max(0, tidy(at))
+    for (const last of [end - beats, end - 1]) for (let k = 0; k * bar <= end; ++k) for (const b of [at + k * bar, at - k * bar])
+      if (b >= 0 && b <= last + 1e-6 && !taken.some(([from, to]) => from < b + beats - 1e-6 && to > b + 1e-6)) return tidy(b)
+    return undefined
   }
+  const full = (on: Layer) => studio.tell(`${nameOf(on)} has no free place left. Drag the pattern to where you want it.`)
   const newPattern = () => {
     if (!layer) return studio.tell('Add an instrument or drum track first.')
-    const made = create(project, 'New pattern', bar, { track, layer, beat: freeBeat(layer, bar) })
-    run(made); studio.select({ layer: track, setting: null, items: [`${track}/source/placements/${made.placement}`] })
+    const beat = freeBeat(layer, bar), made = create(project, 'New pattern', bar, beat === undefined ? undefined : { track, layer, beat })
+    run(made)
+    if (!made.placement) { studio.select({ layer: track, items: [] }); queueMicrotask(() => setLoose({ track, pattern: made.pattern })); return full(layer) }
+    studio.select({ layer: track, setting: null, items: [`${track}/source/placements/${made.placement}`] })
   }
   const useHere = (which: string) => {
     const p = patternAt(project, which)
     if (!p || !layer) return
-    const made = place(p, track, layer, freeBeat(layer, p.beats))
+    const beat = freeBeat(layer, p.beats)
+    if (beat === undefined) return full(layer)
+    const made = place(p, track, layer, beat)
     run(made); studio.select({ layer: track, setting: null, items: [`${track}/source/placements/${made.placement}`] })
   }
   const makeThisOwn = () => {
@@ -288,7 +293,7 @@ export function NotesPanel() {
   )
   const setLength = (beats: number, repeat = false) => { if (pattern) run(resize(project, pattern, beats, repeat)) }
   const midiMenu = (e: MouseEvent<HTMLElement>) => {
-    const into = (on?: string) => () => choose(file => load(id!, file, studio.now(), on).then(remarks => studio.tell(remarks || `Added ${file.name}`), (x: Error) => studio.tell(x.message)))
+    const into = (on?: string) => () => choose(file => load(id!, file, studio.now(), on).then(remarks => studio.tell(on ? `Added ${file.name} to ${nameOf(layer!)}` : remarks || `Added ${file.name}`), (x: Error) => studio.tell(x.message)))
     show(e, 'MIDI files', [
       { title: 'Import at the playhead' }, ...(layer ? [{ label: `A MIDI file, onto ${nameOf(layer)}`, run: into(track) }] : []), { label: 'A MIDI file, onto new tracks', run: into() },
       { title: 'Export as a MIDI file' }, ...(pattern ? [{ label: 'This pattern', run: () => save(id!, { pattern: pattern.id }) }] : []),
