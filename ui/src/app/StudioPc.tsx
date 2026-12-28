@@ -1,18 +1,22 @@
+import { useEffect } from 'react'
 import { type MenuItem, openMenu } from '../controls/menu.tsx'
+import { useStore } from '../core/store.ts'
 import { type State, studio } from '../core/studio.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { resolve } from '../sound/address.ts'
 import { standingOf } from './pc.ts'
+import { getProgram, isOlder, lookForProgram, program } from './program.ts'
 
-const program = 'https://github.com/mrnicoco/offscreen/releases/tag/plugin-program'
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 // Always in the top bar: whether the PC with the plugins is there, and what it is doing. A click tells more.
 export function StudioPc() {
+  const there = useStudio(s => s.computer === true), version = useStudio(s => s.version), latest = useStore(program, s => s.latest), older = there && isOlder(version, latest)
+  useEffect(() => { void lookForProgram() }, [there])
   const is = useStudio(s => standingOf(s).is), says = useStudio(s => standingOf(s).says), more = useStudio(s => standingOf(s).more), share = useStudio(s => standingOf(s).share)
   return (
     <button className="button quiet pc" data-is={is} aria-haspopup="menu" title="The Windows computer that plays your plugins" onClick={e => openMenu(e.currentTarget, details(), 'Studio PC')}>
-      <span className="light" aria-hidden="true" /><span role={is === 'busy' ? undefined : 'status'}>{says}{more && <span className="wide">, {more}</span>}</span>
+      <span className="light" aria-hidden="true" /><span role={is === 'busy' ? undefined : 'status'}>{says}{more ? <span className="wide">, {more}</span> : older && is === 'on' && <span className="wide">, update ready</span>}</span>
       {share !== undefined && <span className="share" aria-hidden="true"><span style={{ width: `${Math.round(share * 100)}%` }} /></span>}
     </button>
   )
@@ -43,7 +47,8 @@ function details(): MenuItem[] {
   return [
     { title: connected(s), live: connected },
     ...(here ? [{ title: has(s), live: has }, { label: 'Search for new plugins', disabled: s.searching, run: () => studio.searchPlugins() }] : []),
-    { label: 'Get the program for Windows', hint: 'on GitHub', run: () => { window.open(program, '_blank', 'noopener') } },
+    ...(here && isOlder(s.version, program.state.latest) ? [{ title: 'This PC has an older program' }] : []),
+    { label: 'Download the program for Windows', ...(program.state.latest ? { hint: program.state.latest.split(' ')[0] } : {}), run: getProgram },
     ...(sounds.length ? ['-' as const, { title: 'Tracks that play a plugin' }, ...sounds] : []),
   ]
 }

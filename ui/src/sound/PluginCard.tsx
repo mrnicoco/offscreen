@@ -10,7 +10,8 @@ import { useStudio } from '../core/useStudio.ts'
 import { type Found, parametersOf, resolve } from './address.ts'
 import { Choices, Power, project } from './Choices.tsx'
 import { sourceItems } from './sources.ts'
-import { download, onWindows, openPluginWindow, showPluginWindow, view } from '../window/view.ts'
+import { getProgram } from '../app/program.ts'
+import { onWindows, openPluginWindow, showPluginWindow, view } from '../window/view.ts'
 import { useStore } from '../core/store.ts'
 import { idOf, isObj, objects, type Obj } from './types.ts'
 import { wordsOf } from './words.ts'
@@ -75,7 +76,7 @@ function Plugin({ at, earlier, later, fixed }: { at: string; earlier?: Op[]; lat
         {computer !== null && <button className="button window" aria-pressed={here || (open && !showsHere)} disabled={!computer || off} onClick={() => { if (here || (open && !showsHere)) studio.openWindow(at, false); else openPluginWindow(at) }}>{here || (open && !showsHere) ? 'Close its window' : opening ? 'Opening its window…' : open ? 'Show its window' : showsHere ? 'Open its window' : 'Open its window on the PC'}</button>}
         {computer === false && <p className="soft note">The studio PC is not connected, so its window can't open.</p>}
         {open && !here && <p className="soft note">Its window is open on the screen of the studio PC.</p>}
-        {computer && !shows && !onWindows && <p className="soft note">To see and use its window here, install the <a href={download}>new plugin program</a> on the PC.</p>}
+        {computer && !shows && !onWindows && <p className="soft note">To see and use its window here, <button className="link" onClick={getProgram}>download the new plugin program</button> and start it on the PC.</p>}
         {opening && <p className="soft note">The studio PC opens its window. Large plugins take a while.</p>}
         {shared.length > 0 && <div className="knobs two">{shared.map(n => <Setting key={n} at={`${at}/parameters/${n}`} />)}</div>}
         <p className="soft note">{typeof plugin.state === 'string' ? 'What you set in its window is saved in this project.' : 'What you change in its window will be saved in this project.'}</p>

@@ -312,7 +312,7 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   page.send({ do: 'plugins' })  // a page that opens now sees it too
   assert.deepEqual((await page.next('plugins', m => m.scan)).scan, { done: 11, of: 87, name: 'Surge XT' })
   pc.send({ type: 'ready', computer: 'STUDIO', plugins })
-  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', shows: false, searching: false, plugins })
+  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', shows: false, version: '', searching: false, plugins })
   pc.send({ type: 'baking', layer, project: 'window', key: job.key, done: 0.5 })
   assert.deepEqual(await page.next('baking'), { type: 'baking', path: 'strings/source', key: job.key, done: 0.5 })
   const bring = async (name: string) => {

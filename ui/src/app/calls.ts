@@ -5,6 +5,7 @@ import { openWindow } from '../find/find.ts'
 import { addMarker } from '../picture/Picture.tsx'
 import { side, writeComment } from '../talk/side.ts'
 import { addMenu } from '../timeline/actions.ts'
+import { getProgram } from './program.ts'
 import { showTime } from '../timeline/view.ts'
 
 // A new window can only open after the find box has closed.
@@ -24,5 +25,6 @@ export const calls: (Call & { run: () => void })[] = [
   { name: 'Redo', words: 'again', run: () => studio.redo() },
   { name: 'Show the history', words: 'changes versions restore', run: () => side.set({ tab: 'history' }) },
   { name: 'Search for new plugins', hint: 'on the studio PC', words: 'vst scan instruments effects windows computer', run: () => studio.searchPlugins() },
+  { name: 'Download the plugin program', hint: 'for the studio PC, Windows', words: 'install update vst exe computer get', run: getProgram },
   { name: 'Open the mixer', words: 'faders levels', run: () => studio.show('mixer') },
 ]

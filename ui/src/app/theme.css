@@ -51,6 +51,7 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 .field { height: 28px; padding: 0 8px; background: var(--field); border: 1px solid var(--line); border-radius: var(--round); }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .soft { color: var(--soft); }
+p .link { text-decoration: underline; text-underline-offset: 3px; }
 .moves { color: var(--move-text); }
 .grow { flex: 1; min-width: 0; }
 kbd { font: inherit; font-weight: 500; font-size: 12px; line-height: 18px; background: var(--field); border-radius: 4px; padding: 0 6px; min-width: 20px; text-align: center; box-shadow: 0 1px 0 #a9afb7; white-space: nowrap; }
