@@ -462,6 +462,55 @@ static void remote() {
   check(errors && d == 0, "another program hears the same sound, and mistakes do not stop it (difference)", d);
 }
 
+static void plugins() {
+  namespace fs = std::filesystem;
+  auto folder = (fs::temp_directory_path() / "offscreen-plugins-test").string();
+  fs::remove_all(folder), fs::create_directories(folder + "/baked");
+  auto p = project(parse(R"([{"id": "keys", "start": 1, "source": {"type": "plugin", "tail_s": 0.5, "midi": {"channel": 2},
+      "plugins": [{"id": "piano", "plugin": "0123456789ABCDEF0123456789ABCDEF", "state": "plugins/a.vstpreset",
+                   "parameters": {"7": 0.25, "48": {"value": 0.5, "modulators": [{"id": "wobble", "type": "lfo", "rate_hz": 2, "depth": 0.3}]}}},
+                  {"id": "chorus", "plugin": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "bypass": true}],
+      "notes": [{"beat": 0, "beats": 1, "pitch": "C4"}, {"beat": 1, "beats": 1, "pitch": 64.5, "velocity": 1}],
+      "controls": [{"id": "bend", "points": [[0, 1]]}, {"id": "cc64", "points": [[0, 1], [3, 0]]}]}}])"), 6);
+  auto bake = [&](const Json& from) { return Engine(from, folder).bakes().at(0); };
+  auto b = bake(p);
+  auto& job = b.job;
+  check(b.path == "keys/source" && b.state == "missing" && job["chain"].size() == 1 && job["channel"] == 2 && job["notes"][1] == Json::array({ 0.5, 0.5, 1.0, 64.5, 1.0 }) && job["controls"]["bend"][0][1] == 0.75 && job["ends"] == 1.5,
+        "a plugin layer asks for a bake with its notes, pedal and pitch wheel (seconds)", job["seconds"]);
+  auto line = job["chain"][0]["parameters"]["48"];
+  double worst = 0;
+  size_t at = 0;
+  for (double t = 0; t < 2; t += 0.01) {
+    while (at + 2 < line.size() && line[at + 1][0] <= t) ++at;
+    double t0 = line[at][0], v0 = line[at][1], t1 = line[at + 1][0], v1 = line[at + 1][1];
+    worst = std::max(worst, std::abs(v0 + (v1 - v0) * (t - t0) / (t1 - t0) - (0.5 + 0.3 * std::sin(2 * kPi * 2 * t))));
+  }
+  check(worst < 0.002 && line.size() < 400, "an LFO moves a plugin parameter (largest error)", worst);
+
+  auto moved = p;
+  moved["tracks"][0]["start"] = 2, moved["tracks"][0]["level_db"] = -6, moved["tracks"][0]["inserts"] = parse(R"([{"type": "reverb"}])"), moved["length_seconds"] = 9;
+  auto changed = p;
+  changed["tracks"][0]["source"]["notes"][0]["pitch"] = 61;
+  check(bake(moved).key == b.key && bake(changed).key != b.key, "moving or mixing a layer keeps its bake, and a new note asks for another", 0);
+  check(peak(take(*std::make_unique<Engine>(p, folder), 3)) == 0, "a layer without a bake is silent (peak)", 0);
+
+  auto sound = play(project(Json::array({ tone(330) })), 2);
+  { WavWriter out(folder + "/baked/" + b.key + ".wav", true); out.write(sound[0].data(), sound[1].data(), sound[0].size()); out.close(); }
+  std::ofstream(folder + "/baked/index.json") << Json { { "keys/source", b.key } };
+  Engine ready(p, folder), old(changed, folder);
+  auto heard = take(ready, 4), before = take(old, 4);
+  for (auto& c : heard) c.erase(c.begin(), c.begin() + kRate);
+  double d = difference(sound, heard);
+  check(d < 1e-6 && ready.bakes()[0].state == "ready", "a bake plays at the place of its layer (difference)", d);
+  check(old.bakes()[0].state == "old" && peak(before) > 0.1, "until a new bake arrives, the last one plays (peak)", peak(before));
+
+  Studio studio(p, folder, 1);
+  studio.set("keys/source/piano/parameters/7", 0.9f);
+  auto now = studio.engine().bakes()[0];
+  check(now.state == "old" && now.job["chain"][0]["parameters"]["7"][0][1] == 0.9, "turning a knob of a plugin asks for another bake", 0);
+  fs::remove_all(folder);
+}
+
 static void mistakes() {
   struct { const char* what; std::function<void(Json&)> change; const char* expected; } cases[] = {
     { "an unknown setting", [](Json& p) { p["tracks"][0]["source"]["pitchh"] = 1; }, "\"pitchh\" is not known" },
@@ -480,6 +529,8 @@ static void mistakes() {
     { "a clip that chooses an unknown pad", [](Json& p) { p["patterns"] = parse(R"([{"id": "a", "beats": 1}])"), p["tracks"][0]["source"] = parse(R"({"type": "drums", "placements": [{"pattern": "a", "layers": ["b"]}]})"), p["tracks"][0]["children"] = Json::array({ starterPad(36) }); }, "chooses the pad \"b\"" },
     { "an unknown controller", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "synth", "controls": [{"id": "cc120", "points": [[0, 1]]}]})"); }, "\"cc0\" to \"cc119\"" },
     { "a time signature of 4/5", [](Json& p) { p["signatures"] = parse(R"([{"beat": 0, "beats": 4, "unit": 5}])"); }, "For 7/8" },
+    { "a plugin that follows a track", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "plugin", "plugins": [{"id": "a", "plugin": "0123456789ABCDEF0123456789ABCDEF", "parameters": {"1": {"value": 0, "modulators": [{"type": "follow"}]}}}]})"); }, "can't follow another track" },
+    { "a plugin without its name", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "plugin", "plugins": [{"id": "a", "plugin": "Serum"}]})"); }, "32 letters" },
     { "a fade out without an end", [](Json& p) { p["tracks"][0]["clips"] = parse(R"([{"id": "a", "fade_out_s": 1}])"); }, "needs a \"length\"" } };
   int good = 0;
   for (auto& c : cases) {
@@ -490,7 +541,7 @@ static void mistakes() {
     if (message.find(c.expected) != std::string::npos) ++good;
     else std::printf("      %s gave: %s\n", c.what, message.c_str());
   }
-  check(good == int(std::size(cases)), "mistakes in a project are explained (of 17)", good);
+  check(good == int(std::size(cases)), "mistakes in a project are explained (of 19)", good);
 }
 
 // Sets everything to random values within the allowed range, and moves half of it with fast LFOs.
@@ -539,7 +590,7 @@ static void speed() {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), mistakes(), abuse(), speed();
+  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), plugins(), mistakes(), abuse(), speed();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

@@ -1,6 +1,7 @@
 // Calculates the sound of a project, node by node.
 #include "engine.h"
 #include "builder.h"
+#include "plugin.h"
 
 namespace offscreen {
 
@@ -205,6 +206,22 @@ std::vector<Melody> Engine::melodies() const {
   return out;
 }
 
+std::vector<Bake> Engine::bakes() const {
+  std::map<std::string, Bake> out;
+  auto add = [&](const Source* s) {
+    auto* p = dynamic_cast<const Plugin*>(s);
+    const char* names[] { "ready", "old", "missing" };
+    if (p) out.insert({ p->path + " " + p->key, { p->path, p->key, names[int(p->state)], p->job } });
+  };
+  for (auto& n : nodes_) {
+    add(n->source.get());
+    if (auto* hits = dynamic_cast<const Hits*>(n->source.get())) for (auto& v : hits->voices) add(v->source.get());
+  }
+  std::vector<Bake> list;
+  for (auto& [name, bake] : out) list.push_back(std::move(bake));
+  return list;
+}
+
 Studio::Studio(const Json& project, std::string folder, int threads)
     : project_(project), folder_(std::move(folder)), workers_(threads), current_(std::make_unique<Engine>(project_, folder_, 0, &workers_)) {}
 
@@ -225,6 +242,7 @@ void Studio::set(const std::string& path, float value) {
   current_->set(path, value);
   auto& place = settingAt(project_, path);
   (place.is_object() ? place["value"] : place) = value;
+  for (auto& b : current_->bakes()) if (path.rfind(b.path + "/", 0) == 0) return replace(Json(project_));  // it needs another bake
 }
 void Studio::replace(const Json& project) {
   auto next = std::make_unique<Engine>(project, folder_, current_->position(), &workers_);

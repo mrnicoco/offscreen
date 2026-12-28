@@ -1,22 +1,11 @@
 // Turns a project file into an engine, and explains what is wrong with it if it can't.
 #include "builder.h"
 #include "kit.h"
-#include <mutex>
+#include "plugin.h"
 #include "score.h"
-#include "wav.h"
 
 namespace offscreen {
 namespace {
-
-std::shared_ptr<const Recording> recording(const std::string& path) {  // shared, so an edit does not read the file again
-  static std::mutex lock;
-  static std::map<std::string, std::weak_ptr<const Recording>> known;
-  std::lock_guard guard(lock);
-  if (auto r = known[path].lock()) return r;
-  auto r = readWav(path);
-  known[path] = r;
-  return r;
-}
 
 const std::vector<std::pair<std::string, Wave>> kWaves { { "sine", Wave::sine }, { "triangle", Wave::triangle }, { "saw", Wave::saw }, { "square", Wave::square } };
 const std::vector<std::pair<std::string, Lfo::Shape>> kLfoShapes { { "sine", Lfo::sine }, { "triangle", Lfo::triangle }, { "saw", Lfo::saw },
@@ -39,7 +28,7 @@ Json standardOscillators() { return Json::array({ Json { { "id", "main" }, { "wa
 
 class Builder {
  public:
-  Builder(Engine& e, const Json& project, std::string folder) : engine_(e), sequencer_(checked(project)), folder_(std::move(folder)) {
+  Builder(Engine& e, const Json& project, std::string folder) : engine_(e), sequencer_(checked(project)), tempo_(project.value("tempo", Json())), folder_(std::move(folder)) {
     engine_.length_ = project.value("length_seconds", 0.0);
     if (engine_.length_ <= 0) throw Error("project: \"length_seconds\" must be above 0");
 
@@ -159,7 +148,7 @@ class Builder {
     if (!j.is_object()) throw Error(at + ": expected an object");
     std::set<std::string> known { "type" };
     std::unique_ptr<Source> out;
-    switch (choose<int>(at, j.value("type", ""), { { "tone", 0 }, { "noise", 1 }, { "synth", 2 }, { "file", 3 }, { "drums", 4 } })) {
+    switch (choose<int>(at, j.value("type", ""), { { "tone", 0 }, { "noise", 1 }, { "synth", 2 }, { "file", 3 }, { "drums", 4 }, { "plugin", 5 } })) {
       case 0: {
         auto tone = std::make_unique<Tone>();
         tone->wave = choose(at, j.value("wave", "sine"), kWaves);
@@ -205,11 +194,16 @@ class Builder {
         out = std::move(drums);
         break;
       }
+      case 5: {
+        out = plugin(j, at, start);
+        known.insert({ "plugins", "file", "notes", "placements", "controls", "midi", "tail_s", "bend_range", "take" });
+        break;
+      }
       default: {
         auto player = std::make_unique<Player>();
         auto file = j.value("file", "");
         if (file.empty()) throw Error(at + ": \"file\" is missing");
-        try { player->recording = recording(file[0] == '/' ? file : folder_ + "/" + file); }
+        try { player->recording = recordingAt(file[0] == '/' ? file : folder_ + "/" + file); }
         catch (const Error& e) { throw Error(at + ": " + e.what()); }
         player->loop = j.value("loop", false) && player->recording->length() > 0;
         known.insert({ "file", "loop" });
@@ -218,6 +212,54 @@ class Builder {
     }
     fill(j, at, *out, known);
     return out;
+  }
+
+  std::unique_ptr<Source> plugin(const Json& j, const std::string& at, double start) {
+    auto out = std::make_unique<Plugin>();
+    out->path = at;
+    sequencer_.read(j, at, start, *out);
+    for (auto& p : out->placements)
+      if (p.shape.gain != 1 || p.shape.fadeIn > 0 || p.shape.fadeOut > 0) throw Error(at + ": a placement can't have a gain or fades on a plugin track. Use \"velocity\", or a curve on the level of the track");
+    out->tail = j.value("tail_s", 4.0), out->bendRange = j.value("bend_range", 2.0), out->turn = j.value("take", 1);
+    if (out->tail < 0 || out->tail > 60 || out->bendRange <= 0 || out->bendRange > 96) throw Error(at + ": \"tail_s\" goes from 0 to 60 seconds, and \"bend_range\" up to 96 semitones");
+    out->input = j.value("file", "");
+    if (!out->input.empty()) {
+      try { out->recording = recordingAt(folder_ + "/" + out->input); }
+      catch (const Error& e) { throw Error(at + ": " + e.what()); }
+    }
+    notes_ = &out->noteStarts;
+    if (!j.contains("plugins") || !j["plugins"].is_array() || j["plugins"].empty()) throw Error(at + ": \"plugins\" is a list with an instrument, then effects");
+    std::set<std::string> used { "plugins", "file", "notes", "placements", "controls", "midi" };
+    for (auto& p : j["plugins"]) {
+      Plugin::Chained c;
+      c.id = identity(p, at, "", used);
+      auto where = at + "/" + c.id;
+      only(p, where, { "id", "name", "plugin", "state", "parameters", "bypass" });
+      c.uid = p.value("plugin", ""), c.state = p.value("state", ""), c.bypassed = p.value("bypass", false);
+      if (c.uid.size() != 32 || c.uid.find_first_not_of("0123456789ABCDEF") != std::string::npos) throw Error(where + ": \"plugin\" is the 32 letters and digits that name a plugin in the list of installed plugins");
+      const Json parameters = p.value("parameters", Json::object());
+      for (auto& [number, value] : parameters.items()) {
+        auto to = where + "/parameters/" + number;
+        if (number.empty() || number.size() > 10 || number.find_first_not_of("0123456789") != std::string::npos) throw Error(to + ": a parameter goes by its number");
+        if (value.is_object() && !value.contains("value")) throw Error(to + ": \"value\" is missing");
+        auto setting = std::make_unique<Setting>();
+        load(value, to, *setting, { 0, 0, 1, "" });
+        if (follows(*setting)) throw Error(to + ": a plugin is played ahead of time, so it can't follow another track. Use an LFO, an envelope or a curve");
+        c.parameters.push_back({ number, std::move(setting) }), c.written.push_back(value.dump());
+      }
+      out->chain.push_back(std::move(c));
+    }
+    out->prepare(folder_, tempo_, start);
+    return out;
+  }
+
+  static bool follows(Setting& s) {
+    bool found = false;
+    for (auto& m : s.modulators) {
+      found |= dynamic_cast<Follower*>(m.get()) != nullptr;
+      m->visit([&](const char*, Setting& inner, Spec) { found |= follows(inner); });
+    }
+    return found;
   }
 
   void inserts(const Json& j, Node& node) {
@@ -458,6 +500,7 @@ class Builder {
   struct Target { std::string at, name; Send* send; };
   Engine& engine_;
   Sequencer sequencer_;
+  Tempo tempo_;
   std::string folder_;
   std::vector<std::unique_ptr<Node>> pool_;
   std::vector<std::unique_ptr<Effect>> spare_;
@@ -486,7 +529,7 @@ Json Engine::catalogue() {
   Json out;
   Tone tone; Noise noise; Synth synth; Oscillator oscillator; Player player; Lfo lfo; EnvelopeModulator envelope; Follower follower; Node node; Send send; Equaliser::Band band;
   out["layer"] = list(node), out["send"] = list(send);
-  out["sources"] = { { "tone", list(tone) }, { "noise", list(noise) }, { "synth", list(synth) }, { "file", list(player) }, { "drums", Json::object() } };
+  out["sources"] = { { "tone", list(tone) }, { "noise", list(noise) }, { "synth", list(synth) }, { "file", list(player) }, { "drums", Json::object() }, { "plugin", Json::object() } };
   out["oscillator"] = list(oscillator);
   for (auto& [name, create] : kEffects) out["effects"][name] = list(*create());
   out["drum_kit"] = Json::array();
@@ -505,7 +548,7 @@ Json& settingAt(Json& project, const std::string& path) {
     if (part == "main" && here->is_object() && here->value("type", "") == "synth" && !here->contains("oscillators"))
       (*here)["oscillators"] = standardOscillators();
     Json* next = nullptr;
-    for (auto* list : { "tracks", "children", "inserts", "sends", "bands", "oscillators", "modulators" })
+    for (auto* list : { "tracks", "children", "inserts", "sends", "bands", "oscillators", "modulators", "plugins" })
       if (here->is_object() && here->contains(list))
         for (auto& item : (*here)[list]) {
           auto standard = item.contains("to") ? "to-" + item.value("to", "") : item.value("type", "");

@@ -64,6 +64,9 @@ struct Melody {
   std::vector<Control> controls;
 };
 
+// A layer that plays plugins of another computer, and what that computer has to calculate.
+struct Bake { std::string path, key, state; Json job; };  // the state is "ready", "old" or "missing"
+
 struct SettingInfo { std::string path; float value; Spec spec; };
 
 class Engine {
@@ -88,6 +91,8 @@ class Engine {
   void captureStems(std::vector<std::vector<float>>* perStem) { captured_ = perStem; }
 
   std::vector<Melody> melodies() const;        // of every synth that is not muted, in the order of the project
+
+  std::vector<Bake> bakes() const;             // of every layer with plugins, each key once
 
   static Json catalogue();  // every source, effect and modulator with its settings and their ranges
 

@@ -21,6 +21,15 @@ void answer(std::ostream& out, const Json& reply, const std::vector<float>& soun
   out.flush();
 }
 
+// The layers with plugins. Those that need a bake come with their job.
+void addBakes(Json& reply, const Engine& engine) {
+  for (auto& b : engine.bakes()) {
+    Json j { { "path", b.path }, { "key", b.key }, { "state", b.state } };
+    if (b.state != "ready") j["job"] = b.job;
+    reply["bakes"].push_back(j);
+  }
+}
+
 }  // namespace
 
 int live(std::istream& in, std::ostream& out, int threads) {
@@ -34,7 +43,7 @@ int live(std::istream& in, std::ostream& out, int threads) {
       auto what = j.value("do", "");
       if (what == "check") {
         Engine engine(j.at("project"), j.value("folder", "."));
-        reply["length"] = engine.length(), reply["settings"] = engine.settings().size();
+        reply["length"] = engine.length(), reply["settings"] = engine.settings().size(), addBakes(reply, engine);
       } else if (what == "load") {
         auto folder = j.value("folder", ".");
         if (!studio || open != folder) studio = std::make_unique<Studio>(j.at("project"), folder, threads), open = folder;
