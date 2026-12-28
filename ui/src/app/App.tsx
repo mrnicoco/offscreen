@@ -6,6 +6,7 @@ import { startKeys } from '../core/keys.ts'
 import { studio } from '../core/studio.ts'
 import { useKeys } from '../core/useKeys.ts'
 import { useStore } from '../core/store.ts'
+import { look } from '../core/theme.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { openWindow, windows } from '../find/find.ts'
 import { Find } from '../find/Find.tsx'
@@ -27,14 +28,15 @@ import { openProject, TopBar } from './TopBar.tsx'
 const fromAddress = () => studio.open(new URLSearchParams(location.search).get('project'))
 
 export function App() {
-  const id = useStudio(s => s.id), ready = useStudio(s => !!s.project && !!s.catalogue)
+  const id = useStudio(s => s.id), ready = useStudio(s => !!s.project && !!s.catalogue), theme = useStore(look, s => s.theme)
   useEffect(() => {
     fromAddress()
     addEventListener('popstate', fromAddress)
     const stop = startKeys()
     return () => { removeEventListener('popstate', fromAddress); stop(); studio.open(null) }
   }, [])
-  return <>{!id ? <Projects /> : ready ? <Studio /> : <Opening />}<Toast /><MenuHost /></>
+  // Another theme makes the studio anew, so that everything drawn on a canvas takes its colours again.
+  return <>{!id ? <Projects /> : ready ? <Studio key={theme} /> : <Opening />}<Toast /><MenuHost /></>
 }
 
 function Opening() {

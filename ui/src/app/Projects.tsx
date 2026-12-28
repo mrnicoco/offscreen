@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { createProject, type Listed, listProjects } from '../core/server.ts'
 import { studio } from '../core/studio.ts'
 import type { Project } from '../core/types.ts'
+import { families } from '../core/colour.ts'
 import { fresh } from '../sound/edits.ts'
+import { Mark, Word } from './Logo.tsx'
 import { openProject } from './TopBar.tsx'
 
 const length = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`
 
 // What most films need. Anything can be moved, renamed or removed later.
-const groups = [{ id: 'sfx', name: 'SFX', kind: 'group', colour: '#2457d6', children: [] }, { id: 'score', name: 'Score', kind: 'group', colour: '#54647c', children: [] }, { id: 'dialogue', name: 'Dialogue', kind: 'group', colour: '#7a5c28', children: [] }]
+const groups = [{ id: 'sfx', name: 'SFX', kind: 'group', colour: families.sound, children: [] }, { id: 'score', name: 'Score', kind: 'group', colour: families.score, children: [] }, { id: 'dialogue', name: 'Dialogue', kind: 'group', colour: families.dialogue, children: [] }]
 
 export function Projects() {
   const [list, setList] = useState<Listed[]>(), [name, setName] = useState(''), file = useRef<HTMLInputElement>(null)
@@ -27,7 +29,7 @@ export function Projects() {
   }
   return (
     <div className="projects">
-      <h1>Offscreen</h1>
+      <h1 aria-label="Offscreen"><Mark size={176} /><Word height={52} /></h1>
       {list && list.length > 0 && <ul>{list.map(p => (
         <li key={p.id}><button onClick={() => openProject(p.id)}><b className="cut grow" style={{ fontWeight: 500 }}>{p.name || p.id}</b><span className="soft">{length(p.seconds)}</span></button></li>
       ))}</ul>}

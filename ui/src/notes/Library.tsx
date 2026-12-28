@@ -1,3 +1,4 @@
+import { solid } from '../core/colour.ts'
 import { memo, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { startDrag } from '../core/drag.ts'
 import { nameOf, type Pattern } from '../core/types.ts'
@@ -21,12 +22,12 @@ export function Library({ entries, open, bar, colour, renaming, edit, menu, crea
       <div className="nt-list">
         {!entries.length && <span className="nt-none">Patterns you make appear here, to use again anywhere.</span>}
         {entries.map(({ pattern: p, used, drums }) => (
-          <div key={p.id} className={`nt-pattern${p.id === open ? ' on' : ''}`} style={{ ['--nt-colour' as string]: p.colour ?? colour }} onContextMenu={e => { e.preventDefault(); menu(p.id, e) }}>
+          <div key={p.id} className={`nt-pattern${p.id === open ? ' on' : ''}`} style={{ ['--nt-colour' as string]: solid(p.colour ?? colour) }} onContextMenu={e => { e.preventDefault(); menu(p.id, e) }}>
             {renaming === p.id ? <Name name={nameOf(p)} done={name => rename(p.id, name)} /> : <>
               <button title="Drag it onto the timeline to use it again. Click to edit it." onKeyDown={e => { if (e.key === 'Enter') edit(p.id) }}
                 onPointerDown={e => { if (!e.button) startDrag(e, { kind: 'pattern', id: p.id }, { label: nameOf(p), click: () => edit(p.id) }) }}>
                 <b>{nameOf(p)}</b><small>{lengthName(p.beats, bar)}{used > 1 ? `, used ${used} times` : used ? '' : ', not used'}</small>
-                <Picture pattern={p} drums={drums} colour={p.colour ?? colour} />
+                <Picture pattern={p} drums={drums} colour={solid(p.colour ?? colour)} />
               </button>
               <button className="nt-more" aria-haspopup="menu" aria-label={`More for ${nameOf(p)}`} onClick={e => menu(p.id, e)}>▾</button>
             </>}

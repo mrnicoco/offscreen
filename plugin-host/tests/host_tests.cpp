@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include "awake.h"
 #include "commands.h"
 #include "platform.h"
 #include "player.h"
@@ -147,6 +148,35 @@ void digests() {
   CHECK(base64url("\xfb\xff") == "-_8");
 }
 
+void awake() {
+  using namespace std::chrono_literals;
+  const Power mains {}, battery { false, false, true, 80 }, low { false, false, true, 20 }, saving { false, true, true, 80 };
+  const AwakeWish never {}, two { 120 }, always { AwakeWish::kAlways }, anywhere { AwakeWish::kAlways, true };
+  CHECK(!whySleep(never, mains, 0s, 0s).empty());
+  CHECK(whySleep(two, mains, 119min, 0s).empty()), CHECK(!whySleep(two, mains, 120min, 0s).empty());
+  CHECK(whySleep(always, mains, 1000h, 29min).empty()), CHECK(!whySleep(always, mains, 0s, 30min).empty());
+  CHECK(!whySleep(always, battery, 0s, 0s).empty()), CHECK(whySleep(anywhere, battery, 0s, 0s).empty());
+  CHECK(!whySleep(anywhere, low, 0s, 0s).empty()), CHECK(!whySleep(anywhere, saving, 0s, 0s).empty());
+
+  auto place = std::filesystem::temp_directory_path() / hex(randomBytes(8));
+  std::filesystem::create_directories(place);
+  bool keeps = true;
+  auto heard = [&](const std::string&, bool k) { keeps = k; };
+  {
+    Awake a(place.string(), heard);
+    a.check();
+    CHECK(a.wish().minutes == AwakeWish::kNever), CHECK(!keeps);  // nobody asked for it
+    a.wish(anywhere);
+    CHECK(whySleep(anywhere, power(), 0s, 0s).empty() == keeps);
+  }
+  CHECK(Awake(place.string(), heard).wish().minutes == AwakeWish::kAlways), CHECK(Awake(place.string(), heard).wish().onBattery);
+  for (auto broken : { "", "{", R"({"minutes": "x", "on_battery": 3})", R"({"minutes": 7})" }) {
+    std::ofstream(place / "awake.json") << broken;
+    auto w = Awake(place.string(), heard).wish();
+    CHECK(w.minutes == AwakeWish::kNever && !w.onBattery);
+  }
+}
+
 }  // namespace
 
 
@@ -155,7 +185,7 @@ int main(int argc, char** argv) {
   if (args.size() == 1 && args[0] == "worker") return offscreen::worker();
   if (args.size() == 3 && args[0] == "scan") return scanFile(args[1], std::stoi(args[2]));
   folder = args.at(0);
-  digests(), timing(), automation(), settings(), chain(), throughWorker();
+  digests(), awake(), timing(), automation(), settings(), chain(), throughWorker();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   std::fflush(stdout);
   std::_Exit(failures ? 1 : 0);

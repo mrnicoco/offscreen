@@ -1,5 +1,6 @@
 // What the timeline shows: one row for each layer that is open, and in it the parts that can be seen and moved.
 import type { Clip, Layer, Pattern, Placement, Project } from '../core/types.ts'
+import { families } from '../core/colour.ts'
 import type { Tempo } from '../core/time.ts'
 
 export type RowKind = 'group' | 'track' | 'layer' | 'bus'
@@ -34,7 +35,6 @@ export type Part = {
   pattern?: Pattern
 }
 
-export const colours = { sound: '#2457d6', score: '#54647c', dialogue: '#7a5c28', bus: '#84888f' }
 export const title = (l: Layer) => l.name || l.id.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase())
 export const placementsOf = (l: Layer): Placement[] => (l.source?.placements as Placement[] | undefined) ?? []
 export const playsNotes = (l: Layer) => l.source?.type === 'drums' || l.source?.type === 'synth' || (l.source?.type === 'plugin' && !l.source.file)
@@ -62,13 +62,13 @@ export function rowsOf(project: Project, isOpen: (at: string, kind: RowKind) => 
   const walk = (list: Layer[], outside: string, depth: number, runs: Run[], colour: string | undefined, parent: RowKind | undefined, inClips?: Clip[]) => {
     for (const layer of list) {
       const at = outside + layer.id, kind = kindOf(layer, depth, parent), folds = !!layer.children?.length
-      const mine = colour && kind === 'layer' ? colour : layer.colour ?? colour ?? (kind === 'bus' ? colours.bus : playsNotes(layer) ? colours.score : undefined)
+      const mine = colour && kind === 'layer' ? colour : layer.colour ?? colour ?? (kind === 'bus' ? families.bus : playsNotes(layer) ? families.score : undefined)
       const here = runsIn(layer, runs).map((r, i) => (inClips?.[i]?.layers && !inClips[i]!.layers!.includes(layer.id) ? { ...r, absent: true } : r))
       const open = folds && isOpen(at, kind)
-      out.push({ at, layer, kind, depth, colour: mine ?? colours.sound, folds, open, runs: here })
+      out.push({ at, layer, kind, depth, colour: mine ?? (kind === 'group' && layer.children?.some(playsNotes) ? families.score : families.sound), folds, open, runs: here })
       if (!open) continue
       const clips = layer.clips ? runsOfClips(layer, here) : undefined
-      walk(layer.children!, `${at}/`, depth + 1, clips ? clips.map(c => c.run) : here, mine ?? (kind === 'group' ? undefined : colours.sound), kind, clips?.map(c => c.clip))
+      walk(layer.children!, `${at}/`, depth + 1, clips ? clips.map(c => c.run) : here, mine ?? (kind === 'group' ? undefined : families.sound), kind, clips?.map(c => c.clip))
     }
   }
   walk(project.tracks, '', 0, [{ zero: 0, from: 0, to: Infinity }], undefined, undefined)

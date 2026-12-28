@@ -24,7 +24,7 @@ const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(
 // Colours come from the page, so the graph follows its look.
 function ink(canvas: HTMLElement) {
   const css = getComputedStyle(canvas), of = (name: string, other: string) => css.getPropertyValue(name).trim() || other
-  return { line: css.color, faint: of('--edge', '#d3d7db'), soft: of('--soft', '#54575c'), moved: of('--move-bright', '#ff6a26'), sound: of('--sound', '#2457d6'), paper: of('--field', '#fff'), font: css.fontFamily }
+  return { line: css.color, faint: of('--edge', '#d3d7db'), soft: of('--soft', '#54575c'), moved: of('--move-line', '#a87c00'), chosen: of('--move', '#ffd400'), sound: of('--sound', '#d9512c'), paper: of('--field', '#fff'), font: css.fontFamily }
 }
 type Ink = ReturnType<typeof ink>
 
@@ -39,7 +39,7 @@ function paint(c: CanvasRenderingContext2D, found: Found, width: number, height:
   const rule = (x0: number, y0: number, x1: number, y1: number, colour = k.faint) => { c.strokeStyle = colour; c.lineWidth = 1; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke() }
   const put = (h: Handle, hot: boolean) => {
     handles.push(h)
-    c.beginPath(); c.arc(h.x, h.y, 5.5, 0, 7); c.fillStyle = k.paper; c.fill(); c.strokeStyle = hot ? k.moved : k.line; c.lineWidth = 2.5; c.stroke()
+    c.beginPath(); c.arc(h.x, h.y, 5.5, 0, 7); c.fillStyle = hot ? k.chosen : k.paper; c.fill(); c.strokeStyle = k.line; c.lineWidth = 2.5; c.stroke()
   }
 
   if (type === 'equaliser' || isFilter(type)) {

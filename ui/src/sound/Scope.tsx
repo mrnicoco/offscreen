@@ -50,7 +50,7 @@ export function Scope({ at }: { at: string }) {
     if (curve.length && r.moved) {  // what the automation alone would do
       c.beginPath(); for (let x = 0; x <= width; x += 2) c.lineTo(x, axis.toY(base + curveAt(curve, from + x / width * seconds))); c.stroke()
     }
-    c.strokeStyle = r.moved ? of(css, '--move-bright', '#ff6a26') : css.color; c.lineWidth = 2; c.stroke(line)
+    c.strokeStyle = r.moved ? of(css, '--move-line', '#a87c00') : css.color; c.lineWidth = 2; c.stroke(line)
     if (t >= 0) {
       c.fillStyle = css.color; c.fillRect(toX(t) - 0.5, 0, 1, height)
       c.beginPath(); c.arc(toX(t), axis.toY(r.read(t)), 4.5, 0, 7); c.fill()
@@ -83,7 +83,7 @@ export function Wavelet({ modulator, at }: { modulator: Obj; at: string }) {
     const rate = every ? (every.unit === 'beats' ? new Tempo(studio.state.project!).bpm(studio.now()) / 60 : studio.state.project!.fps ?? 24) / every.count : baseOf(modulator.rate_hz, { initial: 1, low: 0, high: 200, unit: 'Hz' })
     const wide = modulator.type === 'lfo' ? 2.5 / Math.max(0.05, rate) : 2, one = modulator.type === 'envelope', first = one ? 0 : Math.max(0, t) - wide / 2
     const toY = (v: number) => height / 2 - v / most * (height / 2 - 3)
-    c.strokeStyle = of(css, '--move-bright', '#ff6a26'); c.lineWidth = 1.5; c.beginPath()
+    c.strokeStyle = of(css, '--move-line', '#a87c00'); c.lineWidth = 1.5; c.beginPath()
     if (modulator.type === 'follow') { const y = toY(move(t)); c.moveTo(0, y); c.lineTo(width, y) }
     else for (let x = 0; x <= width; ++x) c.lineTo(x, toY(move(Math.max(0, first + x / width * wide))))
     c.stroke()

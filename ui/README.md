@@ -29,3 +29,10 @@ cd ui && npm ci && npm run dev       # http://localhost:5173, passes the rest on
 - `studio` in `core/studio.ts` holds the open project. `useStudio()` reads from it, and a component is only drawn again when what it reads has changed.
 - Keys act on the panel under the mouse first. A panel gives its keys to `useKeys()`, and the list of all keys (press `?`) is made from that.
 - What can be carried from one panel to another, such as a pattern or a point in the film, is in `core/drag.ts`.
+
+## The look
+
+- Offscreen is an instrument: calm surfaces, one yellow, and round things for all that can be turned. The mark in `app/Logo.tsx` is the O of the name, drawn as a knob that has left the screen. Below 40 pixels it goes without its scale.
+- Colours are variables in `app/theme.css`, once for light and once for dark. `core/theme.ts` keeps the choice. What is drawn on a canvas reads them from the page, and the studio is made anew when the theme changes.
+- Yellow (`--move`) is what is chosen and what moves by itself. It lies under dark text (`--on-move`) and is never a thin line or a text on white: `--move-line` and `--move-text` are for that. Red (`--alert`) is only for recording, clipping and mistakes.
+- A track has one colour in the project, and `core/colour.ts` makes a pastel and a solid from it that stay easy to read. Music is blue, effects are coral and dialogue is green.
