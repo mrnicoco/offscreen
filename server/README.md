@@ -7,7 +7,7 @@ cmake -S engine -B build && cmake --build build -j --target offscreen
 cd server && npm ci && npm start
 ```
 
-Then open http://localhost:4300. The page in `public/` is a small working one: it plays, moves levels, shows the history, and imports and exports MIDI. The full interface will replace it and use the same addresses.
+Then open http://localhost:4300. It serves the interface once `ui/` is built (`npm ci && npm run build` there), and the small page in `public/` until then.
 
 ## On Cloudflare
 

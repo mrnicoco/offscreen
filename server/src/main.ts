@@ -1,4 +1,5 @@
 // The Offscreen server on a computer: projects in a folder, and the engine as a program.
+import { existsSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -13,7 +14,8 @@ import { Native } from './native.ts'
 
 export type Options = { engine: string; data: string; host: string; port: number; url?: string; password?: string }
 
-const here = import.meta.dirname, pages = join(here, '../public')
+const here = import.meta.dirname, built = join(here, '../../ui/dist')
+const pages = existsSync(join(built, 'index.html')) ? built : join(here, '../public')  // the interface, or a small page while it is not built
 const isLocal = (host: string) => ['127.0.0.1', '::1', 'localhost'].includes(host)
 const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' }
 
