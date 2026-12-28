@@ -19,6 +19,7 @@ Keys logIn(const std::string& server, const std::string& computer, const std::at
 std::string renew(const std::string& server, Keys& keys);  // a new token. The keys change too, so keep them
 
 // Files of a project. `path` starts with a slash. A lost line is tried again a few times.
+// Without a token, a download may be sent on to another address, as GitHub does.
 void download(const std::string& server, const std::string& token, const std::string& path, const std::string& file);
 void upload(const std::string& server, const std::string& token, const std::string& path, const std::string& file, const std::atomic<bool>& stop);
 

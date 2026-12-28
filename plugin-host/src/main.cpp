@@ -7,6 +7,7 @@
 #include "commands.h"
 #include "host.h"
 #include "log.h"
+#include "update.h"
 #ifdef _WIN32
 #include "tray.h"
 #include <windows.h>
@@ -53,6 +54,7 @@ int main(int argc, char** argv) {
     if (command == "worker") return worker();
     if (command == "scan" && args.size() == 3) return scanFile(args[1], std::stoi(args[2]));
 #ifdef _WIN32
+    if (command == "update" && args.size() == 3) return finishUpdate(args[1], args[2]);
     if (command.empty() || command == "quiet") return tray(command == "quiet");
 #else
     if (command.empty()) return stayOn("");

@@ -5,7 +5,7 @@ import { type State, studio } from '../core/studio.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { resolve } from '../sound/address.ts'
 import { standingOf } from './pc.ts'
-import { getProgram, isOlder, lookForProgram, program } from './program.ts'
+import { getProgram, isOlder, lookForProgram, program, renewal } from './program.ts'
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
@@ -35,7 +35,7 @@ function has({ plugins, searching }: State): string {
 }
 
 function details(): MenuItem[] {
-  const s = studio.state, { is } = standingOf(s), here = is === 'on' || is === 'busy'
+  const s = studio.state, { is } = standingOf(s), here = is === 'on' || is === 'busy', now = renewal(s.version, program.state.latest, s.update)
   const sounds: MenuItem[] = s.bakes.map(b => {
     const layer = b.path.replace(/\/source$/, '')
     return {
@@ -47,7 +47,8 @@ function details(): MenuItem[] {
   return [
     { title: connected(s), live: connected },
     ...(here ? [{ title: has(s), live: has }, { label: 'Search for new plugins', disabled: s.searching, run: () => studio.searchPlugins() }] : []),
-    ...(here && isOlder(s.version, program.state.latest) ? [{ title: 'This PC has an older program' }] : []),
+    ...(here && now.says ? [{ title: now.says, live: (s: State) => renewal(s.version, program.state.latest, s.update).says ?? 'The program is up to date' }] : []),
+    ...(here && now.ask ? [{ label: 'Update the program now', run: () => studio.updateProgram() }] : []),
     { label: 'Download the program for Windows', ...(program.state.latest ? { hint: program.state.latest.split(' ')[0] } : {}), run: getProgram },
     ...(sounds.length ? ['-' as const, { title: 'Tracks that play a plugin' }, ...sounds] : []),
   ]

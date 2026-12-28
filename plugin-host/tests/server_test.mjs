@@ -83,7 +83,8 @@ try {
   const hello = await next('hello')
   assert.equal(hello.protocol, 1)
   const { plugins: list } = await next('ready'), scans = heard.filter(m => m.type === 'scanning')
-  if (scans.length) assert.ok(scans.at(-1).done === scans.at(-1).of && scans.at(-1).name === '' && scans.slice(0, -1).every(m => m.name && m.done < m.of))
+  // The last one comes twice if the line opens at that moment.
+  if (scans.length) assert.ok(scans.at(-1).done === scans.at(-1).of && scans.at(-1).name === '' && scans.every((m, i) => (m.done < m.of) === (m.name !== '') && m.done >= (scans[i - 1]?.done ?? 0)))
   assert.ok(list.some(p => p.plugin === tone && p.instrument) && list.some(p => p.name === 'mda Piano'))
   say({ do: 'describe', plugin: tone })
   assert.equal((await next('described')).parameters[0].name, 'Level')

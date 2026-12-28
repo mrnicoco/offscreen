@@ -14,7 +14,7 @@ namespace {
 constexpr const wchar_t* kName = L"Offscreen Plugins";
 constexpr const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr UINT kIcon = WM_APP + 1, kStatus = WM_APP + 2, kShow = WM_APP + 3, kSearch = WM_APP + 4, kLogged = WM_APP + 5, kAwake = WM_APP + 6;
-enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kLog, kQuit = 108, kStay, kBattery, kSleep };  // the installer says kQuit too
+enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kLog, kQuit = 108, kStay, kBattery, kSleep, kUpdate };  // the installer says kQuit too
 
 std::wstring self() { wchar_t s[32768]; GetModuleFileNameW(nullptr, s, 32768); return s; }
 
@@ -78,7 +78,8 @@ class Tray {
       SendMessageW(stay_, CB_ADDSTRING, 0, LPARAM(words));  // in the order of AwakeWish::kChoices
     battery_ = add(L"BUTTON", L"Also on battery, until 20 % are left", BS_AUTOCHECKBOX | WS_TABSTOP, 165, 418, 375, 24, kBattery);
     awakeLine_ = add(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS, 20, 446, 520, 20, 0);
-    start_ = add(L"BUTTON", L"Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 476, 380, 24, kStart);
+    start_ = add(L"BUTTON", L"Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 476, 180, 24, kStart);
+    update_ = add(L"BUTTON", L"Update automatically", BS_AUTOCHECKBOX | WS_TABSTOP | (Updater::can() ? 0 : WS_DISABLED), 210, 476, 200, 24, kUpdate);
     lines_ = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 20, 160, 520, 215, 0);
     SendMessageW(lines_, EM_SETLIMITTEXT, 0, 0);
     add(L"BUTTON", L"Open the log", WS_TABSTOP, 420, 474, 120, 26, kLog);
@@ -87,7 +88,9 @@ class Tray {
     restarted_ = RegisterWindowMessageW(L"TaskbarCreated");
     showIcon();
     auto folder = dataFolder();
-    server_ = Settings::load(folder).server;
+    auto settings = Settings::load(folder);
+    server_ = settings.server;
+    SendMessageW(update_, BM_SETCHECK, Updater::can() && settings.updates ? BST_CHECKED : BST_UNCHECKED, 0);
     SetWindowTextW(field_, wide(server_).c_str());
     startLog(folder, [w = window_](const std::string& s) { PostMessageW(w, kLogged, 0, LPARAM(new std::wstring(wide(s)))); });
     host_ = std::make_unique<Host>(folder, [w = window_](const std::string& s) { PostMessageW(w, kStatus, 0, LPARAM(new std::wstring(wide(s)))); },
@@ -211,6 +214,7 @@ class Tray {
     if (m == WM_COMMAND) switch (LOWORD(a)) {
       case IDOK: case kConnect: connect(); break;
       case kStart: startWithWindows(SendMessageW(start_, BM_GETCHECK, 0, 0) == BST_CHECKED); break;
+      case kUpdate: host_->update(SendMessageW(update_, BM_GETCHECK, 0, 0) == BST_CHECKED); break;
       case kStay: if (HIWORD(a) == CBN_SELCHANGE) wishAwake(); break;
       case kBattery: wishAwake(); break;
       case kSleep: SendMessageW(stay_, CB_SETCURSEL, 0, 0), wishAwake(); break;
@@ -225,7 +229,7 @@ class Tray {
     return DefWindowProcW(w, m, a, b);
   }
 
-  HWND window_ = nullptr, field_ = nullptr, line_ = nullptr, search_ = nullptr, lines_ = nullptr, bar_ = nullptr, start_ = nullptr, stay_ = nullptr, battery_ = nullptr, awakeLine_ = nullptr;
+  HWND window_ = nullptr, field_ = nullptr, line_ = nullptr, search_ = nullptr, lines_ = nullptr, bar_ = nullptr, start_ = nullptr, stay_ = nullptr, battery_ = nullptr, awakeLine_ = nullptr, update_ = nullptr;
   HFONT font_ = nullptr;
   HICON icon_ = nullptr;
   UINT dpi_ = 96, restarted_ = 0;

@@ -57,7 +57,10 @@ test('nobody gets in without the password', async () => {
   for (const path of ['/api/projects', '/api/catalogue', '/index.html', '/files/beat/renders/a.wav']) assert.equal((await fetch(url + path)).status, 401, path)
   assert.equal((await fetch(`${url}/mcp`, { method: 'POST', body: '{}' })).status, 401)
   assert.equal((await fetch(`${url}/login`, { method: 'POST', body: new URLSearchParams({ password: 'a wrong password' }) })).status, 403)
-  assert.match(await (await ask('/')).text(), /<title>Offscreen/)
+  const page = await ask('/')
+  assert.match(await page.text(), /<title>Offscreen/)
+  assert.deepEqual([page.headers.get('x-frame-options'), page.headers.get('x-offscreen-shows')], ['DENY', null])
+  assert.equal((await json('/there/is/none.js')).status, 404)
 })
 
 test('a page and Claude edit the same project, and it is still there after a restart', async () => {
@@ -200,6 +203,7 @@ test('Claude reads the parameters of a plugin and sees its window, without a pag
   assert.match(text, /64 x 64/)
   const seen = jpeg.decode(Buffer.from(picture.data, 'base64')), grey = (y: number) => seen.data[(y * 64 + 32) * 4]
   assert.ok(picture.mimeType === 'image/jpeg' && Math.abs(grey(10) - 40) < 12 && Math.abs(grey(50) - 200) < 12)
+  for (let i = 0; i < 100 && !asked.some(m => m.do === 'window' && !m.open); ++i) await new Promise(done => setTimeout(done, 20))  // it can come after the answer
   assert.deepEqual(asked.filter(m => m.do === 'window').map(m => m.open), [true, false])  // it leaves the screen as it was
   assert.ok(asked.some(m => m.do === 'hand' && m.over) && asked.some(m => m.do === 'hand' && m.seen === 2))
   tell({ type: 'window', layer, index: 0, at, open: true })  // now the person opened it
