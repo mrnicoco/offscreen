@@ -133,7 +133,7 @@ html[data-cursor=grab] *, html[data-carrying] * { cursor: grabbing !important; }
 .pc .share > span { display: block; height: 100%; background: var(--good); }
 @keyframes works { to { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .pc .light { animation: none !important; } }
-@media (max-width: 1680px) { .search kbd, .roomy { display: none; } }
+@media (max-width: 1680px) { .search kbd, .button .roomy { display: none; } }  /* a clip can be roomy too */
 @media (max-width: 1330px) { .wide, .wordmark svg + svg { display: none; } }
 
 .projects { min-height: 100vh; background: var(--move); color: var(--on-move); display: grid; place-content: center; justify-items: start; gap: 18px; padding: 40px; }
