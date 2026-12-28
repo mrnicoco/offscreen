@@ -1,0 +1,16 @@
+// How Offscreen runs on Cloudflare. All of it fits in the free plan.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "offscreen",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  "assets": { "directory": "public", "binding": "PAGES", "run_worker_first": true, "html_handling": "none" },
+  "durable_objects": { "bindings": [{ "name": "STUDIO", "class_name": "Studio" }, { "name": "RENDERER", "class_name": "Renderer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Studio", "Renderer"] }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "offscreen" }],
+  "observability": { "enabled": true }
+}

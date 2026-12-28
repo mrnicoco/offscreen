@@ -14,3 +14,30 @@ jobs:
       - run: cmake -S engine -B build && cmake --build build -j
       - run: ctest --test-dir build --output-on-failure
       - run: build/offscreen check engine/examples/orbit-ring.json && build/offscreen check engine/examples/patterns.json
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-7.0.5
+      - run: cmake -S engine -B build && cmake --build build -j --target offscreen
+      - name: Compile the engine to WebAssembly
+        run: |
+          [ -d ~/emsdk/upstream ] || { git clone --depth 1 https://github.com/emscripten-core/emsdk ~/emsdk && ~/emsdk/emsdk install 7.0.5 && ~/emsdk/emsdk activate 7.0.5; }
+          source ~/emsdk/emsdk_env.sh
+          sudo apt-get install -y --no-install-recommends nlohmann-json3-dev
+          mkdir -p "$RUNNER_TEMP/include" && cp -r /usr/include/nlohmann "$RUNNER_TEMP/include"
+          JSON_INCLUDE="$RUNNER_TEMP/include" sh engine/wasm/build.sh
+      - run: npm install --no-save --prefix engine/browser playwright@1 && npx --prefix engine/browser playwright install --with-deps --only-shell chromium
+      - run: node --test
+        working-directory: engine/wasm
+        env:
+          OFFSCREEN_ENGINE: ../../build/offscreen
+      - run: node --test player.test.ts
+        working-directory: engine/browser

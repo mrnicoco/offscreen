@@ -49,6 +49,7 @@ struct Modulator : Part {
   virtual void restart() = 0;  // back to the start of the layer. The settings are restarted by their owner
   virtual float tick(double t) = 0;  // t is in seconds from the start of the layer, negative before it
   virtual void skip(int64_t tick, int64_t count) = 0;  // the same as `count` ticks from `tick` on, calculated directly
+  bool bypassed = false;
 };
 
 struct CurvePoint {
@@ -85,7 +86,7 @@ class Setting {
     }
     float x = glide_;
     if (!curve.empty()) x += curveAt(t);
-    for (auto& m : modulators) x += m->tick(t);
+    for (auto& m : modulators) if (!m->bypassed) x += m->tick(t);
     x = convert(std::clamp(x, spec_.low, spec_.high));
     from_ = fresh_ ? x : to_;
     to_ = x;
@@ -140,25 +141,27 @@ inline float envelopeAt(double t, float attack, float hold, float decay) {
 
 struct Lfo : Modulator {
   enum Shape { sine, triangle, saw, square, steps, drift } shape = sine;
-  Setting rate, depth, offset;
+  Setting rate, depth, offset, fadeIn;
   uint64_t seed = 1;
+  std::function<double(double)> turns;  // counts the cycles until a moment, if they follow the beats or the frames of the film
 
   void visit(const Visit& f) override {
     f("rate_hz", rate, { 1, 0, 200, "Hz" });
     f("depth", depth, { 0, -1e6f, 1e6f, "" });
     f("phase", offset, { 0, -1, 1, "turns" });
+    f("fade_in_s", fadeIn, { 0, 0, 600, "s" });
   }
   void restart() override { turns_ = 0, ticks_ = 0; }
   float tick(double t) override {
-    rate.tick(t), depth.tick(t), offset.tick(t);
+    rate.tick(t), depth.tick(t), offset.tick(t), fadeIn.tick(t);
     keepRate();
-    double p = turns_ + double(ticks_) * speed_ * kTickSeconds + offset.now();
+    double p = (turns ? turns(std::max(0.0, t)) : turns_ + double(ticks_) * speed_ * kTickSeconds) + offset.now();
     double cycle = std::floor(p);
     if (t >= 0) ++ticks_;
-    return wave(p - cycle, int64_t(cycle)) * depth.now();
+    return wave(p - cycle, int64_t(cycle)) * depth.now() * (fadeIn.now() > 0 ? float(std::clamp(t / fadeIn.now(), 0.0, 1.0)) : 1.f);
   }
   void skip(int64_t tick, int64_t count) override {
-    depth.skip(tick, count), offset.skip(tick, count);
+    depth.skip(tick, count), offset.skip(tick, count), fadeIn.skip(tick, count);
     int64_t first = std::max<int64_t>(tick, 0), end = tick + count;
     if (rate.fixed()) {
       rate.skip(tick, count), keepRate();
@@ -256,6 +259,48 @@ struct Follower : Modulator {
 
  private:
   float value_ = 0;
+};
+
+// Something measured in the film, such as its movement or its brightness, or any other list of values over time.
+struct SignalModulator : Modulator {
+  Setting floor, full, smooth, depth;
+  std::shared_ptr<const std::vector<float>> values;
+  double rate = 24, start = 0;  // values per second, and where the layer starts in the project
+  const int64_t* hit = nullptr;
+
+  void visit(const Visit& f) override {
+    f("floor", floor, { 0, -1e6f, 1e6f, "" });
+    f("full", full, { 1, -1e6f, 1e6f, "" });
+    f("smooth_ms", smooth, { 80, 0, 20000, "ms" });
+    f("depth", depth, { 0, -1e6f, 1e6f, "" });
+  }
+  void restart() override {}
+  float tick(double t) override {
+    for (auto* s : { &floor, &full, &smooth, &depth }) s->tick(t);
+    double x = (t + start + (hit ? double(*hit) * kTickSeconds : 0)) * rate, half = smooth.now() * rate / 2000;
+    double value = half < 1e-9 ? at(x) : (area(x + half) - area(x - half)) / (2 * half);  // the mean around this moment
+    return std::clamp(float(value - floor.now()) / (full.now() == floor.now() ? 1.f : full.now() - floor.now()), 0.f, 1.f) * depth.now();
+  }
+  void skip(int64_t tick, int64_t count) override { for (auto* s : { &floor, &full, &smooth, &depth }) s->skip(tick, count); }
+  void prepare() {               // the sum of all values before each one, so that a long mean costs no more than a short one
+    sums_.assign(1, 0);
+    for (size_t i = 0; i + 1 < values->size(); ++i) sums_.push_back(sums_.back() + ((*values)[i] + (*values)[i + 1]) / 2.0);
+  }
+
+ private:
+  double at(double x) const {
+    x = std::clamp(x, 0.0, double(values->size() - 1));
+    size_t i = std::min(size_t(x), values->size() - 1), j = std::min(i + 1, values->size() - 1);
+    return (*values)[i] + ((*values)[j] - (*values)[i]) * (x - double(i));
+  }
+  double area(double x) const {  // below the straight lines between the values, which hold at both ends
+    double last = double(values->size() - 1);
+    if (x <= 0) return x * values->front();
+    if (x >= last) return sums_.back() + (x - last) * values->back();
+    size_t i = size_t(x);
+    return sums_[i] + ((*values)[i] + at(x)) / 2 * (x - double(i));
+  }
+  std::vector<double> sums_;
 };
 
 // Filter whose cutoff can move quickly without becoming unstable.

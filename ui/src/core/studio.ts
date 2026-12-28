@@ -2,8 +2,8 @@
 import { apply, untouched } from '../../../server/src/address.ts'
 import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
-import { connect, type Link, readCatalogue } from './server.ts'
-import type { Bake, Catalogue, Edit, Obj, Op, Project } from './types.ts'
+import { type Bake, connect, type Link, readCatalogue } from './server.ts'
+import type { Catalogue, Edit, Obj, Op, Project } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
 // and `items` are clips and placements, such as "boom/clips/first" or "drums/source/placements/verse".
@@ -21,9 +21,9 @@ export type State = {
   listen: Listen
   tab: Tab          // the panel below the timeline
   lanes: string[]   // the settings whose automation is open on the timeline
+  bakes: Bake[]     // the layers that play plugins, and whether their recordings are up to date
   connection: 'none' | 'opening' | 'open' | 'lost'
   message: string | null
-  bakes: Bake[]                             // of the layers with plugins
   baking: { [key: string]: number }         // how far a recording is, from 0 to 1
   computer: boolean | null                  // whether the studio PC is there, once it is known
 }
@@ -36,7 +36,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], connection: 'none', message: null, bakes: [], baking: {}, computer: null,
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null,
 }
 
 export class Studio {
@@ -72,7 +72,8 @@ export class Studio {
   #join(id: string) {
     const mine = () => this.state.id === id
     if (!this.state.catalogue) readCatalogue().then(catalogue => this.#set({ catalogue }), e => this.tell(e.message))
-    const { link, player } = connect(id, {
+    this.#link = connect(id, {
+      player: player => { this.#player = player },
       project: (project, edits) => {
         if (!mine()) return
         const first = !this.#confirmed
@@ -81,8 +82,8 @@ export class Studio {
         // After a lost connection: the edits that did not arrive are sent again.
         this.#pending = this.#pending.filter(p => p.undoes === undefined && !p.ops.every(op => untouched(project as unknown as Obj, op)))
         for (const p of this.#pending) this.#link!.edit(p.ref, p.label, p.ops)
-        const loop = this.state.loop.to > 0 ? this.state.loop : { from: 0, to: project.length_seconds, on: false }
-        this.#set({ edits, loop, connection: 'open', ...(first ? { selection: { layer: project.tracks[0]?.id ?? 'master', setting: null, items: [] } } : {}) })
+        const { loop } = this.state
+        this.#set({ edits, connection: 'open', ...(first ? { selection: { layer: project.tracks[0]?.id ?? 'master', setting: null, items: [] } } : {}) })
         this.#player!.load(project)
         if (loop.on) this.#player!.loop(loop)
         this.#show()
@@ -97,10 +98,15 @@ export class Studio {
         this.#set({ edits: [...this.state.edits, known] })
         this.#show()
       },
+      bakes: bakes => {
+        const ready = (list: Bake[]) => list.filter(b => b.state === 'ready').map(b => b.key).join()
+        if (ready(bakes) !== ready(this.state.bakes)) this.#player?.baked?.()
+        const waits = new Set(bakes.filter(b => b.state !== 'ready').map(b => b.key))
+        this.#set({ bakes, baking: Object.fromEntries(Object.entries(this.state.baking).filter(([key]) => waits.has(key))) })
+      },
       done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
       mistake: (message: string, ref?: number) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
-      bakes: bakes => { const waits = new Set(bakes.filter(b => b.state !== 'ready').map(b => b.key)); this.#set({ bakes, baking: Object.fromEntries(Object.entries(this.state.baking).filter(([key]) => waits.has(key))) }) },
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
       computer: computer => this.#set({ computer }),
       lost: () => {
@@ -109,8 +115,6 @@ export class Studio {
         setTimeout(() => { if (mine() && this.state.connection === 'lost') this.#join(id) }, Math.min(10_000, 500 * 2 ** this.#retry++))
       },
     })
-    this.#link = link
-    this.#player = player
   }
 
   // The project as the person sees it: what is kept, what is on its way, and what is in hand.
@@ -122,6 +126,12 @@ export class Studio {
     if (!this.#confirmed) return
     const project = share(this.state.project, this.#with(this.#hand))
     if (project !== this.state.project) this.#set({ project })
+  }
+  // The project as it would be after some operations.
+  preview(project: Project, ops: Op[]): Project {
+    const draft = structuredClone(project)
+    for (const op of ops) apply(draft as unknown as Obj, op)
+    return draft
   }
   #with(hand: Op[]): Project {
     const draft = structuredClone(this.#confirmed!)
@@ -194,10 +204,12 @@ export class Studio {
   reduction(at: string) { return this.#player?.reduction(at) ?? 0 }
   waveform(at: string): Promise<Waveform> { return this.#player?.waveform(at) ?? Promise.reject(new Error('no project is open')) }
   strike(at: string, pitch: number, velocity = 0.8, seconds = 2) { return this.#player?.strike(at, pitch, velocity, seconds) ?? (() => {}) }
-  setLoop(loop: Partial<Range & { on: boolean }>) {
+  // While a hand still pulls on the loop, only its picture changes.
+  setLoop(loop: Partial<Range & { on: boolean }>, heard = true) {
     const now = { ...this.state.loop, ...loop }
+    if (now.on && now.to <= now.from) Object.assign(now, { from: 0, to: this.state.project?.length_seconds ?? 0 })
     this.#set({ loop: now })
-    this.#player?.loop(now.on && now.to > now.from ? { from: now.from, to: now.to } : null)
+    if (heard) this.#player?.loop(now.on && now.to > now.from ? { from: now.from, to: now.to } : null)
   }
   // Hear or silence some layers or clips, for yourself only. The project does not change.
   hear(listen: Listen) { this.#set({ listen }); this.#player?.listen(listen) }

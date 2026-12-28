@@ -33,6 +33,7 @@ export type Layer = {
   key?: number | string; choke?: string; gated?: boolean
 }
 export type Comment = { id: string; at_seconds: number; address?: string; text: string; by?: string; done?: boolean }
+export type Marker = { id: string; at_seconds: number; name?: string; kind?: 'scene' | 'cue' }
 export type Film = { file: string; name?: string; fps?: number; width?: number; height?: number; offset_s?: number }
 export type Signal = { id: string; name?: string; rate: number; values: number[] }  // 0 to 1, measured in the film
 
@@ -40,14 +41,11 @@ export type Project = {
   offscreen: 1; name?: string; about?: string; fps?: number; length_seconds: number
   tempo?: { beat: number; bpm: number }[]; signatures?: { beat: number; beats: number; unit: number }[]
   patterns?: Pattern[]; master?: Pick<Layer, 'inserts' | 'level_db' | 'pan'>; tracks: Layer[]
-  comments?: Comment[]; film?: Film; signals?: Signal[]
+  comments?: Comment[]; markers?: Marker[]; film?: Film; signals?: Signal[]
 }
 
 // A step of the history. The server sends the operations of new steps only.
 export type Edit = { n: number; at: string; by: string; label: string; ops?: Op[]; undoes?: number[] }
-
-// The recording of a layer that plays plugins of the studio PC. "old" is from before the last change, and still plays.
-export type Bake = { path: string; key: string; state: 'ready' | 'old' | 'missing' }
 
 export type Spec = { initial: number; low: number; high: number; unit: string; depth?: true }  // a depth counts both ways from zero
 export type Specs = Record<string, Spec>

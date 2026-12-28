@@ -31,10 +31,25 @@ build/offscreen render engine/examples/orbit-ring.json ring.wav --stems stems
 
 - **Every setting** is a number, or an object with a `value`, a `curve` and `modulators`. The three are added together. The settings of a modulator work the same way, at any depth.
 - **Curves** are lists of `[seconds, offset]`. A third item, `"hold"` or `"smooth"`, says how to reach the next point.
-- **Modulators** are `lfo`, `envelope` (once, or on `every_note`) and `follow`, which tracks how loud another track is.
+- **Modulators** are `lfo`, `envelope` (once, or on `every_note`), `follow`, which tracks how loud another track is, and `signal`, which follows a signal of the film. `"bypass": true` switches one off.
+- **An LFO** has a `rate_hz`, or turns once `every_beats` or `every_frames` of the film, counted from its layer. `fade_in_s` lets it start slowly.
 - **Times inside a layer** count from the start of that layer, so moving it moves its notes, curves and LFOs too.
 - **Clips** place the same sound at several moments. They share all settings, and each clip can choose which layers play. A clip can also have an `offset` into the sound, a `length`, a `gain_db` and fades.
 - **Addresses** are the ids from the outside in: `boom/body/compressor/threshold_db/wobble/rate_hz`. An item without an id is called by its type, and a send by `to-` and its target.
+
+### The film
+
+```json
+{
+  "fps": 24, "film": { "file": "film/scene.mp4", "offset_s": 0 },
+  "signals": [{ "id": "light", "name": "Light in the window", "rate": 24, "values": [0.1, 0.1, 0.4, 0.9] }],
+  "markers": [{ "id": "door", "at_seconds": 12.5, "name": "The door opens", "kind": "cue" }],
+  "comments": [{ "id": "c1", "at_seconds": 12.5, "address": "boom", "text": "Too early?", "by": "You" }]
+}
+```
+
+- **Signals** are measured from the picture: one value for each moment, `rate` times a second from the start of the film, with straight lines between them. A `signal` modulator goes from 0 at `floor` to `depth` at `full`, and `smooth_ms` evens it out: `{ "type": "signal", "signal": "light", "floor": 0.1, "full": 0.9, "depth": 12 }`.
+- **Markers** are a `scene` or a `cue`. Markers, comments and the film itself make no sound, so the engine only keeps them.
 
 Mistakes are refused with the address of the problem and the values that are allowed.
 
@@ -59,6 +74,37 @@ A beat is a quarter note. `examples/patterns.json` shows all of this together.
 - **Drum pads** are ordinary layers with a `key`, the pitch that hits them. A pad plays its sound to the end. A hit cuts the other pads of the same `choke` group, and a `gated` pad stops with its note. Up to 16 hits of a pad overlap. `offscreen catalogue` includes a kit to start from.
 - **Controls** are what a player moves: `bend` in semitones, `pressure` and `cc0` to `cc119` from 0 to 1. The synth reacts to the bend, volume (7), pan (10), expression (11) and the pedal (64). The others are kept for plugins and MIDI files.
 
+## Plugins of another computer
+
+A `plugin` source plays VST 3 plugins that run on another computer. That computer plays the notes ahead of time and sends back a recording, a bake, so the project also plays when it is off.
+
+```json
+{ "id": "strings", "source": { "type": "plugin", "tail_s": 4,
+    "plugins": [
+      { "id": "synth", "name": "Surge XT", "plugin": "56534753786C6173757267652078742E", "state": "plugins/3f2a.vstpreset",
+        "parameters": { "48": 0.7, "112": { "value": 0.3, "modulators": [{ "type": "lfo", "rate_hz": 0.2, "depth": 0.2 }] } } },
+      { "id": "chorus", "plugin": "0123456789ABCDEF0123456789ABCDEF" }
+    ],
+    "placements": [{ "pattern": "theme", "beat": 0 }] } }
+```
+
+- **`plugins`** is an instrument, then the effects behind it. With a `file`, the recording plays through the effects instead. `plugin` is the class of the plugin, and `state` a `.vstpreset` file in the folder of the project. A state file never changes: another sound is another file.
+- **Parameters** go by their number, from 0 to 1. They move like any setting, but can't follow another track.
+- **Notes, patterns and controls** work as on a synth. A placement can't have a gain or fades. `bend_range` is the range of the pitch wheel in semitones, 2 by default, and `take` bakes again when it changes.
+- **Bakes** are `baked/<key>.wav`. The key comes from everything that shapes the sound, and nothing else: moving or mixing the layer keeps its bake, and undoing an edit finds the bake from before. `baked/index.json` holds the last key of each layer, `{"strings/source": "<key>"}`. That bake plays until the new one arrives.
+
+`offscreen jobs` lists the layers with their key, their state (`ready`, `old` or `missing`) and the job for the other computer:
+
+| In a job | |
+| --- | --- |
+| `seconds`, `ends` | The length to play with the tail, and the end of the last note. Silence at the end can be cut |
+| `tempo` | `[beat, bpm]`, from the start of the layer, which is second 0 and beat 0 |
+| `input` | The recording that goes into the first plugin, if any |
+| `chain` | The plugins, with their `state` and `parameters`: `[second, value]` with straight lines in between |
+| `notes` | `[start, length, length with the pedal, pitch, velocity]`. A pitch can lie between two keys |
+| `controls` | `bend`, `pressure` and `cc0` to `cc119`, from 0 to 1. A value holds until the next one, and `bend` rests at 0.5 |
+| `channel`, `take` | The MIDI channel from 1 to 16, and the take |
+
 ## MIDI files
 
 ```sh
@@ -70,6 +116,20 @@ build/offscreen export-midi film.json film.mid
 An import makes one track and one pattern for each track and channel, with the tempo, time signatures and controls. Channel 10 becomes a drum track. Added to a project, the notes follow its tempo, unless `--own-tempo` keeps the timing of the file. Lyrics, markers and SysEx messages are not kept, and neither are changes of instrument inside a track.
 
 An export writes the notes that are not muted, with the repeats written out. MIDI holds no sound, so effects, fades and the settings of a synth stay behind.
+
+## In a web page
+
+`wasm/build.sh` compiles the engine to WebAssembly with Emscripten, into `wasm/dist` (0.3 MB when compressed). It has no threads and no file system, and gives the same sound.
+
+| | |
+| --- | --- |
+| `wasm/engine.ts` | The commands of `src/live.h` as one object, for a page, a worker, Node or Cloudflare |
+| `browser/player.ts` | Plays a project in a page: play, seek, loop, hear a part alone, turn knobs, strike single keys, draw waveforms, meters. The engine runs in the background, so the page stays smooth |
+
+```sh
+cd engine/wasm && OFFSCREEN_ENGINE=../../build/offscreen node --test     # compares it with the program
+cd engine/browser && node --test                                         # compares what Chrome plays, needs Playwright
+```
 
 ## Order inside a layer
 
@@ -87,4 +147,4 @@ An LFO whose own speed moves can't jump, and neither can a note whose pitch it b
 
 ## Not there yet
 
-Plugin tracks, reading formats other than WAV and surround sound. Drum tracks ignore controls.
+Reading formats other than WAV and surround sound. Drum tracks ignore controls.

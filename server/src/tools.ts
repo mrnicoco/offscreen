@@ -1,13 +1,10 @@
 // What Claude can ask for, through MCP.
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { idOf, isObj, type Json, Mistake, type Obj, read } from './address.ts'
-import { command } from './engine.ts'
-import { operation } from './live.ts'
-import { measure } from './loudness.ts'
-import type { Edit, Projects } from './projects.ts'
+import { operation } from './messages.ts'
+import type { Projects } from './projects.ts'
+import type { Edit } from './store.ts'
 
 const instructions = `Offscreen is an audio studio for the soundtracks and sound effects of films.
 A project is a JSON document. Every part has an address made of ids from the outside in, such as "boom/body/compressor/threshold_db".
@@ -67,7 +64,7 @@ export function studio(projects: Projects, by: string, url: string, format: stri
   tool('read_catalogue', 'Read the catalogue', 'Lists the sources, effects and modulators with their settings, ranges and units, and a starter drum kit.', z.object({
     section: z.enum(['layer', 'send', 'sources', 'oscillator', 'effects', 'equaliser_band', 'modulators', 'drum_kit']).optional(),
   }), 'read', async a => {
-    const all = JSON.parse(await command(projects.program, ['catalogue'])) as Obj
+    const all = await projects.sound.catalogue()
     return JSON.stringify(a.section ? all[a.section] : { ...all, drum_kit: 'Ask for this section to see it.' })
   })
 
@@ -102,27 +99,30 @@ export function studio(projects: Projects, by: string, url: string, format: stri
   tool('import_midi', 'Import a MIDI file', 'Adds a MIDI file: one track and one pattern for each of its tracks. An empty project also takes its tempo.', z.object({
     project: id, name: z.string().max(100), data: z.base64().describe('The file, in base64'), at_seconds: z.number().min(0).default(0),
     own_tempo: z.boolean().default(false).describe('Keep the timing of the file instead of following the tempo of the project'),
+    track: z.string().optional().describe('Puts the notes on this synth, drum or plugin track, instead of making new tracks'),
   }), 'change', async a => {
-    const { edit, remarks } = await projects.importMidi(await projects.get(a.project), by, a.name, Buffer.from(a.data, 'base64'), a.at_seconds, a.own_tempo)
+    const { edit, remarks } = await projects.importMidi(await projects.get(a.project), by, a.name, Buffer.from(a.data, 'base64'), { seconds: a.at_seconds, ownTempo: a.own_tempo, ...(a.track ? { track: a.track } : {}) })
     return `Done. ${short(edit)}\n${remarks}`
   })
 
-  tool('export_midi', 'Export a MIDI file', 'Writes the notes that are not muted to a MIDI file.', z.object({ project: id }), 'read', async a => {
-    const project = await projects.get(a.project), data = (await projects.exportMidi(project)).toString('base64')
-    return { content: [{ type: 'text', text: `The person can download it at ${url}/api/projects/${project.id}/midi` }, { type: 'resource', resource: { uri: `offscreen://${project.id}/notes.mid`, mimeType: 'audio/midi', blob: data } }] } as never
+  tool('export_midi', 'Export a MIDI file', 'Writes the notes that are not muted to a MIDI file: all of them, one track or one pattern.', z.object({
+    project: id, track: z.string().optional().describe('The address of a track'), pattern: z.string().optional().describe('The id of a pattern'),
+  }), 'read', async a => {
+    const project = await projects.get(a.project), part = { ...(a.track && { track: a.track }), ...(a.pattern && { pattern: a.pattern }) }
+    const data = Buffer.from(await projects.sound.exportMidi(project.id, project.data, part)).toString('base64'), asked = String(new URLSearchParams(part))
+    return { content: [{ type: 'text', text: `The person can download it at ${url}/api/projects/${project.id}/midi${asked && `?${asked}`}` }, { type: 'resource', resource: { uri: `offscreen://${project.id}/notes.mid`, mimeType: 'audio/midi', blob: data } }] } as never
   })
 
   tool('render', 'Render and measure', 'Calculates a WAV file of the film or of a part, and measures its loudness, peak and silences. The person can open the link to listen.', z.object({
     project: id, from: z.number().min(0).optional().describe('Seconds'), to: z.number().positive().optional(), stems: z.boolean().default(false).describe('Also write each track, group and bus'),
   }), 'change', async a => {
-    const project = await projects.get(a.project), { file, stems } = await projects.render(project, a), m = await measure(join(project.folder, 'renders', file))
-    return JSON.stringify({ listen: `${url}/files/${project.id}/${file}`, stems: stems.map(s => `${url}/files/${project.id}/${s.split('/').map(encodeURIComponent).join('/')}`), starts_at: a.from ?? 0,
+    const project = await projects.get(a.project), { file, stems, measured: m } = await projects.render(project, a)
+    return JSON.stringify({ listen: url + file, stems: stems.map(s => url + s), starts_at: a.from ?? 0,
       seconds: m.seconds, loudness_lufs: m.loudness, peak_db: m.peak, loudest_3_seconds: m.loudest, silences: m.silences })
   })
   return server
 }
 
-export const readFormat = async (path: string) => {
-  const all = await readFile(path, 'utf8')
-  return all.slice(all.indexOf('## A project'), all.indexOf('## MIDI files')) + all.slice(all.indexOf('## Order inside a layer'), all.indexOf('## What it guarantees'))
-}
+// The part of engine/README.md that explains how a project is written.
+export const formatIn = (readme: string) =>
+  readme.slice(readme.indexOf('## A project'), readme.indexOf('## MIDI files')) + readme.slice(readme.indexOf('## Order inside a layer'), readme.indexOf('## What it guarantees'))

@@ -6,6 +6,8 @@ import { layerAt, type Part, placementsOf } from './rows.ts'
 const round = (x: number) => Number(x.toFixed(5))
 const last = (at: string) => at.slice(at.lastIndexOf('/') + 1)
 export const shortest = 0.02
+// Leaves out what a clip only holds when it is needed.
+const without = (p: Part, key: string): Op[] => (p.item && key in p.item ? [{ op: 'unset', at: `${p.at}/${key}` }] : [])
 
 export function free(taken: Iterable<string>, base: string): string {
   const used = new Set(taken), stem = base.replace(/-\d+$/, '')
@@ -46,33 +48,33 @@ export function trimStart(p: Part, start: number, tempo: Tempo): Op[] {
   if (p.kind === 'placement') {
     const item = p.item as Placement, at = beat(p, tempo, to), by = at - (item.beat ?? 0)
     if (by >= lengthOf(p)) return []
-    return [{ op: 'set', at: `${p.at}/beat`, value: at }, { op: 'set', at: `${p.at}/beats`, value: round(lengthOf(p) - by) }, offset(p, wrap((item.offset ?? 0) + by, p.pattern!.beats))]
+    return [{ op: 'set', at: `${p.at}/beat`, value: at }, { op: 'set', at: `${p.at}/beats`, value: round(lengthOf(p) - by) }, ...offset(p, wrap((item.offset ?? 0) + by, p.pattern!.beats))]
   }
-  const from = Math.max(to, p.zero, 0), ops: Op[] = [{ op: 'set', at: `${p.at}/start`, value: round(from - base(p)) }, offset(p, round(from - p.zero))]
+  const from = Math.max(to, p.zero, 0), ops: Op[] = [{ op: 'set', at: `${p.at}/start`, value: round(from - base(p)) }, ...offset(p, round(from - p.zero))]
   if (!p.open) ops.push({ op: 'set', at: `${p.at}/length`, value: round(p.end - from) })
   return ops
 }
-const offset = (p: Part, value: number): Op => (value > 0 ? { op: 'set', at: `${p.at}/offset`, value } : { op: 'unset', at: `${p.at}/offset` })
+const offset = (p: Part, value: number): Op[] => (value > 0 ? [{ op: 'set', at: `${p.at}/offset`, value }] : without(p, 'offset'))
 
 // `sounds` is when the sound itself is over. A clip that is pulled to there has no length of its own any more.
 export function trimEnd(p: Part, end: number, tempo: Tempo, sounds = Infinity): Op[] {
   const to = Math.max(end, p.start + shortest)
   if (p.kind === 'placement') return [{ op: 'set', at: `${p.at}/beats`, value: Math.max(1 / 16, beatsBetween(tempo, p.start, to)) }]
-  if (to >= sounds - 0.005 && !p.fadeOut) return [{ op: 'unset', at: `${p.at}/length` }]
+  if (to >= sounds - 0.005 && !p.fadeOut) return without(p, 'length')
   return [{ op: 'set', at: `${p.at}/length`, value: round(Math.min(to, Math.max(sounds, p.start + shortest)) - p.start) }]
 }
 
 export function fade(p: Part, side: 'in' | 'out', seconds: number): Op[] {
   const long = p.end - p.start, value = round(Math.min(Math.max(0, seconds), long - (side === 'in' ? p.fadeOut : p.fadeIn))), at = `${p.at}/fade_${side}_s`
-  const ops: Op[] = value > 0.001 ? [{ op: 'set', at, value }] : [{ op: 'unset', at }]
+  const ops: Op[] = value > 0.001 ? [{ op: 'set', at, value }] : without(p, `fade_${side}_s`)
   if (side === 'out' && p.kind === 'clip' && p.open && value > 0.001) ops.unshift({ op: 'set', at: `${p.at}/length`, value: round(long) })
   return ops
 }
-export function gain(p: Part, db: number): Op {
+export function gain(p: Part, db: number): Op[] {
   const value = Number(Math.min(24, Math.max(-60, db)).toFixed(1))
-  return value ? { op: 'set', at: `${p.at}/gain_db`, value } : { op: 'unset', at: `${p.at}/gain_db` }
+  return value ? [{ op: 'set', at: `${p.at}/gain_db`, value }] : without(p, 'gain_db')
 }
-export const mute = (p: Part, on: boolean): Op => (on ? { op: 'set', at: `${p.at}/mute`, value: true } : { op: 'unset', at: `${p.at}/mute` })
+export const mute = (p: Part, on: boolean): Op[] => (on ? [{ op: 'set', at: `${p.at}/mute`, value: true }] : without(p, 'mute'))
 export const remove = (p: Part): Op => ({ op: 'remove', at: p.at })
 
 const listOf = (p: Part) => p.at.slice(0, p.at.lastIndexOf('/'))

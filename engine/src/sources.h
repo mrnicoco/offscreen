@@ -228,6 +228,7 @@ struct Hits : Source {
     }
     return sound;
   }
+  void restart() override { for (size_t i = 0; i < voices.size(); ++i) voices[i]->next = i, voices[i]->hit = nullptr; }
   void skip(int64_t tick, int64_t count) override {
     int64_t end = tick + count;
     for (auto& v : voices) {
@@ -501,7 +502,8 @@ struct Synth : Source, Score {
 struct Recording {
   int rate = kRate;
   std::vector<float> samples[2];
-  size_t length() const { return samples[0].size(); }
+  size_t frames = 0;  // if only its length is known
+  size_t length() const { return std::max(frames, samples[0].size()); }
 };
 
 // Reads between samples, with a filter that also narrows when a recording is sped up.
@@ -569,7 +571,7 @@ struct Player : Source {
     if (position_ < 0) position_ = double(offset.now()) * recording->rate, gain_ = gain(t);
     float to = gain(t + kTickSeconds), from = std::exchange(gain_, to);
     double ratio = double(recording->rate) / kRate;
-    bool on = (from > 0 || to > 0) && (loop || position_ < double(recording->length()) + 32);
+    bool on = (from > 0 || to > 0) && !recording->samples[0].empty() && (loop || position_ < double(recording->length()) + 32);
     for (int i = 0; i < kTick; ++i) {
       double step = speed.at(i) * ratio;
       if (on) {
