@@ -1,6 +1,7 @@
 // The library: patterns belong to the project, and tracks place them. Editing a pattern changes every placement.
 import { nameOf, type Layer, type Note, type Obj, type Op, type Pattern, type Placement, type Project } from '../core/types.ts'
-import { beatOf, tidy } from './notes.ts'
+import type { Tempo } from '../core/time.ts'
+import { beatOf, beatsOf, tidy } from './notes.ts'
 
 export type Change = { label: string; ops: Op[] }
 /** Where a placement is: "strings" and "verse" for strings/source/placements/verse. */
@@ -116,4 +117,30 @@ export function resize(project: Project, pattern: Pattern, beats: number, repeat
     if (to !== p.beats) ops.push({ op: 'set', at: `${listOf(track)}/${p.id}/beats`, value: tidy(to) })
   }
   return { label: `${nameOf(pattern)} is now ${beats} ${beats === 1 ? 'beat' : 'beats'} long`, ops }
+}
+
+/** When a layer starts in the film, in seconds. Its beats and seconds count from there. */
+export function startOf(project: Project, track: string): number {
+  let start = 0, list: Layer[] | undefined = project.tracks
+  for (const id of track.split('/')) {
+    const layer: Layer | undefined = list?.find(l => l.id === id)
+    start += (layer?.start ?? 0) + (layer?.clips?.[0]?.start ?? 0)
+    list = layer?.children
+  }
+  return start
+}
+
+/** Turns the loose notes of a track into a pattern in the same place, so that they can be edited and used again. */
+export function gather(project: Project, track: string, layer: Layer, tempo: Tempo): Change & { pattern: string; placement?: string } | undefined {
+  const first = tempo.beats(startOf(project, track)), start = startOf(project, track)
+  const notes = (layer.source?.notes ?? []).map((n): Note => {
+    if (!('start' in n || 'length' in n)) return n as Note
+    const { start: at = 0, length = 0.5, ...rest } = n, beat = tempo.beats(start + at) - first
+    return { ...rest, beat: tidy(beat), beats: tidy(tempo.beats(start + at + length) - first - beat) }
+  })
+  if (!notes.length) return undefined
+  const bar = tempo.bar(first).beats, from = Math.floor(Math.min(...notes.map(beatOf)) / bar + 1e-6) * bar
+  const beats = Math.max(1, Math.ceil((Math.max(...notes.map(n => beatOf(n) + beatsOf(n))) - from) / bar - 1e-6)) * bar
+  const made = create(project, nameOf(layer), beats, { track, layer, beat: from }, notes.map(n => ({ ...n, beat: tidy(beatOf(n) - from) })))
+  return { ...made, label: `Made a pattern of the notes of ${nameOf(layer)}`, ops: [...made.ops, { op: 'set', at: `${track}/source/notes`, value: [] }] }
 }
