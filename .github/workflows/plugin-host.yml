@@ -41,13 +41,6 @@ jobs:
       - name: Play every plugin and open its window
         timeout-minutes: 15
         run: ./build/tests/Release/tour.exe "$pwd/tour" "pwsh -File $pwd/plugin-host/tests/picture.ps1"
-      - name: Show the pictures
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          Get-ChildItem tour/*.png | ForEach-Object {
-            $i = [System.Drawing.Image]::FromFile($_); $s = New-Object System.Drawing.Bitmap $i, 640, 480
-            $m = New-Object System.IO.MemoryStream; $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
-            "PICTURE $($_.Name) $([Convert]::ToBase64String($m.ToArray()))" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -69,3 +62,19 @@ jobs:
       - run: npm ci
         working-directory: server
       - run: timeout 120 node plugin-host/tests/server_test.mjs build/offscreen-plugins "$PWD/build/plugins"
+  release:  # one release, which always holds the program of the main branch
+    if: github.event_name == 'push'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: offscreen-plugins-windows
+      - run: |
+          gh release view plugin-program > /dev/null 2>&1 || gh release create plugin-program --target "$GITHUB_SHA" --title "Plugin program for Windows" --notes "See [how to install it](https://github.com/$GITHUB_REPOSITORY/tree/main/plugin-host#install)."
+          gh release upload plugin-program offscreen-plugins.exe --clobber
