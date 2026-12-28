@@ -104,6 +104,11 @@ void Player::turn(int plugin, ParamID id, double value) {
   for (auto& c : curves_) if (c.plugin == plugin && c.id == id && c.points.size() == 1) c.points[0].second = value;
 }
 
+void Player::still(Live::Setup& to) const {
+  to.channel = channel_, to.bpm = tempo_[0].bpm;
+  for (auto& c : curves_) if (!c.steps) to.knobs.push_back({ c.plugin, c.id, c.points[0].second });
+}
+
 void Player::seek(int64_t to) {
   int64_t start = std::max<int64_t>(0, to - kRunUp) / kBlock * kBlock;
   for (auto* p : chain_) p->restart();

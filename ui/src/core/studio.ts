@@ -4,7 +4,7 @@ import { keep, kept } from './keep.ts'
 import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
 import { startOf } from '../sound/clock.ts'
-import { type Bake, connect, type Hand, type Link, type Picture, readCatalogue, type Scan } from './server.ts'
+import { type Bake, connect, type Hand, type LineNews, type Link, type Picture, readCatalogue, type Scan } from './server.ts'
 import type { Catalogue, Edit, Obj, Op, Parameter, Plugin, Project, Update } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
@@ -35,6 +35,7 @@ export type State = {
   version: string | null                    // of the program there, once it is known. An old one says nothing
   update: Update | null                     // how far the program there is with updating itself, if it can
   shows: boolean                            // whether it can show the windows of plugins here
+  live: boolean                             // and whether it can be played from here at once
   plugins: Plugin[]                         // what it has
   searching: boolean                        // and whether it still looks for more
   scan: Scan | null                         // how far that is
@@ -51,7 +52,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, headphones: kept('headphones', false), screen: 'edit', tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', version: null, update: null, shows: false, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
+  loop: { from: 0, to: 0, on: false }, listen: {}, headphones: kept('headphones', false), screen: 'edit', tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', version: null, update: null, shows: false, live: false, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
 }
 
 export class Studio {
@@ -70,6 +71,7 @@ export class Studio {
   #previews = new Map<string, { ref: number; asked: number }>()  // of layers whose recording is not there yet
   #described = new Set<string>()
   #wishes = new Map<number, string>()  // for the windows of plugins
+  #calls = new Map<number, string>()   // for direct lines to the studio PC
   #quiet: ReturnType<typeof setTimeout> | undefined
 
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
@@ -126,12 +128,13 @@ export class Studio {
         for (const b of bakes) if (b.state === 'ready') this.#dropPreview(b.path); else if (!before.has(b.key)) this.#preview(b.path)
       },
       done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
-      mistake: (message: string, ref?: number) => { const at = this.#wishes.get(ref ?? 0); if (at) this.#set({ opening: this.state.opening.filter(w => w !== at) }); this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
+      line: news => this.lines?.(news),
+      mistake: (message: string, ref?: number) => { const line = this.#calls.get(ref ?? 0); if (line) this.lines?.({ line, over: true }); const at = this.#wishes.get(ref ?? 0); if (at) this.#set({ opening: this.state.opening.filter(w => w !== at) }); this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
-      computer: (computer, searching, scan, computerName = this.state.computerName, plugins = this.state.plugins, shows = this.state.shows, version, update) => {
+      computer: (computer, searching, scan, computerName = this.state.computerName, plugins = this.state.plugins, shows = this.state.shows, version, update, live = this.state.live) => {
         if (!computer) this.#described.clear()
-        this.#set({ computer, searching, scan, shows, version: version ?? this.state.version, update: update ?? (version === undefined ? this.state.update : null), computerName, plugins, ...(computer ? {} : { computerName: '', plugins: [], version: null, update: null, shows: false, windows: [], opening: [], baking: {} }) })
+        this.#set({ computer, searching, scan, shows, live, version: version ?? this.state.version, update: update ?? (version === undefined ? this.state.update : null), computerName, plugins, ...(computer ? {} : { computerName: '', plugins: [], version: null, update: null, shows: false, live: false, windows: [], opening: [], baking: {} }) })
       },
       scanning: scan => this.#set({ scan, searching: true }),
       described: (plugin, from, parameters) => {
@@ -282,6 +285,11 @@ export class Studio {
   // Takes the pictures of the window that this page shows.
   pictures: ((head: Picture, files: Uint8Array<ArrayBuffer>) => void) | undefined
   hand(at: string, hand: Hand) { this.#link?.hand(at, hand) }
+
+  // A direct line to the studio PC, on which somebody plays the plugins of a layer (live/live.ts).
+  lines: ((news: LineNews) => void) | undefined
+  openLine(path: string, line: string, offer: string) { this.#calls.set(++this.#ref, line); this.#link?.ask(this.#ref, { do: 'live', path, line, offer }) }
+  endLine(path: string, line: string) { if (this.state.computer) this.#link?.ask(++this.#ref, { do: 'live', path, line, over: true }) }
 
   // ----- looking -----
 

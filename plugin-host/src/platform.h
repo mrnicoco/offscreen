@@ -1,6 +1,7 @@
 // What Windows and Linux do differently. Linux is there to test on a machine without Windows.
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -52,6 +53,15 @@ class Loop {
   virtual void stop() = 0;
 };
 std::unique_ptr<Loop> makeLoop();
+
+// Wakes the thread that made it at exact moments, and before all others, because somebody hears it.
+class Pace {
+ public:
+  virtual ~Pace() = default;
+  virtual void until(std::chrono::steady_clock::time_point t) = 0;
+};
+std::unique_ptr<Pace> makePace();
+void hurry(bool yes);                      // this whole process, with the threads of its plugins
 
 std::string dataFolder();                  // where the program keeps its files
 std::string computerName();

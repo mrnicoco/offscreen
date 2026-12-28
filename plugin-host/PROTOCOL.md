@@ -13,6 +13,7 @@ A **layer** is any text that names one place where plugins play. The server choo
 | `{"do": "bake", layer, after}` | Play the whole job, and put the file into the project under the key. If it is still on the PC, it is only sent. `after` waits for that many seconds, so that a row of changes makes one bake |
 | `{"do": "window", layer, index, open}` | Open or close the window of a plugin. `index` is its place in the `chain` of the job |
 | `{"do": "hand", layer, at, seen, whole, over, events}` | Somebody looks at an open window from elsewhere. See "A window on another computer" |
+| `{"do": "live", layer, line, offer}` | Somebody wants to play the layer at once, from a page. With `over` in place of the `offer`, no longer. See "Playing live" |
 | `{"do": "describe", plugin}` | List the parameters of a plugin |
 | `{"do": "list"}` | Send the list of plugins again |
 | `{"do": "scan"}` | Look for new plugins |
@@ -23,13 +24,14 @@ A **layer** is any text that names one place where plugins play. The server choo
 
 | | |
 | --- | --- |
-| `{"type": "hello", protocol, shows, version, computer, plugins}` | First, on each connection. Nothing asked before it is remembered, except jobs |
-| `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over. `shows` is true if the program knows `hand`, and `version` is the date and the commit it was built from. A program that can update itself adds `update`: `{state, version}`, where the state is `none`, `loading`, `ready` (it waits until nothing plays), `installing` or `failed` (that version did not start, so the one before is back) |
+| `{"type": "hello", protocol, shows, live, version, computer, plugins}` | First, on each connection. Nothing asked before it is remembered, except jobs |
+| `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over. `shows` is true if the program knows `hand`, `live` if it knows `live`, and `version` is the date and the commit it was built from. A program that can update itself adds `update`: `{state, version}`, where the state is `none`, `loading`, `ready` (it waits until nothing plays), `installing` or `failed` (that version did not start, so the one before is back) |
 | `{"type": "scanning", done, of, name}` | Before each file that a search opens: how many are done, of how many, and its name. The name is empty at the end |
 | `{"type": "described", plugin, from, of, parameters}` | Up to 500 at once: `id`, `name`, `initial`, `value`, and if known `unit`, `group`, `steps`, and `reads`, how evenly spaced values are written |
 | `{"type": "baking", layer, project, key, done}` | From 0 to 1, about twice a second |
 | `{"type": "baked", layer, project, key}` | The file has arrived |
 | `{"type": "window", layer, index, at, open}` | It opened or closed |
+| `{"type": "live", layer, line, answer}` | The answer to an offer. With `over` and `why` in place of the `answer`, the line has ended |
 | `{"type": "changed", layer, project, index, at, moved, holding, state}` | Somebody changed the plugin in its window. `moved` holds parameters and their new values |
 | `{"type": "problem", layer, message, crashed}` | What was asked for this layer is dropped. A bake is tried once more after a crash. Without a `layer`, it is about the program |
 
@@ -59,6 +61,26 @@ The program answers in the binary form, with `{"type": "picture", layer, at, n, 
 The program moves the real mouse of the PC, because many plugins ask Windows for it. It only presses where a window of this plugin is, and only types while one is in front. The PC must be unlocked.
 
 Cloudflare counts 20 messages to the server as one request. With a hand that never rests, about 40 messages arrive in a second, or 7,000 requests in an hour, of the 100,000 that are free each day.
+
+## Playing live
+
+A page opens a direct line to the process of a layer: a WebRTC peer connection with one data channel, unordered and without repeats. The server only carries the offer and the answer, each whole, with all addresses in it. `line` is a name that the page makes up. No other server helps to find the way, so both computers have to be in the same network. The last page to ask is the one that plays.
+
+All packets are little-endian and begin with eight bytes: the kind, one byte more, two that are 0, and a number of 32 bits.
+
+| From the page | |
+| --- | --- |
+| 1, keys | The byte is how many events follow, and the number that of the first. Each is a MIDI message in three bytes, and a 0. A packet holds the last 24 events, and comes again a few times within 80 ms, so a lost packet loses no key. If some are missing for good, the program lets go of everything |
+| 2, ping | Four times a second. The byte is 1 while somebody records: then a pause is not used for something else. A time in 64 bits follows, which comes back. After 2 seconds without a word, every key is let go, and after 10 the line ends |
+
+| From the program | |
+| --- | --- |
+| 1, sound | 128 samples of stereo in 32-bit float, every 2.7 ms. The number grows by one |
+| 2, silence | The same without the sound |
+| 3, rest | Nothing sounded for three seconds. It comes now and then until something does |
+| 4, pong | The time of the ping, and two numbers of 32 bits: the latency of the plugins in samples, and how many blocks were late |
+
+Whoever plays comes first. While something sounds, `render` and `bake` wait. During a rest the plugins go on with them, and the next key interrupts that: a bake then starts again from the beginning. A change of the job is heard without a break if the plugins stay the same.
 
 ## Files
 
