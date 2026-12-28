@@ -1,6 +1,6 @@
 ---
 name: offscreen-compose
-description: Compose and arrange music in Offscreen, from a theme to a full cue for a film. Use it to write or change melodies, chords, bass, drums or orchestration in an Offscreen project, or to add an instrument with the built-in synths. It holds 15 measured instruments.
+description: Compose and arrange music in Offscreen, from a theme to a full cue for a film. Use it to write or change melodies, chords, bass, drums or orchestration in an Offscreen project, or to add an instrument, recorded or with the built-in synths. It holds 15 measured synths.
 ---
 
 # Composing in Offscreen
@@ -35,6 +35,8 @@ Place a pattern with `edit_project`, in `<track>/source/placements`: `{ "id": "a
 
 ## 3. Choose instruments
 
+For an acoustic instrument, look into the library first: `list_instruments` shows recorded ones with their range and the keys that switch their ways to play, and `add_instrument` puts one on a track. Notes outside the range are silent. Write a switch as a short note just before the first note that needs it, on its own voice: `"D2:.25 r:3.75 |"`. Measure each one, because their levels differ. If the library is empty, tell the person about the free orchestra in the Studio ("Track", "Instrument…"), and go on with the synths.
+
 [references/instruments.json](references/instruments.json) has one ready track on each line: horns, trumpets, low-brass, strings, short-strings, violins, basses, choir, flute, harp, warm-pad, glass, pulse-bass, lead and percussion. Each has its range and use. Read only the lines you need:
 
 ```sh
@@ -52,7 +54,7 @@ grep -E '^"(horns|strings)"' references/instruments.json
 | Movement: ostinato, arpeggio | -8 dB |
 | Chords | -11 dB |
 
-- They are synths. Say so if the person expects a recorded orchestra, and offer their VST plugins.
+- They are synths. Say so if the person expects a recorded orchestra, and offer the library or their VST plugins.
 - Put one shared reverb on a bus and send to it: `{ "id": "hall", "kind": "bus", "inserts": [{ "type": "reverb", "decay_s": 3, "low_cut_hz": 160 }] }`. Near instruments send about -14 dB, far ones about -5 dB, and basses little or nothing.
 
 ## 4. Arrange

@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { apply, isObj, type Json, Mistake, type Obj, type Op, untouched } from './address.ts'
 import type { Listening } from './hearing.ts'
-import { usedFiles } from './files.ts'
+import { inLibrary, soundsOf, usedFiles } from './files.ts'
 import type { Measure } from './loudness.ts'
 import type { Bake, Edit, RenderOptions, Section, Sound, Store } from './store.ts'
 
+export const shared = 'library'  // where the store keeps the instruments, next to the projects
 export const validId = /^[a-z0-9][a-z0-9-]{0,63}$/
 const validFile = /^[\p{L}\p{N}_][\p{L}\p{N}_ .()+-]{0,120}$/u
 
@@ -16,7 +17,7 @@ export function fileName(...parts: string[]): string {
   return parts.join('/')
 }
 
-// The files that a project uses can only come from its own folder.
+// The files that a project uses can only come from its own folder, or from the library.
 function checkFiles(x: Json) {
   const own = (file: Json | undefined) => {
     if (typeof file === 'string' && !file.split('/').every(p => validFile.test(p))) throw new Mistake(`"${file}" is not a file of this project`)
@@ -24,6 +25,7 @@ function checkFiles(x: Json) {
   if (Array.isArray(x)) for (const y of x) checkFiles(y)
   else if (isObj(x)) {
     if (x.type === 'file' || x.type === 'plugin') own(x.file)
+    if (x.type === 'sampler') for (const file of soundsOf(x)) own(file)
     if ('plugin' in x) own(x.state)
     if (isObj(x.film)) own(x.film.file)
     for (const y of Object.values(x)) checkFiles(y)
@@ -149,6 +151,7 @@ export class Projects {
 
   async create(id: string, data: Obj): Promise<Project> {
     if (!validId.test(id)) throw new Mistake('the id of a project has small letters, digits and dashes, 64 at most')
+    if (id === shared) throw new Mistake(`"${shared}" is the place of the instruments, so choose another id`)
     checkFiles(data)
     await this.sound.check(id, data)
     if (!(await this.store.create(id, data))) throw new Mistake(`there is already a project "${id}"`)
@@ -196,7 +199,7 @@ export class Projects {
     // The tracks come last, because the engine only accepts them when their files are there.
     const copy = await this.create(id, { ...rest, name, master: {}, tracks: [] })
     try {
-      for (const file of names) await this.#copyFile(project.id, id, file)
+      for (const file of names) if (!inLibrary(file)) await this.#copyFile(project.id, id, file)
       await copy.edit(by, `Copy of ${old.name ?? project.id}`, [{ op: 'set', at: 'master', value: master }, { op: 'set', at: 'tracks', value: tracks }])
     } catch (e) { throw e instanceof Mistake ? new Mistake(`the project "${id}" was made, but it is still empty: ${e.message}`) : e }
     return copy

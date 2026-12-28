@@ -158,7 +158,7 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
     const r = await client.callTool({ name, arguments: args as Record<string, unknown> })
     return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text, content: r.content as { resource?: { blob: string } }[] }
   }
-  assert.equal((await client.listTools()).tools.length, 19)
+  assert.equal((await client.listTools()).tools.length, 21)
   assert.match((await call('list_projects', {})).text, /beat: One beat/)
   assert.match((await call('read_project', { project: 'beat' })).text, /bass: synth, 2 placements; level_db -12/)
   assert.match((await call('read_format', {})).text, /Drum pads/)
@@ -245,6 +245,47 @@ test('Claude writes patterns, measures tracks by section, and copies a project w
   for (const file of ['recordings/rain.wav', `plugins/${key}.vstpreset`, 'film/scene.mp4']) assert.ok((await readFile(join(folder, 'served/scene-2', file))).equals(await readFile(join(folder, 'served/scene', file))))
   assert.deepEqual(project.data, old)
   assert.match((await call('copy_project', { project: 'scene', new_id: 'scene-2', name: 'Again' })).text, /already a project/)
+  await client.close()
+})
+
+test('instruments of the library are shared by the projects', async () => {
+  const cookie = await login(), api = `${server.url}/api/library`, ask = async (path: string, init: RequestInit = {}) => { const r = await fetch(api + path, { ...init, headers: { cookie } }); return { status: r.status, ...await r.json() as Obj } as Obj }
+  const sound = Buffer.concat([wavHead(48000), Buffer.from(Int8Array.from({ length: 288000 }, (_, i) => (i % 3 === 2 ? 40 * Math.sin(Math.floor(i / 6) / 20) : 0)))]), file = 'library/test-pack/a3.wav'
+  const source: Obj = { type: 'sampler', groups: [{ id: 'long', name: 'Long', switch: 24, zones: [{ id: 'a3', file, root: 57, keys: [50, 60] }] }, { id: 'short', switch: 25, zones: [{ id: 'a3', file, root: 57, keys: [50, 64], end: 9600 }] }] }
+  const add = (more: Obj = {}) => ask('/test-pack', { method: 'POST', body: JSON.stringify({ name: 'Test pack', licence: 'CC0', instrument: { id: 'cello', name: 'Cello', source, ...more } }) })
+  assert.match(String((await add()).error), /a3.wav" has not arrived/)
+  assert.equal((await ask('/test-pack/a3.wav', { method: 'PUT', body: sound })).status, 201)
+  assert.equal((await ask('/test-pack/a3.wav', { method: 'PUT', body: sound })).status, 200)
+  assert.match(String((await ask('/test-pack/a3.wav', { method: 'PUT', body: sound.subarray(6) })).error), /already a file/)
+  assert.match(String((await ask('/test-pack/A3.wav', { method: 'PUT', body: sound })).error), /small letters/)
+  assert.match(String((await add({ source: { ...source, notes: [] } })).error), /has no "notes"/)
+  assert.match(String((await add({ source: { ...source, voicing: 'wrong' } })).error), /voicing|wrong/)
+  const cello = { id: 'cello', name: 'Cello', keys: [50, 64], switches: [{ key: 24, name: 'Long' }, { key: 25, name: 'short' }], zones: 2, bytes: sound.length }
+  assert.deepEqual(await add(), { status: 201, ...cello })
+  assert.deepEqual(await (await fetch(api, { headers: { cookie } })).json(), [{ id: 'test-pack', name: 'Test pack', licence: 'CC0', instruments: [cello] }])
+  assert.deepEqual((await ask('/test-pack/cello')).source, source)
+  assert.equal((await fetch(`${server.url}/files/${file}`, { headers: { cookie } })).status, 200)
+  assert.equal((await fetch(api)).status, 401)
+
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await connect()}` } } }))
+  const call = async (name: string, args: object) => { const r = await client.callTool({ name, arguments: args as Record<string, unknown> }); return (r.content as { text: string }[])[0].text }
+  assert.equal(await call('list_instruments', { search: 'cello' }), 'Test pack (CC0)\n  test-pack/cello: Cello, D3 to E4. C1 (24): Long, C#1 (25): short')
+  assert.match(await call('list_instruments', { search: 'harp' }), /No instrument/)
+  const notes = [{ start: 0, length: 1, pitch: 57 }], project = await server.projects.create('strings', { offscreen: 1, length_seconds: 3, tracks: [{ id: 'low', source: { type: 'synth', notes } }] })
+  assert.match(await call('add_instrument', { project: 'strings', instrument: 'test-pack/cello' }), /The track is "cello". It plays D3 to E4. A note on one of these keys .* C1 Long, C#1 short/s)
+  assert.match(await call('add_instrument', { project: 'strings', instrument: 'test-pack/cello', track: 'low', groups: ['short'] }), /The track is "low"/)
+  assert.deepEqual(read(project.data, 'low/source'), { type: 'sampler', groups: [{ id: 'short', zones: (source.groups as Obj[])[1].zones }], notes })
+  await project.edit('You', 'Tune', [{ op: 'set', at: 'cello/source/long/a3/tune', value: 0.5 }, { op: 'set', at: 'cello/source/long/cutoff_hz', value: 900 }])
+  assert.match(await call('read_project', { project: 'strings' }), /low: sampler, 1 notes; group short: 1 zones/)
+  const render = JSON.parse(await call('render', { project: 'strings', track: 'low' }))
+  assert.ok(render.peak_db > -20 && render.peak_db < 0, JSON.stringify(render))
+  await server.projects.copy(project, 'You', 'strings-2', 'Copy')
+  assert.match(String((await ask('/test-pack', { method: 'DELETE' })).error), /"strings", "Copy" still play it/)
+  for (const id of ['strings', 'strings-2']) await (await server.projects.get(id)).edit('You', 'Empty', [{ op: 'set', at: 'tracks', value: [] }])
+  assert.equal((await ask('/test-pack/cello', { method: 'DELETE' })).status, 200)
+  assert.deepEqual([await (await fetch(api, { headers: { cookie } })).json(), await readdir(join(folder, 'served/library'))], [[], ['index.json']])
+  await assert.rejects(server.projects.create('library', { offscreen: 1, length_seconds: 1, tracks: [] }), /another id/)
   await client.close()
 })
 

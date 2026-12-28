@@ -32,10 +32,11 @@ std::shared_ptr<const Recording> readWav(const std::string& data, const std::str
       bool isFloat = format == 3 && bits == 32, isInteger = format == 1 && (bits == 16 || bits == 24 || bits == 32);
       if ((!isFloat && !isInteger) || channels < 1 || out->rate < 1) throw Error(path + " uses a WAV format that is not supported");
       size_t width = size_t(bits / 8), frame = width * size_t(channels), count = size / frame;
-      for (auto& s : out->samples) s.resize(count);
+      int sides = std::min(channels, 2);
+      for (int ch = 0; ch < sides; ++ch) out->samples[ch].resize(count);
       for (size_t i = 0; i < count; ++i)
-        for (int ch = 0; ch < 2; ++ch)
-          out->samples[ch][i] = sampleAt(&d[body + i * frame + (ch < channels ? size_t(ch) * width : 0)], bits, isFloat);
+        for (int ch = 0; ch < sides; ++ch)
+          out->samples[ch][i] = sampleAt(&d[body + i * frame + size_t(ch) * width], bits, isFloat);
       return out;
     }
     at = body + size + (size & 1);

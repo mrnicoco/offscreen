@@ -13,7 +13,7 @@ export type Op =
 export class Mistake extends Error {}
 
 // The engine looks for an id in these lists before it looks at the names of the settings.
-const engineLists = ['tracks', 'children', 'inserts', 'sends', 'bands', 'oscillators', 'modulators', 'plugins']
+const engineLists = ['tracks', 'children', 'inserts', 'sends', 'bands', 'oscillators', 'modulators', 'plugins', 'groups', 'zones']
 const otherLists = ['clips', 'placements', 'patterns', 'controls', 'notes', 'comments', 'markers', 'signals']
 const lists = new Set([...engineLists, ...otherLists])
 const settingParts = new Set(['value', 'curve', 'modulators'])

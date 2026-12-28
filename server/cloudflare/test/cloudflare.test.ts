@@ -124,6 +124,25 @@ test('recordings and films are kept, in parts too, and the engine plays them', a
   assert.ok(Buffer.from(await part.arrayBuffer()).equals(film.subarray(half - 5, half + 5)))
 })
 
+test('an instrument of the library plays, and only what is heard is loaded', async () => {
+  const sound = tone(20), files = Array.from({ length: 20 }, (_, i) => `s${i}.wav`)  // together more than a render has room for
+  for (const f of files.slice(0, 18)) assert.equal((await json(`/api/library/many/${f}`, { method: 'PUT', body: sound })).status, 201)
+  const source = (n: number) => ({ type: 'sampler', groups: [{ id: 'all', zones: files.slice(0, n).map((f, i) => ({ id: `s${i}`, file: `library/many/${f}`, root: 40 + i, keys: [40 + i, 40 + i] })) }] })
+  const add = (n: number) => json('/api/library/many', { method: 'POST', body: JSON.stringify({ name: 'Many', instrument: { id: 'tones', name: 'Tones', source: source(n) } }) })
+  assert.match((await add(20)).error, /s18.wav" has not arrived/)
+  assert.deepEqual((await add(18)).keys, [40, 57])
+  const { call, client } = await claude(), notes = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ start: i, length: 0.9, pitch: from + i }))
+  await create('sampled', { offscreen: 1, length_seconds: 22, tracks: [{ id: 'one', source: { type: 'synth', notes: notes(40, 3) } }, { id: 'all', source: { type: 'synth', notes: notes(40, 18) } }] })
+  for (const track of ['one', 'all']) assert.match((await call('add_instrument', { project: 'sampled', instrument: 'many/tones', track })).content[0].text, /E2 to A3/)
+  assert.ok(JSON.parse((await call('render', { project: 'sampled', track: 'one' })).content[0].text).peak_db > -20)
+  assert.match((await call('render', { project: 'sampled', track: 'all' })).content[0].text, /more than 60 MB/)
+  assert.match((await json('/api/library/many', { method: 'DELETE' })).error, /still plays it/)
+  await call('edit_project', { project: 'sampled', label: 'Empty', operations: [{ op: 'set', at: 'tracks', value: [] }] })
+  assert.equal((await json('/api/library/many', { method: 'DELETE' })).status, 200)
+  assert.equal((await ask('/files/library/many/s1.wav')).status, 404)
+  await client.close()
+})
+
 test('Claude copies a project with its recordings', async () => {
   const { call, client } = await claude()
   assert.match((await call('copy_project', { project: 'tone', new_id: 'tone-2', name: 'Copy' })).content[0].text, /Copied/)

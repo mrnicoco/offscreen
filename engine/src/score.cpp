@@ -19,13 +19,13 @@ void checkSignatures(const Json& list) {
   }
 }
 
+}  // namespace
+
 bool isControl(const std::string& id) {
   if (id == "bend" || id == "pressure") return true;
   for (int i = 0; i < 120; ++i) if (id == "cc" + std::to_string(i)) return true;
   return false;
 }
-
-}  // namespace
 
 float pitchOf(const Json& j, const std::string& at) {
   if (j.is_number()) return j.get<float>();

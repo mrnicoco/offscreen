@@ -20,6 +20,8 @@ export interface Store {
   write(id: string, name: string, body: Bytes, part: { from: number; length?: number; size?: number }): Promise<{ size: number; whole: boolean }>
   // `range` picks the part once the size is known, or refuses with undefined.
   read(id: string, name: string, range: (size: number) => { from: number; to: number } | undefined): Promise<Part | 'nothing' | 'outside'>
+  files(id: string, folder: string): Promise<{ name: string; size: number }[]>  // those that are whole, with their names from the folder on
+  remove(id: string, names: string[]): Promise<void>
 
   loadAccess(): Promise<string | undefined>
   saveAccess(text: string): Promise<void>
