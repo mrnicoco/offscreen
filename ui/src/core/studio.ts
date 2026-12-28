@@ -1,0 +1,201 @@
+// The open project and everything that is done to it. Changes show at once, and the server confirms them.
+import { apply, untouched } from '../../../server/src/address.ts'
+import { share } from './same.ts'
+import { type Connection, connect, type Listen, type Range, readCatalogue } from './server.ts'
+import type { Catalogue, Edit, Obj, Op, Project } from './types.ts'
+
+// What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
+// and `items` are clips and placements, such as "boom/clips/first" or "drums/source/placements/verse".
+export type Selection = { layer: string; setting: string | null; items: string[] }
+
+export type State = {
+  id: string | null
+  project: Project | null
+  edits: Edit[]
+  catalogue: Catalogue | null
+  selection: Selection
+  playing: boolean
+  loop: Range & { on: boolean }
+  listen: Listen
+  connection: 'none' | 'opening' | 'open' | 'lost'
+  message: string | null
+}
+
+// A drag of a knob, a clip or a note: any number of updates, then one edit. Each update replaces the one before.
+// `base` is the project without this gesture, but with what others changed since it began.
+export type Gesture = { update(ops: Op[]): void; commit(label: string): void; cancel(): void; base(): Project }
+
+type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
+
+const start: State = {
+  id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
+  loop: { from: 0, to: 0, on: false }, listen: {}, connection: 'none', message: null,
+}
+
+export class Studio {
+  state: State = start
+  #listeners = new Set<() => void>()
+  #connection: Connection | undefined
+  #confirmed: Project | null = null  // the project as the server has it
+  #pending: Pending[] = []           // edits on their way
+  #hand: Op[] = []                   // what the present gesture changes
+  #ref = 0
+  #due = 0
+  #tried = 0
+  #retry = 0
+  #quiet: ReturnType<typeof setTimeout> | undefined
+
+  subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
+  #set(change: Partial<State>) {
+    this.state = { ...this.state, ...change }
+    for (const l of this.#listeners) l()
+  }
+
+  // ----- opening -----
+
+  open(id: string | null) {
+    this.#connection?.close()
+    this.#connection = undefined
+    this.#confirmed = null; this.#pending = []; this.#hand = []
+    this.#set({ ...start, catalogue: this.state.catalogue, id, connection: id ? 'opening' : 'none' })
+    if (id) this.#join(id)
+  }
+
+  #join(id: string) {
+    const mine = () => this.state.id === id
+    if (!this.state.catalogue) readCatalogue().then(catalogue => this.#set({ catalogue }), e => this.tell(e.message))
+    this.#connection = connect(id, {
+      project: (project, edits) => {
+        if (!mine()) return
+        const first = !this.#confirmed
+        this.#retry = 0
+        this.#confirmed = project
+        // After a lost connection: the edits that did not arrive are sent again.
+        this.#pending = this.#pending.filter(p => p.undoes === undefined && !p.ops.every(op => untouched(project as unknown as Obj, op)))
+        for (const p of this.#pending) this.#connection!.edit(p.ref, p.label, p.ops)
+        const loop = this.state.loop.to > 0 ? this.state.loop : { from: 0, to: project.length_seconds, on: false }
+        this.#set({ edits, loop, connection: 'open', ...(first ? { selection: { layer: project.tracks[0]?.id ?? 'master', setting: null, items: [] } } : {}) })
+        if (loop.on) this.#connection!.loop(loop)
+        this.#show()
+      },
+      edit: edit => {
+        if (!mine() || !this.#confirmed) return
+        const confirmed = structuredClone(this.#confirmed)
+        for (const op of edit.ops ?? []) apply(confirmed as unknown as Obj, op)
+        this.#confirmed = confirmed
+        const { ops: _, ...known } = edit
+        this.#set({ edits: [...this.state.edits, known] })
+        this.#show()
+      },
+      done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
+      mistake: (message, ref) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
+      playing: playing => this.#set({ playing }),
+      lost: () => {
+        if (!mine()) return
+        this.#set({ connection: 'lost' })
+        setTimeout(() => { if (mine() && this.state.connection === 'lost') this.#join(id) }, Math.min(10_000, 500 * 2 ** this.#retry++))
+      },
+    })
+  }
+
+  // The project as the person sees it: what is kept, what is on its way, and what is in hand.
+  #show() {
+    if (this.#due) return
+    this.#due = requestAnimationFrame(() => { this.#due = 0; this.#showNow() })
+  }
+  #showNow() {
+    if (!this.#confirmed) return
+    const project = share(this.state.project, this.#with(this.#hand))
+    if (project !== this.state.project) this.#set({ project })
+  }
+  #with(hand: Op[]): Project {
+    const draft = structuredClone(this.#confirmed!)
+    // An edit that just came back from the server can still be on the list, so what can't be done twice is skipped.
+    for (const op of [...this.#pending.flatMap(p => p.ops), ...hand]) try { apply(draft as unknown as Obj, op) } catch { /* already done */ }
+    return draft
+  }
+
+  // ----- changing -----
+
+  edit(label: string, ops: Op[]) {
+    if (!ops.length || !this.#connection) return
+    const ref = ++this.#ref
+    this.#pending.push({ ref, label, ops })
+    this.#connection.edit(ref, label.slice(0, 200), ops)
+    this.#showNow()
+  }
+
+  gesture(): Gesture {
+    let last: Op[] = [], over = false
+    const listen = (ops: Op[]) => {  // the ear needs fewer steps than the eye
+      clearTimeout(this.#quiet)
+      const wait = this.#tried + 40 - performance.now()
+      const go = () => { this.#tried = performance.now(); this.#connection?.try(ops) }
+      if (wait <= 0) go(); else this.#quiet = setTimeout(go, wait)
+    }
+    return {
+      base: () => this.#with([]),
+      update: ops => { if (over) return; last = ops; this.#hand = ops; this.#show(); listen(ops) },
+      commit: label => {
+        if (over) return
+        over = true; clearTimeout(this.#quiet); this.#hand = []
+        if (last.length) this.edit(label, last)
+      },
+      cancel: () => {
+        if (over) return
+        over = true; clearTimeout(this.#quiet); this.#hand = []
+        if (last.length) this.#connection?.try([])
+        this.#show()
+      },
+    }
+  }
+
+  // The last thing that you did yourself, whatever Claude did since.
+  undo() {
+    const undone = undoneOf(this.state.edits), last = this.state.edits.findLast(e => e.by === 'You' && !e.undoes && !undone.has(e.n))
+    if (last) this.undoEdit(last.n); else this.tell('There is nothing of yours left to undo')
+  }
+  redo() {
+    const { edits } = this.state, undone = undoneOf(edits)
+    const newest = edits.findLast(e => e.by === 'You' && !e.undoes)?.n ?? 0
+    const last = edits.find(e => e.by === 'You' && e.undoes && !undone.has(e.n) && e.n > newest && !edits.some(x => x.n === e.undoes![0] && x.undoes))
+    if (last) this.undoEdit(last.n); else this.tell('There is nothing to redo')
+  }
+  undoEdit(n: number) {
+    const ref = ++this.#ref
+    this.#pending.push({ ref, label: '', ops: [], undoes: n })
+    this.#connection?.undo(ref, n)
+  }
+  restore(n: number) { this.#connection?.restore(++this.#ref, n) }
+
+  // ----- playing -----
+
+  play() { this.#connection?.play() }
+  pause() { this.#connection?.pause() }
+  toggle() { if (this.state.playing) this.pause(); else this.play() }
+  seek(seconds: number) { this.#connection?.seek(Math.min(Math.max(0, seconds), this.state.project?.length_seconds ?? 0)); for (const l of this.#listeners) l() }
+  now() { return this.#connection?.now() ?? 0 }
+  peak(at: string) { return this.#connection?.peak(at) ?? -Infinity }
+  strike(at: string, pitch: number, velocity = 0.8, seconds = 2) { return this.#connection?.strike(at, pitch, velocity, seconds) ?? (() => {}) }
+  setLoop(loop: Partial<Range & { on: boolean }>) {
+    const now = { ...this.state.loop, ...loop }
+    this.#set({ loop: now })
+    this.#connection?.loop(now.on && now.to > now.from ? { from: now.from, to: now.to } : null)
+  }
+  // Hear or silence some layers or clips, for yourself only. The project does not change.
+  hear(listen: Listen) { this.#set({ listen }); this.#connection?.listen(listen) }
+
+  // ----- looking -----
+
+  select(change: Partial<Selection>) { this.#set({ selection: { ...this.state.selection, ...change } }) }
+  tell(message: string | null) { this.#set({ message }) }
+}
+
+// An undone edit can be redone, which is the undo of an undo.
+export function undoneOf(edits: Edit[]): Set<number> {
+  const undone = new Set<number>()
+  for (const e of edits.toReversed()) if (!undone.has(e.n)) for (const n of e.undoes ?? []) undone.add(n)
+  return undone
+}
+
+export const studio = new Studio()
