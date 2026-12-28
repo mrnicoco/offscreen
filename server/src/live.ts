@@ -15,7 +15,7 @@ import { apply, Mistake, type Obj, type Op } from './address.ts'
 import { Engine } from './engine.ts'
 import { glides, heard, type Only } from './heard.ts'
 import { bakesOf, carryOut, changes, opening, operation, ref } from './messages.ts'
-import { isWish, type Line, type Plugins, unpacked, wishes } from './plugins.ts'
+import { isPicture, isWish, type Line, type Plugins, unpacked, wishes } from './plugins.ts'
 import type { Project } from './projects.ts'
 import type { Bake, Edit } from './store.ts'
 
@@ -39,6 +39,7 @@ export async function listen(socket: WebSocket, project: Project, program: strin
   const drop = (path: string) => { if (previews.delete(path)) engine.ask({ do: 'piece', layer: path }).catch(failed) }
   const line: Line = { send(m) {  // the engine of this browser plays the pieces of a preview
     if (typeof m === 'string') return void (socket.readyState === socket.OPEN && socket.send(m))
+    if (isPicture(m)) return void (socket.readyState === socket.OPEN && socket.send(m))
     const { head, sound } = unpacked(m)
     if (previews.has(head.path) && previews.get(head.path) === head.ref) engine.ask({ do: 'piece', layer: head.path, from: head.from, frames: head.frames }, sound.length ? sound : undefined).catch(failed)
   } }
@@ -118,7 +119,7 @@ export async function listen(socket: WebSocket, project: Project, program: strin
           }
           result = { edit: (await carryOut(project, 'You', w)).n }
       }
-      say({ type: 'done', ref: w.ref, ...result })
+      if (w.do !== 'hand') say({ type: 'done', ref: w.ref, ...result })
     } catch (e) {
       if (!(e instanceof Mistake)) console.error(e)
       say({ type: 'mistake', ref: w.ref, message: e instanceof Mistake ? e.message : 'something went wrong in the server' })

@@ -41,6 +41,9 @@ jobs:
       - name: Play every plugin and open its window
         timeout-minutes: 15
         run: ./build/tests/Release/tour.exe "$pwd/tour" "pwsh -File $pwd/plugin-host/tests/picture.ps1"
+      - name: Use the windows from elsewhere
+        timeout-minutes: 5
+        run: node plugin-host/tests/hand_test.mjs build/Release/offscreen-plugins.exe "$pwd/tour/hand" "Surge XT" "Dexed"
       - name: Take pictures of the program while it searches
         timeout-minutes: 3
         env:

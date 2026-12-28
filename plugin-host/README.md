@@ -11,6 +11,8 @@ It then stays beside the clock and connects by itself. It only calls out to the 
 
 Whatever you change in the window of a plugin is saved in the project: a knob when you let go of it, and a preset at the latest when you go to another window. It comes back with the project.
 
+The windows also open in the browser, on another computer than this one. There you can use the mouse, the wheel and the keys as if you sat here. Meanwhile the mouse of this PC moves by itself, and the window stays above the others. The hand only reaches the windows of the plugin, and not the rest of the PC. The PC must be unlocked.
+
 The window also lists what happens: what the server asks for, which plugins load and how long they take, and every problem. "Open the log" shows all of it, as a file that can be sent to somebody. It holds the names of plugins and projects and the address of the server, but no password.
 
 Only 64-bit VST 3 plugins are found, in the usual folder (`C:\Program Files\Common Files\VST3`). Its own files are in `%LOCALAPPDATA%\Offscreen Plugins`.
@@ -20,6 +22,7 @@ Only 64-bit VST 3 plugins are found, in the usual folder (`C:\Program Files\Comm
 - `host.cpp` keeps the connection, and one process for each layer. `PROTOCOL.md` describes the messages.
 - `worker.cpp` is that process. It plays beside the window of the plugin, and if the plugin crashes, only this process ends.
 - `player.cpp` turns a job into notes and movements, in blocks of 256 samples. From the start, the sound is always the same if the plugin allows it. From the middle, the plugins first play the two seconds before.
+- `remote.cpp` shows a window to a page, and `screen_win.cpp` takes its pictures and moves the mouse.
 - `scan.cpp` opens each file in a process of its own, for a minute at most without an answer.
 
 For a drum plugin with several outputs, only the first pair is used. Plugins play one at a time per layer, 32-bit and VST 2 plugins are left out, and the time signature is always 4/4.

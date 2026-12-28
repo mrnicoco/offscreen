@@ -121,6 +121,28 @@ try {
   assert.deepEqual([m.moved, m.holding, m.project, m.at], [{ 48: 0.25 }, false, 'film', 'strings/source/synth'])
   const preset = files.get(`/api/projects/film/${m.state}`)
   assert.equal(m.state, `plugins/${sha(preset, 'hex')}.vstpreset`)
+  // Somebody elsewhere looks at the window, and clicks into it.
+  const hand = h => say({ do: 'hand', layer, at: 'strings/source/synth', ...h })
+  assert.equal(hello.shows, true)
+  hand({ whole: true })
+  let shown = await next('picture')
+  assert.deepEqual([shown.whole, shown.at, shown.panes.length, shown.layer], [true, 'strings/source/synth', 1, layer])
+  const { wide, high } = shown.panes[0]
+  assert.ok(wide >= 300 && high >= 200 && shown.sound.length === shown.parts.reduce((n, p) => n + p.size, 0))
+  assert.equal(shown.parts.reduce((n, p) => n + p.wide * p.high, 0), wide * high)
+  console.log(`the window arrived with ${shown.sound.length} bytes`)
+  hand({ seen: shown.n })
+  if (process.platform !== 'win32') {
+    asked = performance.now()
+    hand({ events: [{ do: 'move', x: 200, y: 100, keys: 0 }, { do: 'down', x: 200, y: 100, button: 2, keys: 0 }] })
+    const after = await next('picture')
+    console.log(`the answer to a click after ${Math.round(performance.now() - asked)} ms`)
+    assert.deepEqual([after.n, after.whole, after.panes.length], [shown.n + 1, false, 2])
+    assert.ok(after.parts.filter(p => p.id === 1).every(p => p.wide * p.high < 20000))
+    hand({ seen: after.n, events: [{ do: 'up', button: 2 }] })
+    assert.equal((await next('picture')).panes.length, 1)
+  }
+  hand({ over: true })
   say({ do: 'render', layer, ref: 8, from: 480000, to: 489600 })  // the change is heard before the project has it
   assert.ok(Math.abs(sample(await next('piece'), 0) - 0.125) < 1e-4)
   say({ do: 'job', layer, project: 'film', key: 'c2'.repeat(16), job: job({}, m.state) })

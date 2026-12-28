@@ -8,10 +8,13 @@
 //   {"do": "window", "at": "strings/source/synth", "open": true}     on the screen of the other computer
 //   {"do": "render", "path": "strings/source", "ref": 7, "from": 480000, "to": 960000}
 //                                                        in samples from the start of the layer. Pieces come back
+//   {"do": "hand", "at": "strings/source/synth", "seen": 12, "whole": true, "over": true, "events": [...]}
+//                                                        while a page shows such a window: see plugin-host/PROTOCOL.md
 //   {"do": "describe", "plugin": "<class>"}, {"do": "scan"}, {"do": "plugins"}
 // All pages receive "plugins" (on opening, too), "scanning" (how far a search for plugins is) and "described". The pages of a project receive "baking", "window",
 // "changed", "trouble" and pieces: the size of the JSON as a 32-bit little-endian integer,
-// {"type": "piece", "path", "ref", "from", "frames", "end"} and 32-bit float stereo. No sound means silence.
+// {"type": "piece", "path", "ref", "from", "frames", "end"} and 32-bit float stereo. No sound means silence. The picture of a
+// window has the same form behind four bytes of 255: {"type": "picture", "at", "n", "whole", "panes", "parts"} and the files.
 import * as z from 'zod'
 import { isObj, type Json, Mistake, type Obj, type Op, read } from './address.ts'
 import { ref } from './messages.ts'
@@ -24,9 +27,18 @@ export type Lines = {
   pages(project?: string): Line[]    // of one project, or all
 }
 
+const place = z.number().min(-1e5).max(1e5), held = z.number().int().min(0).max(7).default(0), button = z.number().int().min(0).max(2)
+const event = z.discriminatedUnion('do', [
+  z.object({ do: z.literal('move'), x: place, y: place, keys: held }),
+  z.object({ do: z.literal('down'), x: place, y: place, button, keys: held }),
+  z.object({ do: z.literal('up'), button }),
+  z.object({ do: z.literal('wheel'), x: place, y: place, across: z.number().min(-50).max(50), down: z.number().min(-50).max(50), keys: held }),
+  z.object({ do: z.literal('key'), key: z.string().min(1).max(20), keys: held }),
+])
 const sample = z.number().int().min(0)
 export const wishes = [
   z.object({ do: z.literal('window'), at: z.string(), open: z.boolean(), ref }),
+  z.object({ do: z.literal('hand'), at: z.string(), seen: sample.optional(), whole: z.boolean().optional(), over: z.boolean().optional(), events: z.array(event).max(500).optional(), ref }),
   z.object({ do: z.literal('render'), path: z.string(), from: sample, to: sample, ref }),
   z.object({ do: z.literal('describe'), plugin: z.string().regex(/^[0-9A-Fa-f]{32}$/), ref }),
   z.object({ do: z.literal('scan'), ref }), z.object({ do: z.literal('plugins'), ref }),
@@ -36,9 +48,10 @@ export type Wish = z.infer<typeof wish>
 export const isWish = (w: { do: string }): w is Wish => wishes.some(x => x.shape.do.value === w.do)
 
 const layer = z.string(), project = z.string(), key = z.string().regex(/^[0-9a-f]{32}$/), list = z.array(z.record(z.string(), z.json()))
+const about = { computer: z.string(), shows: z.boolean().default(false), plugins: list }  // an older program can't show its windows elsewhere
 const news = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('hello'), protocol: z.number(), computer: z.string(), plugins: list }),
-  z.object({ type: z.literal('plugins'), computer: z.string(), plugins: list }), z.object({ type: z.literal('ready'), computer: z.string(), plugins: list }),
+  z.object({ type: z.literal('hello'), protocol: z.number(), ...about }),
+  z.object({ type: z.literal('plugins'), ...about }), z.object({ type: z.literal('ready'), ...about }),
   z.object({ type: z.literal('scanning'), done: z.number(), of: z.number(), name: z.string() }),
   z.object({ type: z.literal('described'), plugin: z.string(), from: z.number(), of: z.number(), parameters: list }),
   z.object({ type: z.literal('baking'), layer, project, key, done: z.number() }),
@@ -49,6 +62,8 @@ const news = z.discriminatedUnion('type', [
   z.object({ type: z.literal('problem'), layer: layer.optional(), message: z.string(), crashed: z.boolean().optional() }),
 ])
 const pieceHead = z.object({ type: z.literal('piece'), layer, ref, from: z.number(), frames: z.number(), end: z.boolean() })
+const area = { id: z.number(), x: z.number(), y: z.number(), wide: z.number(), high: z.number() }
+const pictureHead = z.object({ type: z.literal('picture'), layer, at: z.string(), n: z.number(), whole: z.boolean(), panes: z.array(z.object(area)), parts: z.array(z.object({ ...area, size: z.number() })) })
 
 export const silence = 60_000  // milliseconds without a "ping", after which a computer sleeps or lost its network
 const offline = 'the computer with the plugins is not connected'
@@ -58,6 +73,8 @@ const quiet = 3  // seconds without a change, before a layer that has an older b
 const inLayer = (name: string) => { const [, project, path] = /^([^:]*):(.*?)(?:#\d+)?$/s.exec(name) ?? []; return { project: project ?? '', path: path ?? '' } }
 const usesPlugins = (x: Json): boolean => Array.isArray(x) ? x.some(usesPlugins) : isObj(x) && (x.type === 'plugin' || Object.values(x).some(usesPlugins))
 
+const pictureMark = 0xffffffff
+export const isPicture = (m: Uint8Array<ArrayBuffer>) => new DataView(m.buffer, m.byteOffset).getUint32(0, true) === pictureMark
 export function unpacked(piece: Uint8Array<ArrayBuffer>) {
   const size = new DataView(piece.buffer, piece.byteOffset).getUint32(0, true)
   return { head: JSON.parse(new TextDecoder().decode(piece.subarray(4, 4 + size))), sound: piece.subarray(4 + size) }
@@ -73,7 +90,7 @@ export class Plugins {
   #projects: Projects
   #lines: Lines
   #scan: { done: number; of: number; name: string } | undefined  // how far the search for plugins is
-  #known: { computer: string; searching: boolean; plugins: Obj[] } | undefined
+  #known: { computer: string; shows: boolean; searching: boolean; plugins: Obj[] } | undefined
   #missed = false  // whether the computer was silent for a while, and jobs did not reach it
   #writing: Promise<unknown> = Promise.resolve()
   #layers = new Map<string, Set<string>>()  // those that the computer was told about, for each project
@@ -122,6 +139,10 @@ export class Plugins {
   // What a page asks for.
   async asked(p: Project, w: Wish, page: Line): Promise<void> {
     if (w.do === 'plugins') return this.greet(page)
+    if (w.do === 'hand') {
+      const { at, ref: _, ...hand } = w
+      return void this.#ask({ ...hand, layer: `${p.id}:${at.slice(0, Math.max(0, at.lastIndexOf('/')))}`, at })
+    }
     if (!this.#lines.computer()) throw new Mistake(offline)
     if (w.do === 'scan') { if (this.#known) this.#known.searching = true; this.#ask({ do: 'scan' }); return this.#tell(this.#lines.pages(), this.#state()) }
     if (w.do === 'describe') return void this.#ask({ do: 'describe', plugin: w.plugin.toUpperCase() })
@@ -148,7 +169,7 @@ export class Plugins {
     const m = news.parse(JSON.parse(data))
     switch (m.type) {
       case 'hello': case 'plugins': case 'ready':
-        this.#known = { computer: m.computer, searching: m.type !== 'ready', plugins: m.plugins }
+        this.#known = { computer: m.computer, shows: m.shows, searching: m.type !== 'ready', plugins: m.plugins }
         if (m.type !== 'plugins') this.#scan = undefined
         this.#tell(this.#lines.pages(), this.#state())
         if (m.type === 'hello' || (m.type === 'ready' && this.#missed)) { this.#missed = false; await this.#all() }
@@ -226,12 +247,13 @@ export class Plugins {
     if (b.state !== 'ready') this.#ask({ do: 'bake', layer, after: quiet })
   }
 
-  // A part of a preview goes on to the pages, with the address of the layer inside the project.
+  // A part of a preview or the picture of a window goes on to the pages, with the address of the layer inside the project.
   #piece(data: ArrayBuffer) {
-    const { head: said, sound } = unpacked(new Uint8Array(data)), { layer, ...head } = pieceHead.parse(said)
-    const { project, path } = inLayer(layer), text = new TextEncoder().encode(JSON.stringify({ ...head, path }))
-    const out = new Uint8Array(4 + text.length + sound.length)
-    new DataView(out.buffer).setUint32(0, text.length, true); out.set(text, 4); out.set(sound, 4 + text.length)
+    const { head: said, sound } = unpacked(new Uint8Array(data)), { layer, ...head } = z.discriminatedUnion('type', [pieceHead, pictureHead]).parse(said)
+    const { project, path } = inLayer(layer), text = new TextEncoder().encode(JSON.stringify(head.type === 'piece' ? { ...head, path } : head)), start = head.type === 'picture' ? 4 : 0
+    const out = new Uint8Array(start + 4 + text.length + sound.length), numbers = new DataView(out.buffer)
+    if (start) numbers.setUint32(0, pictureMark, true)
+    numbers.setUint32(start, text.length, true); out.set(text, start + 4); out.set(sound, start + 4 + text.length)
     this.#tell(this.#lines.pages(project), out)
   }
 }

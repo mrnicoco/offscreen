@@ -10,6 +10,8 @@ import { useStudio } from '../core/useStudio.ts'
 import { type Found, parametersOf, resolve } from './address.ts'
 import { Choices, Power, project } from './Choices.tsx'
 import { sourceItems } from './sources.ts'
+import { download, onWindows, openPluginWindow, showPluginWindow, view } from '../window/view.ts'
+import { useStore } from '../core/store.ts'
 import { idOf, isObj, objects, type Obj } from './types.ts'
 import { wordsOf } from './words.ts'
 
@@ -47,11 +49,17 @@ function Recording({ found }: { found: Found }) {
 
 function Plugin({ at, earlier, later, fixed }: { at: string; earlier?: Op[]; later?: Op[]; fixed: boolean }) {
   const found = useFound(at), computer = useStudio(s => s.computer), open = useStudio(s => s.windows.includes(at)), opening = useStudio(s => !open && s.opening.includes(at)), kind = String((found?.value as Obj | undefined)?.plugin ?? '')
+  const shows = useStudio(s => s.shows), here = useStore(view, v => v.at === at), showsHere = shows && !onWindows
   useEffect(() => { if (kind && computer) studio.describe(kind) }, [kind, computer])
   if (!found) return null
   const plugin = found.value as Obj, shared = isObj(plugin.parameters) ? Object.keys(plugin.parameters) : [], words = wordsOf(found), off = plugin.bypass === true
   const nameOf = (id: string) => resolve(project(), studio.state.catalogue!, `${at}/parameters/${id}`)?.name ?? id
   const more: MenuItem[] = [
+    ...(!computer || off || !shows ? [] : [
+      ...(!open && showsHere ? [{ label: 'Open its window on the PC only', run: () => studio.openWindow(at, true) }] : []),
+      ...(open && showsHere && !here ? [{ label: 'Close its window on the PC', run: () => studio.openWindow(at, false) }] : []),
+      ...(onWindows && !here ? [{ label: 'Show its window here', hint: 'For another computer than the studio PC', run: () => showPluginWindow(at) }] : []),
+    ]),
     { label: 'Move earlier', disabled: !earlier, run: () => studio.edit(`Moved ${words} earlier`, earlier!) },
     { label: 'Move later', disabled: !later, run: () => studio.edit(`Moved ${words} later`, later!) },
     { label: 'Remove', disabled: fixed, run: () => { studio.select({ setting: null }); studio.edit(`Removed ${words}`, [{ op: 'remove', at }]) } },
@@ -64,9 +72,10 @@ function Plugin({ at, earlier, later, fixed }: { at: string; earlier?: Op[]; lat
     </header>
     <div className="body">
       <div className="stack">
-        {computer !== null && <button className="button window" aria-pressed={open} disabled={!computer || off} onClick={() => studio.openWindow(at, !open)}>{open ? 'Close its window' : opening ? 'Opening its window…' : 'Open its window on the PC'}</button>}
+        {computer !== null && <button className="button window" aria-pressed={here || (open && !showsHere)} disabled={!computer || off} onClick={() => { if (here || (open && !showsHere)) studio.openWindow(at, false); else openPluginWindow(at) }}>{here || (open && !showsHere) ? 'Close its window' : opening ? 'Opening its window…' : open ? 'Show its window' : showsHere ? 'Open its window' : 'Open its window on the PC'}</button>}
         {computer === false && <p className="soft note">The studio PC is not connected, so its window can't open.</p>}
-        {open && <p className="soft note">Its window is open on the screen of the studio PC.</p>}
+        {open && !here && <p className="soft note">Its window is open on the screen of the studio PC.</p>}
+        {computer && !shows && !onWindows && <p className="soft note">To see and use its window here, install the <a href={download}>new plugin program</a> on the PC.</p>}
         {opening && <p className="soft note">The studio PC opens its window. Large plugins take a while.</p>}
         {shared.length > 0 && <div className="knobs two">{shared.map(n => <Setting key={n} at={`${at}/parameters/${n}`} />)}</div>}
         <p className="soft note">{typeof plugin.state === 'string' ? 'What you set in its window is saved in this project.' : 'What you change in its window will be saved in this project.'}</p>

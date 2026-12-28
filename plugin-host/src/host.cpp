@@ -136,7 +136,7 @@ void Host::look() {
     news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || again_; });
   }
 }
-void Host::sayPlugins(const char* type) { say({ { "type", type }, { "computer", computerName() }, { "plugins", library_.list() } }); }
+void Host::sayPlugins(const char* type) { say({ { "type", type }, { "shows", true }, { "computer", computerName() }, { "plugins", library_.list() } }); }
 
 void Host::sayProgress() {
   Progress p;
@@ -176,7 +176,7 @@ void Host::stayConnected() {
         if (stop_ || abandon_) throw Error("interrupted");
         tries = 0;
         tell("Connected to " + server);
-        say({ { "type", "hello" }, { "protocol", kProtocol }, { "computer", computerName() }, { "plugins", library_.list() } });
+        say({ { "type", "hello" }, { "protocol", kProtocol }, { "shows", true }, { "computer", computerName() }, { "plugins", library_.list() } });
         if (looked_) sayPlugins("ready"); else sayProgress();
         post([this] {                             // the server sends again what it still wants
           for (auto& [name, l] : layers_) l->wishes.clear();
@@ -257,6 +257,18 @@ void Host::obey(const Json& j) {
   auto name = j.at("layer").get<std::string>();
   if (what == "close") {
     if (auto it = layers_.find(name); it != layers_.end()) drop(*it->second), layers_.erase(it);
+    return;
+  }
+  if (what == "hand") {
+    auto it = layers_.find(name);
+    auto at = j.at("at").get<std::string>();
+    if (it != layers_.end() && it->second->child)
+      for (auto i : it->second->windows) if (it->second->place(i) == at) {
+        Json on = j;
+        on.erase("layer"), on.erase("at"), on["index"] = i;
+        return void(it->second->child->write(packed({ on, {} })));
+      }
+    if (!j.value("over", false)) say({ { "type", "window" }, { "layer", name }, { "at", at }, { "open", false } });
     return;
   }
   auto& slot = layers_[name];
@@ -420,6 +432,10 @@ void Host::answered(const std::string& name, int life, Message m) {
     if (j.at("open")) l.windows.insert(index); else l.windows.erase(index);
     log(std::string(j["open"] ? "Opened" : "Closed") + " the window of plugin " + std::to_string(index + 1) + " in " + called(name));
     return say({ { "type", "window" }, { "layer", name }, { "index", index }, { "at", l.place(index) }, { "open", j["open"] } });
+  }
+  if (type == "picture") {
+    j["layer"] = name, j["at"] = l.place(j["index"].get<size_t>()), j.erase("index");
+    return link_.send(binary(m), false);
   }
   if (!current) return;                           // about a job that was replaced
   if (type == "loaded") {
