@@ -3,7 +3,7 @@ import { apply, untouched } from '../../../server/src/address.ts'
 import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
 import { startOf } from '../sound/clock.ts'
-import { type Bake, connect, type Link, readCatalogue } from './server.ts'
+import { type Bake, connect, type Link, readCatalogue, type Scan } from './server.ts'
 import type { Catalogue, Edit, Obj, Op, Parameter, Plugin, Project } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
@@ -29,6 +29,7 @@ export type State = {
   computer: boolean | null                  // whether the studio PC is there, once it is known
   plugins: Plugin[]                         // what it has
   searching: boolean                        // and whether it still looks for more
+  scan: Scan | null                         // how far that is
   windows: string[]                         // the plugins whose window is open there
   moved: { [at: string]: Record<string, number> }  // what was turned in such a window, by the address of the plugin
 }
@@ -41,7 +42,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, plugins: [], searching: false, windows: [], moved: {},
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, plugins: [], searching: false, scan: null, windows: [], moved: {},
 }
 
 export class Studio {
@@ -118,7 +119,8 @@ export class Studio {
       mistake: (message: string, ref?: number) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
-      computer: (computer, plugins, searching) => { if (!computer) this.#described.clear(); this.#set({ computer, plugins, searching, ...(computer ? {} : { windows: [], baking: {} }) }) },
+      computer: (computer, plugins, searching, scan) => { if (!computer) this.#described.clear(); this.#set({ computer, plugins, searching, scan, ...(computer ? {} : { windows: [], baking: {} }) }) },
+      scanning: scan => this.#set({ scan, searching: true }),
       described: (plugin, from, parameters) => {
         this.#parameters = { ...this.#parameters, [plugin.toUpperCase()]: [...(this.#parameters[plugin.toUpperCase()] ?? []).slice(0, from), ...parameters] }
         if (this.state.catalogue) this.#set({ catalogue: { ...this.state.catalogue, parameters: this.#parameters } })

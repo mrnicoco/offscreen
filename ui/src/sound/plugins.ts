@@ -3,6 +3,7 @@ import { type MenuItem, openMenu } from '../controls/menu.tsx'
 import { studio } from '../core/studio.ts'
 import type { Plugin } from '../core/types.ts'
 import { fresh } from './edits.ts'
+import { searchTitle } from './search.ts'
 import { idOf, type Obj } from './types.ts'
 
 export const pluginOf = (p: Plugin, beside: Obj[] = []): Obj => ({ id: fresh([...beside.map(idOf), 'plugins'], p.name), name: p.name, plugin: p.plugin })
@@ -14,7 +15,7 @@ export function pluginItems(place: Element, kind: 'instrument' | 'effect', run: 
   if (!computer) return ['-', { label: 'The studio PC with your plugins is not connected', disabled: true, run() {} }]
   const fits = plugins.filter(p => !p.problem && !!p.instrument === (kind === 'instrument')).sort((a, b) => a.name.localeCompare(b.name))
   return ['-', { label: 'Plugin of the studio PC…', run: () => openMenu(place, [
-    { title: searching ? 'Still searching for plugins' : fits.length ? 'Plugins of the studio PC' : `The studio PC has no ${kind} plugins` },
+    { title: searchTitle(studio.state) ?? (fits.length ? 'Plugins of the studio PC' : `The studio PC has no ${kind} plugins`), ...(searching ? { live: s => searchTitle(s) ?? 'The search is over. Open this menu again to see all' } : {}) },
     ...fits.map((p): MenuItem => ({ label: p.name, ...(p.maker ? { hint: p.maker } : {}), run: () => run(p) })),
     '-', { label: 'Search for new plugins', disabled: searching, run: () => studio.searchPlugins() },
   ], 'Plugins') }]

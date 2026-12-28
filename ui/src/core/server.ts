@@ -25,7 +25,8 @@ export type LinkEvents = PlayerEvents & {
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
   baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
-  computer(online: boolean, plugins: Plugin[], searching: boolean): void  // whether the studio PC is there, and what it has
+  computer(online: boolean, plugins: Plugin[], searching: boolean, scan: Scan | null): void  // whether the studio PC is there, and what it has
+  scanning(scan: Scan): void
   described(plugin: string, from: number, parameters: Parameter[]): void
   window(at: string, open: boolean): void
   changed(path: string, at: string, moved: Record<string, number>): void  // somebody turns a knob in the window of a plugin
@@ -33,6 +34,7 @@ export type LinkEvents = PlayerEvents & {
   trouble(message: string): void
   lost(): void
 }
+export type Scan = { done: number; of: number; name: string }  // files that a search for plugins opens. `name` is the present one
 export type Piece = { path: string; ref: number | null; from: number; frames: number }
 // What server/src/plugins.ts does for a page.
 export type Wish = { do: 'window'; at: string; open: boolean } | { do: 'render'; path: string; from: number; to: number } | { do: 'describe'; plugin: string } | { do: 'scan' }
@@ -68,7 +70,8 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
       case 'baking': return events.baking(m.key, m.done)
-      case 'plugins': return events.computer(m.online === true, m.plugins ?? [], m.searching === true)
+      case 'plugins': return events.computer(m.online === true, m.plugins ?? [], m.searching === true, m.scan ?? null)
+      case 'scanning': return events.scanning({ done: m.done, of: m.of, name: m.name })
       case 'described': return events.described(m.plugin, m.from, m.parameters)
       case 'window': return events.window(m.at, m.open)
       case 'changed': return events.changed(m.path, m.at, m.moved)

@@ -74,7 +74,7 @@ void chain() {                                    // Steinberg's own plugins: a 
   Json list;
   {
     std::atomic<bool> stop = false;
-    library.scan(stop, [](const std::string&) {});
+    library.scan(stop, [](const Progress&) {}, [] {});
     list = library.list();
   }
   auto find = [&](const std::string& name) { for (auto& p : list) if (p["name"] == name) return p["plugin"].get<std::string>(); return std::string(); };

@@ -7,7 +7,7 @@ It plays the VST 3 plugins of a Windows computer for Offscreen. The server sends
 1. Download [`offscreen-plugins.exe`](https://github.com/mrnicoco/offscreen/releases/download/plugin-program/offscreen-plugins.exe) and start it. It needs 64-bit Windows 10 or 11. It is not signed, so Windows asks once: choose "More info", then "Run anyway".
 2. Type the address of your server, and the password in the page that opens.
 
-It then stays beside the clock and connects by itself. It only calls out to the server, and nothing on the home network is opened. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence.
+It then stays beside the clock and connects by itself. It only calls out to the server, and nothing on the home network is opened. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence. The window of the program and the icon beside the clock show how far it is, and which plugin is being checked.
 
 Only 64-bit VST 3 plugins are found, in the usual folder (`C:\Program Files\Common Files\VST3`). Its own files are in `%LOCALAPPDATA%\Offscreen Plugins`.
 

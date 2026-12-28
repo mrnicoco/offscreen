@@ -80,8 +80,8 @@ void Settings::save(const std::string& folder) const {
   write(folder + "/settings.json", text({ { "server", server }, { "client", keys.client }, { "key", sealed(keys.refresh) } }));
 }
 
-Host::Host(std::string folder, std::function<void(const std::string&)> status)
-    : folder_(std::move(folder)), status_(std::move(status)), library_(folder_), settings_(Settings::load(folder_)) {
+Host::Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching)
+    : folder_(std::move(folder)), status_(std::move(status)), searching_(std::move(searching)), library_(folder_), settings_(Settings::load(folder_)) {
   fs::create_directories(pathFrom(folder_ + "/cache"));
   std::error_code e;
   for (auto& f : fs::directory_iterator(pathFrom(folder_ + "/cache"), e))  // the server keeps the originals
@@ -116,14 +116,33 @@ void Host::post(Task t) { { std::lock_guard guard(lock_); tasks_.push_back(std::
 void Host::look() {
   while (!stop_) {
     if (again_.exchange(false)) {
-      library_.scan(stop_, [this](const std::string&) { sayPlugins("plugins"); });
-      looked_ = true, sayPlugins("ready");
+      looked_ = false, searching_("Looking for plugins", 0);
+      library_.scan(stop_, [this](const Progress& p) {
+        { std::lock_guard guard(lock_); progress_ = p; }
+        sayProgress();
+        if (!p.name.empty()) searching_("Checking plugin " + std::to_string(p.done + 1) + " of " + std::to_string(p.of) + ": " + p.name, double(p.done) / double(p.of));
+      }, [this] { sayPlugins("plugins"); });
+      if (stop_) return;
+      { std::lock_guard guard(lock_); progress_ = {}; }
+      looked_ = true, sayPlugins("ready"), searching_(summary(), 1);
     }
     std::unique_lock guard(lock_);
     news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || again_; });
   }
 }
 void Host::sayPlugins(const char* type) { say({ { "type", type }, { "computer", computerName() }, { "plugins", library_.list() } }); }
+
+void Host::sayProgress() {
+  Progress p;
+  { std::lock_guard guard(lock_); p = progress_; }
+  if (p.of) say({ { "type", "scanning" }, { "done", p.done }, { "of", p.of }, { "name", p.name } });
+}
+
+std::string Host::summary() const {
+  size_t good = 0, bad = 0;
+  for (auto& p : library_.list()) ++(p.contains("problem") ? bad : good);
+  return (good == 1 ? "1 plugin is ready" : std::to_string(good) + " plugins are ready") + (bad ? ", and " + std::to_string(bad) + " could not be used" : "");
+}
 
 void Host::stayConnected() {
   for (int tries = 0; !stop_;) {
@@ -152,7 +171,7 @@ void Host::stayConnected() {
         tries = 0;
         tell("Connected to " + server);
         say({ { "type", "hello" }, { "protocol", kProtocol }, { "computer", computerName() }, { "plugins", library_.list() } });
-        if (looked_) sayPlugins("ready");
+        if (looked_) sayPlugins("ready"); else sayProgress();
         post([this] {                             // the server sends again what it still wants
           for (auto& [name, l] : layers_) l->wishes.clear();
         });
@@ -218,7 +237,7 @@ void Host::heard(const std::string& data, bool isText) {
 void Host::obey(const Json& j) {
   auto what = j.at("do").get<std::string>();
   if (what == "scan") return scan();
-  if (what == "list") return sayPlugins(looked_ ? "ready" : "plugins");
+  if (what == "list") return sayPlugins(looked_ ? "ready" : "plugins"), sayProgress();
   if (what == "describe") {
     auto uid = j.at("plugin").get<std::string>();
     auto all = library_.parameters(uid);

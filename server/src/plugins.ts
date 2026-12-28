@@ -9,7 +9,7 @@
 //   {"do": "render", "path": "strings/source", "ref": 7, "from": 480000, "to": 960000}
 //                                                        in samples from the start of the layer. Pieces come back
 //   {"do": "describe", "plugin": "<class>"}, {"do": "scan"}, {"do": "plugins"}
-// All pages receive "plugins" (on opening, too) and "described". The pages of a project receive "baking", "window",
+// All pages receive "plugins" (on opening, too), "scanning" (how far a search for plugins is) and "described". The pages of a project receive "baking", "window",
 // "changed", "trouble" and pieces: the size of the JSON as a 32-bit little-endian integer,
 // {"type": "piece", "path", "ref", "from", "frames", "end"} and 32-bit float stereo. No sound means silence.
 import * as z from 'zod'
@@ -39,6 +39,7 @@ const layer = z.string(), project = z.string(), key = z.string().regex(/^[0-9a-f
 const news = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), protocol: z.number(), computer: z.string(), plugins: list }),
   z.object({ type: z.literal('plugins'), computer: z.string(), plugins: list }), z.object({ type: z.literal('ready'), computer: z.string(), plugins: list }),
+  z.object({ type: z.literal('scanning'), done: z.number(), of: z.number(), name: z.string() }),
   z.object({ type: z.literal('described'), plugin: z.string(), from: z.number(), of: z.number(), parameters: list }),
   z.object({ type: z.literal('baking'), layer, project, key, done: z.number() }),
   z.object({ type: z.literal('baked'), layer, project, key }),
@@ -70,6 +71,7 @@ function places(data: Obj, path: string): string[] {
 export class Plugins {
   #projects: Projects
   #lines: Lines
+  #scan: { done: number; of: number; name: string } | undefined  // how far the search for plugins is
   #known: { computer: string; searching: boolean; plugins: Obj[] } | undefined
   #writing: Promise<unknown> = Promise.resolve()
   #layers = new Map<string, Set<string>>()  // those that the computer was told about, for each project
@@ -88,7 +90,7 @@ export class Plugins {
     const data = m instanceof Uint8Array ? m : JSON.stringify(m)
     for (const l of lines) try { l.send(data) } catch { /* it is closing */ }
   }
-  #state() { return { type: 'plugins', online: this.#lines.computer() !== undefined, ...this.#known } }
+  #state() { return { type: 'plugins', online: this.#lines.computer() !== undefined, ...this.#known, ...(this.#scan ? { scan: this.#scan } : {}) } }
 
   // Tells a page that was just opened, or that asks.
   greet(page: Line) {
@@ -131,7 +133,7 @@ export class Plugins {
 
   // The computer went away. Another one may still be there.
   gone() {
-    this.#known = undefined; this.#layers.clear()
+    this.#known = this.#scan = undefined; this.#layers.clear()
     this.#tell(this.#lines.pages(), this.#state())
     this.#ask({ do: 'list' })
   }
@@ -143,9 +145,14 @@ export class Plugins {
     switch (m.type) {
       case 'hello': case 'plugins': case 'ready':
         this.#known = { computer: m.computer, searching: m.type !== 'ready', plugins: m.plugins }
+        if (m.type !== 'plugins') this.#scan = undefined
         this.#tell(this.#lines.pages(), this.#state())
         if (m.type === 'hello') await this.#all()
         return
+      case 'scanning':
+        this.#scan = { done: m.done, of: m.of, name: m.name }
+        if (this.#known) this.#known.searching = true
+        return this.#tell(this.#lines.pages(), m)
       case 'described': return this.#tell(this.#lines.pages(), m)
       case 'problem': {
         if (m.layer === undefined) return this.#tell(this.#lines.pages(), { type: 'trouble', message: m.message })

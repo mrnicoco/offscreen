@@ -23,6 +23,7 @@ A **layer** is any text that names one place where plugins play. The server choo
 | --- | --- |
 | `{"type": "hello", protocol, computer, plugins}` | First, on each connection. Nothing asked before it is remembered, except jobs |
 | `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over |
+| `{"type": "scanning", done, of, name}` | Before each file that a search opens: how many are done, of how many, and its name. The name is empty at the end |
 | `{"type": "described", plugin, from, of, parameters}` | Up to 500 at once: `id`, `name`, `initial`, `value`, and if known `unit`, `group`, `steps`, and `reads`, how evenly spaced values are written |
 | `{"type": "baking", layer, project, key, done}` | From 0 to 1, about twice a second |
 | `{"type": "baked", layer, project, key}` | The file has arrived |

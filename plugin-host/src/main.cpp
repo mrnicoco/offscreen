@@ -30,14 +30,15 @@ void useTerminal() {
 }
 
 int stayOn(const std::string& server) {
-  Host host(dataFolder(), [](const std::string& s) { std::printf("%s\n", s.c_str()), std::fflush(stdout); });
+  Host host(dataFolder(), [](const std::string& s) { std::printf("%s\n", s.c_str()), std::fflush(stdout); },
+            [](const std::string& s, double) { std::printf("%s\n", s.c_str()), std::fflush(stdout); });
   if (!server.empty()) host.connect(server);
   for (;;) std::this_thread::sleep_for(std::chrono::hours(1));
 }
 
 int list() {
   Library library(dataFolder());
-  library.scan(false, [](const std::string& file) { std::cerr << file << "\n"; });
+  library.scan(false, [](const Progress& p) { if (!p.name.empty()) std::cerr << p.done + 1 << " of " << p.of << ": " << p.name << "\n"; }, [] {});
   std::cout << library.list().dump(2) << "\n";
   return 0;
 }

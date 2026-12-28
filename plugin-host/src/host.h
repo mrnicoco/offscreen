@@ -46,8 +46,9 @@ class Carrier {
 
 class Host {
  public:
-  // `status` gets a line for the person each time something changes.
-  Host(std::string folder, std::function<void(const std::string&)> status);
+  // `status` gets a line for the person each time the connection changes, and `searching` one about the search for
+  // plugins, with how far it is from 0 to 1. At the end that is 1.
+  Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching);
   ~Host();
   void connect(const std::string& server);        // logs in if needed, and connects again whenever the line is cut
   void scan();                                    // looks for new plugins
@@ -76,10 +77,14 @@ class Host {
   void problem(const std::string& name, const std::string& message, bool crashed = false);
   void say(const Json& j) { link_.send(text(j), true); }
   void sayPlugins(const char* type);
+  void sayProgress();
+  std::string summary() const;                    // how many plugins there are
   void tell(const std::string& s);
 
   std::string folder_;
   std::function<void(const std::string&)> status_;
+  std::function<void(const std::string&, double)> searching_;
+  Progress progress_ {};                          // of the search
   Library library_;
   Settings settings_;
   Link link_;

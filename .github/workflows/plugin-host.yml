@@ -41,6 +41,25 @@ jobs:
       - name: Play every plugin and open its window
         timeout-minutes: 15
         run: ./build/tests/Release/tour.exe "$pwd/tour" "pwsh -File $pwd/plugin-host/tests/picture.ps1"
+      - name: Take pictures of the program while it searches
+        timeout-minutes: 3
+        env:
+          OFFSCREEN_PLUGINS_DATA: ${{ github.workspace }}/fresh
+          OFFSCREEN_PLUGINS_PATH: ${{ github.workspace }}/build/plugins
+        run: |
+          $p = Start-Process build/Release/offscreen-plugins.exe -PassThru
+          foreach ($i in 1..4) { Start-Sleep -Milliseconds 700; ./plugin-host/tests/picture.ps1 "$pwd/tour/search-$i.png" }
+          Start-Sleep 15
+          ./plugin-host/tests/picture.ps1 "$pwd/tour/search-over.png"
+          if ($p.HasExited) { throw 'the program ended' }
+          Stop-Process $p
+      - name: Show the pictures
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem tour/search-*.png | ForEach-Object {
+            $i = [System.Drawing.Image]::FromFile($_)
+            $m = New-Object System.IO.MemoryStream; $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "PICTURE $($_.Name) $([Convert]::ToBase64String($m.ToArray()))" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
