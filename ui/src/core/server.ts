@@ -25,7 +25,7 @@ export type LinkEvents = PlayerEvents & {
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
   baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
-  computer(online: boolean, plugins: Plugin[], searching: boolean, scan: Scan | null): void  // whether the studio PC is there, and what it has
+  computer(online: boolean, searching: boolean, scan: Scan | null, name?: string, plugins?: Plugin[]): void  // whether the studio PC is there, and what it has, if the server knows it by now
   scanning(scan: Scan): void
   described(plugin: string, from: number, parameters: Parameter[]): void
   window(at: string, open: boolean): void
@@ -70,7 +70,7 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
       case 'baking': return events.baking(m.key, m.done)
-      case 'plugins': return events.computer(m.online === true, m.plugins ?? [], m.searching === true, m.scan ?? null)
+      case 'plugins': return events.computer(m.online === true, m.searching === true, m.scan ?? null, m.computer, m.plugins)
       case 'scanning': return events.scanning({ done: m.done, of: m.of, name: m.name })
       case 'described': return events.described(m.plugin, m.from, m.parameters)
       case 'window': return events.window(m.at, m.open)
@@ -84,7 +84,12 @@ export function connect(id: string, events: LinkEvents): Link {
     else { stream = streamed(id, send, events); events.player(stream.player) }
   }
 
-  socket.onclose = () => { stream?.player.close(); if (!closed) events.lost() }
+  // A PC that loses its power or its network says nothing, so the server only notices when a page asks.
+  const askForPc = () => { if (!document.hidden) send({ do: 'plugins' }) }, asking = setInterval(askForPc, 45_000)
+  document.addEventListener('visibilitychange', askForPc)
+  const quiet = () => { clearInterval(asking); document.removeEventListener('visibilitychange', askForPc) }
+
+  socket.onclose = () => { quiet(); stream?.player.close(); if (!closed) events.lost() }
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string') {
       if (stream) return stream.hear(data)
@@ -103,7 +108,7 @@ export function connect(id: string, events: LinkEvents): Link {
     restore: (ref, edit) => send({ do: 'restore', ref, edit }),
     close() {
       closed = true
-      stream?.player.close(); socket.close()
+      quiet(); stream?.player.close(); socket.close()
       if (inside?.id === id) { inside.player.close(); inside = undefined }
     },
   }
