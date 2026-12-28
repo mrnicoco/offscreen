@@ -20,6 +20,7 @@ void Node::skip(int64_t ticks) {
   if (source) move(*source, from);
   for (auto& i : inserts) move(*i, from), from -= i->latency() / kTick;
   move(level, from), move(pan, from);
+  for (auto* n : placed) move(n->place, -delayIn - n->start);
   for (auto* s : inputs) if (!s->route) move(s->level, -s->from->delayOut - s->from->start);
 }
 
@@ -30,6 +31,7 @@ void Node::goBack(int64_t now, int64_t ticks) {
   if (source) source->restart();
   for (auto& i : inserts) Setting::restartAll(*i);
   again(level), again(pan);
+  for (auto* n : placed) Setting::restartAll(n->place);
   for (auto* s : inputs) if (!s->route) again(s->level);
   skip(now - shift);
   if (!source) return;
@@ -55,6 +57,7 @@ void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts, c
     while (turns < loop.turns.size() && now >= loop.turns[turns].now + delayIn) goBack(now, loop.turns[turns].back), ++turns;
     float l[kTick] {}, r[kTick] {};
     bool sound = false;
+    for (auto* n : placed) n->place.tick(double(now - delayIn - n->start - shift) * kTickSeconds);
     for (size_t input = 0; input < inputs.size(); ++input) {
       auto* s = inputs[input];
       const Node& from = *s->from;
@@ -71,13 +74,15 @@ void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts, c
         for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < kTick; ++i) std::swap(a[ch][i], slot[size_t(ch * kTick + i)]);
         s->active = live ? int(s->held.size()) : s->active - 1;
       }
-      for (int i = 0; i < kTick; ++i) l[i] += a[0][i], r[i] += a[1][i];
+      if (headphones) headphones->add(input, s->around, a[0], a[1]);
+      else for (int i = 0; i < kTick; ++i) l[i] += a[0][i], r[i] += a[1][i];
       if (parts) {
         float* out = (*parts)[input].data() + (*parts)[input].size() - size_t(2 * kTick * (ticks - j));
         for (int i = 0; i < kTick; ++i) out[2 * i] = a[0][i], out[2 * i + 1] = a[1][i];
       }
       sound = true;
     }
+    if (headphones) sound |= headphones->take(l, r);
 
     int64_t local = now - delayIn - start - shift;
     if (source) {
@@ -122,8 +127,8 @@ void Node::run(int64_t now, int ticks, std::vector<std::vector<float>>* parts, c
   lastTick = ticks - 1;
 }
 
-Engine::Engine(const Json& project, const std::string& folder, double startSeconds, Workers* workers, const std::string& alone) : workers_(workers) {
-  build(*this, project, folder, alone);
+Engine::Engine(const Json& project, const std::string& folder, double startSeconds, Workers* workers, const std::string& alone, bool headphones) : workers_(workers) {
+  build(*this, project, folder, alone, headphones);
   goTo(std::max(0.0, startSeconds));
 }
 Engine::~Engine() = default;
@@ -285,8 +290,8 @@ std::vector<Bake> Engine::bakes() const {
   return list;
 }
 
-Studio::Studio(const Json& project, std::string folder, int threads, std::string alone, double seconds)
-    : project_(project), folder_(std::move(folder)), alone_(std::move(alone)), workers_(threads), current_(std::make_unique<Engine>(project_, folder_, seconds, &workers_, alone_)) {}
+Studio::Studio(const Json& project, std::string folder, int threads, std::string alone, double seconds, bool headphones)
+    : project_(project), folder_(std::move(folder)), alone_(std::move(alone)), headphones_(headphones), workers_(threads), current_(std::make_unique<Engine>(project_, folder_, seconds, &workers_, alone_, headphones_)) {}
 
 void Studio::render(float* left, float* right, size_t frames) {
   constexpr size_t kFade = kRate / 100;
@@ -307,12 +312,12 @@ void Studio::set(const std::string& path, float value) {
   (place.is_object() ? place["value"] : place) = value;
   for (auto& b : current_->bakes()) if (path.rfind(b.path + "/", 0) == 0) return replace(Json(project_));  // it needs another bake
 }
-void Studio::replace(const Json& project) {
-  auto next = std::make_unique<Engine>(project, folder_, current_->position(), &workers_, alone_);
-  project_ = project;
+void Studio::replace(const Json& project, bool headphones) {
+  auto next = std::make_unique<Engine>(project, folder_, current_->position(), &workers_, alone_, headphones);
+  project_ = project, headphones_ = headphones;
   change(std::move(next));
 }
-void Studio::seek(double seconds) { change(std::make_unique<Engine>(project_, folder_, seconds, &workers_, alone_)); }
+void Studio::seek(double seconds) { change(std::make_unique<Engine>(project_, folder_, seconds, &workers_, alone_, headphones_)); }
 void Studio::change(std::unique_ptr<Engine> next) { leaving_ = std::move(current_), current_ = std::move(next), faded_ = 0, current_->loop(loopFrom_, loopTo_); }
 void Studio::loop(double from, double to) { current_->loop(from, to), loopFrom_ = from, loopTo_ = to; }
 

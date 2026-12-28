@@ -27,9 +27,10 @@ export interface Store {
 
 // `track` is the address of one track, group, bus or layer to hear by itself: after its effects, level and pan, before the
 // groups around it and the master. A mute or a solo in the project does not matter then.
+// With `headphones`, every track is heard from its place around the head.
 // With `sections`, each of them is measured by itself and no file is kept. Their times are seconds of the project.
 export type Section = { from: number; to: number }
-export type RenderOptions = { from?: number; to?: number; stems?: boolean; track?: string; listen?: Listening; sections?: Section[] }
+export type RenderOptions = { from?: number; to?: number; stems?: boolean; track?: string; headphones?: boolean; listen?: Listening; sections?: Section[] }
 
 // A layer that plays plugins of another computer. Its sound is the file "baked/<key>.wav". While that is missing, the sound
 // from before plays ("old"), or nothing ("missing"), and `job` tells the other computer what to play (see engine/README.md).

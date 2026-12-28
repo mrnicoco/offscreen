@@ -12,13 +12,13 @@ import type { Env } from './worker.ts'
 
 const second = 48000, slice = 20 * second       // 5.8 MB, above the smallest part that R2 takes
 const memory = 60e6                             // of the 128 MB that a Durable Object has, for recordings as 32-bit float
-export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: { name: string; frames: number }[]; alone: string; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
+export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: { name: string; frames: number }[]; alone: string; headphones: boolean; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
 type Running = { engine: Engine; upload?: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; sections?: Sections; left: number; rest: Uint8Array }
 
 export class Renderer extends DurableObject<Env> {
   #now: Running | undefined
 
-  async start({ id, project, name, from, to, files, alone, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
+  async start({ id, project, name, from, to, files, alone, headphones, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
     const size = files.reduce((n, f) => n + f.frames * 8, 0)
     if (size > memory) return { size: 0, mistake: `the recordings of this project need ${Math.round(size / 1e6)} MB, and Cloudflare has room for ${memory / 1e6} MB. Render it in the browser` }
     const engine = await startEngine()
@@ -30,7 +30,7 @@ export class Renderer extends DurableObject<Env> {
     let ear: Ear | undefined
     try {
       if (listen) ear = new Ear(listen, from, left, engine.ask({ do: 'notes', project, folder: id, alone }).reply.notes as Note[])
-      engine.ask({ do: 'load', project, folder: id, seconds: from, alone })
+      engine.ask({ do: 'load', project, folder: id, seconds: from, alone, ...(headphones ? { listen: 'headphones' } : {}) })
     } catch (e) { if (e instanceof EngineMistake) return { size: 0, mistake: e.message }; throw e }
     this.#now = { engine, ...(sections ? { sections: new Sections(sections) } : { upload: await this.env.FILES.createMultipartUpload(`${id}/renders/${name}.wav`) }), parts: [], meter: new Meter(), ...(ear ? { ear } : {}), left, rest }
     return { size: left * 6 + 44 }

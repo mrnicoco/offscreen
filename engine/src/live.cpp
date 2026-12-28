@@ -121,10 +121,13 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
   }
 
   if (what == "load") {
-    auto alone = j.value("alone", "");
-    if (!studio_ || folder != folder_ || alone != alone_) studio_ = std::make_unique<Studio>(j.at("project"), folder, threads_, alone, j.value("seconds", 0.0)), folder_ = folder, alone_ = alone;
+    auto alone = j.value("alone", ""), listen = j.value("listen", "stereo");
+    if (listen != "stereo" && listen != "headphones") throw Error("\"listen\" is \"stereo\" or \"headphones\"");
+    bool headphones = listen == "headphones";
+    if (!studio_ || folder != folder_ || alone != alone_)
+      studio_ = std::make_unique<Studio>(j.at("project"), folder, threads_, alone, j.value("seconds", 0.0), headphones), folder_ = folder, alone_ = alone;
     else {
-      studio_->replace(j.at("project"));
+      studio_->replace(j.at("project"), headphones);
       if (j.contains("seconds")) studio_->seek(j["seconds"]);
     }
   } else {

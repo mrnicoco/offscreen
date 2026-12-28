@@ -8,7 +8,8 @@ namespace offscreen {
 // The commands:
 //   {"do": "load", "project": {...}, "folder": "...", "seconds": 0}   opens a project, or replaces it while it plays.
 //                                                                     "alone": "music/strings" hears only that track, group,
-//                                                                     bus or layer: after its level and pan, before the master
+//                                                                     bus or layer: after its level and pan, before the master.
+//                                                                     "listen": "headphones" puts the tracks around the head
 //   {"do": "notes", "project": {...}, "folder": "...", "alone": "..."}  the "notes" that are heard, without drums:
 //                                                                     [start, length, pitch], in seconds from the start
 //   {"do": "set", "path": "boom/level_db", "value": -6}               glides one setting

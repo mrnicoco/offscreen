@@ -664,6 +664,120 @@ static void plugins() {
   fs::remove_all(folder);
 }
 
+static Sound wear(const Json& p, double seconds, size_t block = 512, double from = 0, Workers* workers = nullptr, const std::string& alone = "") {
+  Engine e(p, ".", from, workers, alone, true);
+  return take(e, seconds, block);
+}
+
+static void headphones() {
+  auto placed = [](Json place, double hz = 700) { auto t = tone(hz); for (auto& [name, value] : place.items()) t[name] = value; return t; };
+  auto only = [](Json track) { return project(Json::array({ track }), 2); };
+  auto ears = [](const Sound& s) { return std::pair(rmsDb({ s[0], s[0] }, 0.2, 1), rmsDb({ s[1], s[1] }, 0.2, 1)); };
+
+  auto left = wear(only(placed({ { "azimuth_deg", 90 }, { "width_deg", 0 } }, 3000)), 1), right = wear(only(placed({ { "azimuth_deg", -90 }, { "width_deg", 0 } }, 3000)), 1);
+  check(ears(left).first - ears(left).second > 8, "a sound on the left is louder in the left ear (dB)", ears(left).first - ears(left).second);
+  double mirrored = difference(left, { right[1], right[0] });
+  check(mirrored < 1e-6, "a sound on the right is its mirror image (difference)", mirrored);
+
+  // A short noise reaches the far ear later: the moment when both ears agree best.
+  auto noise = only({ { "id", "hiss" }, { "source", { { "type", "noise" }, { "colour", "pink" } } }, { "inserts", parse(R"([{"type": "width", "width": 0}, {"type": "lowpass", "cutoff_hz": 1200}])") }, { "azimuth_deg", 90 }, { "width_deg", 0 } });
+  auto hiss = wear(noise, 1);
+  int late = 0;
+  double best = 0;
+  for (int d = -60; d <= 60; ++d) {
+    double sum = 0;
+    for (size_t i = 10000; i < 40000; ++i) sum += double(hiss[0][i]) * hiss[1][size_t(int(i) + d)];
+    if (sum > best) best = sum, late = d;
+  }
+  check(late > 25 && late < 45, "and reaches the right ear later (samples)", late);
+
+  auto front = wear(only(placed({})), 1);
+  double level = ears(front).first - rmsDb(play(only(placed({})), 1), 0.2, 1);
+  check(std::abs(level) < 5 && std::abs(ears(front).first - ears(front).second) < 0.01, "without a place it comes from the front, about as loud as in stereo (dB)", level);
+  double far = ears(front).first - ears(wear(only(placed({ { "distance_m", 4 } })), 1)).first;
+  check(std::abs(far - 6.02) < 0.01, "twice the distance is 6 dB softer (dB)", far);
+  double behind = difference(front, wear(only(placed({ { "azimuth_deg", 180 } })), 1)), above = difference(front, wear(only(placed({ { "elevation_deg", 90 } })), 1));
+  check(std::min(behind, above) > 0.01, "behind and above sound different (difference)", std::min(behind, above));
+
+  double jump = biggestStep(wear(only(placed({ { "azimuth_deg", parse(R"({"value": 0, "curve": [[0, 0], [1, 1080]]})") } }, 200)), 1)), still = biggestStep(wear(only(placed({ { "azimuth_deg", 90 } }, 200)), 1));
+  check(jump < 2 * still, "three turns in a second make no click (against a still sound)", jump / still);
+  Studio turning(only(placed({ { "azimuth_deg", 179 }, { "width_deg", 0 } })), ".", 1, "", 0, true);
+  auto play1 = [&](double s) { Sound out; for (auto& c : out) c.resize(size_t(s * kRate)); turning.render(out[0].data(), out[1].data(), out[0].size()); return out; };
+  auto before = play1(0.5);
+  turning.set("tone/azimuth_deg", -179);
+  auto across = play1(0.05);
+  double loudest = peak(across) / peak(before, 0.2);
+  check(loudest < 1.02, "a knob that passes the back takes the short way (loudest against before)", loudest);
+
+  // Groups
+  auto grouped = [&](Json group, Json track) { group["id"] = "all", group["kind"] = "group", group["children"] = Json::array({ track, tone(300, -12, Json::array(), "low") }); return only(group); };
+  auto one = [&](Json group, Json track) { auto p = grouped(group, track); p["tracks"][0]["children"][1]["mute"] = true; return wear(p, 1); };
+  double turned = difference(one({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 }, { "elevation_deg", 10 } })), wear(only(placed({ { "azimuth_deg", 90 }, { "elevation_deg", 10 } })), 1));
+  check(turned < 1e-6, "a group turns its tracks with it (difference)", turned);
+  double softer = difference(one({ { "distance_m", 4 }, { "level_db", -6 } }, placed({ { "distance_m", 3 } })), wear(only(placed({ { "distance_m", 6 }, { "level_db", -18 } })), 1));
+  check(softer < 1e-6, "and its distance and level count for each of them (difference)", softer);
+  auto whole = grouped({ { "azimuth_deg", 60 } }, tone(700));
+  double together = difference(wear(whole, 1), wear(project(Json::array({ placed({ { "azimuth_deg", 60 } }), placed({ { "azimuth_deg", 60 }, { "id", "low" } }, 300) }), 2), 1));
+  check(together < 1e-6, "a group without places inside is one sound (difference)", together);
+  auto both = grouped({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 } }));
+  double alone = difference(wear(both, 1, 512, 0, nullptr, "all/tone"), wear(only(placed({ { "azimuth_deg", 90 } })), 1));
+  check(alone < 1e-6, "one track of a group is heard from its place (difference)", alone);
+  both["tracks"][0]["children"][0]["solo"] = true;
+  double solo = difference(wear(both, 1), wear(only(placed({ { "azimuth_deg", 90 } })), 1));
+  check(solo < 1e-6, "a solo inside a group works (difference)", solo);
+  double groupAlone = difference(wear(grouped({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 } })), 1, 512, 0, nullptr, "all"), wear(grouped({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 } })), 1));
+  check(groupAlone < 1e-6, "a whole group is heard with its places (difference)", groupAlone);
+
+  // The full piece, with everything that can move a place
+  auto p = fullPiece();
+  auto plain = play(p, 12);
+  p["tracks"][0]["azimuth_deg"] = -40;
+  p["tracks"][1]["azimuth_deg"] = parse(R"({"value": 100, "curve": [[0, 0], [6, 400, "smooth"], [12, 0]]})");
+  p["tracks"][2]["azimuth_deg"] = parse(R"({"value": 0, "modulators": [{"type": "lfo", "rate_hz": 0.2, "depth": 180}]})");
+  p["tracks"][2]["children"][0]["elevation_deg"] = parse(R"({"value": 20, "modulators": [{"type": "follow", "track": "boom", "depth": 40}]})");
+  p["tracks"][2]["children"][1]["distance_m"] = parse(R"({"value": 1, "modulators": [{"type": "lfo", "shape": "drift", "rate_hz": 1, "depth": 0.5}]})");
+  p["tracks"][4]["width_deg"] = 220;
+  check(difference(plain, play(p, 12)) == 0, "the stereo mix does not change (biggest difference)", difference(plain, play(p, 12)));
+  auto a = wear(p, 12);
+  Workers four(4);
+  double odd = std::max({ difference(a, wear(p, 12, 37)), difference(a, wear(p, 12, 4096, 0, &four)) });
+  check(odd == 0 && peak(a) > 0.05, "blocks and cores do not matter on headphones (biggest difference)", odd);
+  double worst = 0;
+  for (double from : { 0.4, 3.123, 7.5, 9.9 }) worst = std::max(worst, difference(wear(p, 1.5, 512, from), a, size_t(std::llround(from * kRate))));
+  check(worst < 0.001, "starting in the middle gives the same places (biggest difference)", worst);
+  auto moving = only(placed({ { "azimuth_deg", parse(R"({"value": 0, "curve": [[0, 0], [2, 700]], "modulators": [{"type": "lfo", "rate_hz": 3, "depth": 20}]})") } }));
+  moving["tracks"][0]["inserts"] = parse(R"([{"type": "limiter"}])");
+  Studio looping(moving, ".", 1, "", 0, true);
+  looping.loop(0.5, 1.25);
+  Sound round;
+  for (auto& c : round) c.resize(3 * kRate);
+  looping.render(round[0].data(), round[1].data(), round[0].size());
+  double again = 0;
+  auto straight = wear(moving, 2);
+  for (size_t i = size_t(0.6 * kRate); i < size_t(1.2 * kRate); ++i) for (size_t ch : { 0u, 1u }) again = std::max(again, double(std::abs(straight[ch][i] - round[ch][i + size_t(1.5 * kRate)])));
+  check(again < 0.001, "a loop brings the sounds back to their places (biggest difference)", again);
+
+  Session session(1);
+  std::string none, bytes, more;
+  auto song = only(tone(200));
+  session.ask({ { "do", "load" }, { "project", song } }, "", none);
+  session.ask({ { "do", "render" }, { "frames", kRate / 2 } }, "", bytes);
+  session.ask({ { "do", "load" }, { "project", song }, { "listen", "headphones" } }, "", none);
+  auto reply = session.ask({ { "do", "render" }, { "frames", kRate / 2 } }, "", more);
+  bytes += more;
+  Sound joined;
+  for (size_t c = 0; c < 2; ++c) for (size_t i = 0; i < size_t(kRate); ++i) { float x; std::memcpy(&x, &bytes[8 * i + 4 * c], 4); joined[c].push_back(x); }
+  double click = biggestStep(joined) / biggestStep(play(song, 1));
+  check(click < 3 && std::abs(reply["position"].get<double>() - 1) < 1e-6, "headphones can be put on while it plays (against a steady sound)", click);
+
+  Json many = Json::array();
+  for (int i = 0; i < 40; ++i) { auto t = placed({ { "azimuth_deg", parse(R"({"value": 0, "modulators": [{"type": "lfo", "rate_hz": 0.3, "depth": 90}]})") } }, 100 + 20 * i); t["id"] = "t" + std::to_string(i), t["level_db"] = -40; many.push_back(t); }
+  auto crowd = project(many, 10);
+  auto time = [&](auto job) { auto start = std::chrono::steady_clock::now(); job(); return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+  double more40 = time([&] { wear(crowd, 10); }) - time([&] { play(crowd, 10); });
+  check(more40 < 5, "40 sounds that move around the head, 10 s on one core (seconds more than stereo)", more40);
+}
+
 static void mistakes() {
   struct { const char* what; std::function<void(Json&)> change; const char* expected; } cases[] = {
     { "an unknown setting", [](Json& p) { p["tracks"][0]["source"]["pitchh"] = 1; }, "\"pitchh\" is not known" },
@@ -684,7 +798,8 @@ static void mistakes() {
     { "a time signature of 4/5", [](Json& p) { p["signatures"] = parse(R"([{"beat": 0, "beats": 4, "unit": 5}])"); }, "For 7/8" },
     { "a plugin that follows a track", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "plugin", "plugins": [{"id": "a", "plugin": "0123456789ABCDEF0123456789ABCDEF", "parameters": {"1": {"value": 0, "modulators": [{"type": "follow"}]}}}]})"); }, "can't follow another track" },
     { "a plugin without its name", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "plugin", "plugins": [{"id": "a", "plugin": "Serum"}]})"); }, "32 letters" },
-    { "a fade out without an end", [](Json& p) { p["tracks"][0]["clips"] = parse(R"([{"id": "a", "fade_out_s": 1}])"); }, "needs a \"length\"" } };
+    { "a fade out without an end", [](Json& p) { p["tracks"][0]["clips"] = parse(R"([{"id": "a", "fade_out_s": 1}])"); }, "needs a \"length\"" },
+    { "a place for a layer inside a track", [](Json& p) { p["tracks"][0]["children"] = Json::array({ tone(200) }), p["tracks"][0]["children"][0]["azimuth_deg"] = 90; }, "only a track, a group or a bus has a place" } };
   int good = 0;
   for (auto& c : cases) {
     auto p = project(Json::array({ tone(100) }));
@@ -694,7 +809,7 @@ static void mistakes() {
     if (message.find(c.expected) != std::string::npos) ++good;
     else std::printf("      %s gave: %s\n", c.what, message.c_str());
   }
-  check(good == int(std::size(cases)), "mistakes in a project are explained (of 19)", good);
+  check(good == int(std::size(cases)), "mistakes in a project are explained (of 20)", good);
 }
 
 // Sets everything to random values within the allowed range, and moves half of it with fast LFOs.
@@ -743,7 +858,7 @@ static void speed() {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), loops(), pieces(), movers(), plugins(), mistakes(), abuse(), speed();
+  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), loops(), pieces(), movers(), headphones(), plugins(), mistakes(), abuse(), speed();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

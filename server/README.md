@@ -73,6 +73,7 @@ The plugin in [agent-kit/](../agent-kit/README.md) teaches Claude to use them we
 Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the peak, the loudest three seconds and the silences, of the whole mix or of one `track`. More on request:
 
 - **`track`** is the address of a track, group, bus or layer. It is heard after its own effects, level and pan, and before the groups around it, its sends and the master. Mutes and solos don't matter, and the project stays as it is.
+- **`headphones`** puts every track at its place around the head, see [the format](../engine/README.md#around-the-head-on-headphones). Not together with `stems`.
 - **`analysis`** looks for a note that sounds alone, with the help of the notes in the project. It gives the fundamental, 16 harmonics, and the attack from 10 to 90 % of the highest level, and the centre of the power spectrum for everything rendered. Chords and mixes have no fundamental, so it stays `null`.
 - **`spectrogram`** is a picture in the answer: 20 Hz to 20 kHz on a logarithmic axis, from -100 to 0 dB. Long windows separate low harmonics, and short ones show the attacks of high sounds.
 - **`waiting_plugins`** names the plugin layers that are silent, or play an older sound, until the studio PC sends the new one.
@@ -105,7 +106,7 @@ All of it needs the login cookie, except on a server without a password.
 | `POST /api/projects/<id>/midi` | Import (`?name=&at=<seconds>&own_tempo=1`), as new tracks or onto `&track=<address>` |
 | `GET /api/projects/<id>/sound` | One drum pad, key or layer as a WAV file: `?at=<address>&pitch=60&velocity=0.8&seconds=2`. On Cloudflare the page calculates it |
 | `GET /api/projects/<id>/waveform?at=<address>` | The peaks of a layer, 100 a second. On Cloudflare the page calculates them |
-| `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems}`, all optional. It answers with its address and measurements |
+| `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems, headphones}`, all optional. It answers with its address and measurements |
 | `PUT /api/projects/<id>/recordings/<name>.wav`, `.../film/<name>.mp4` | Add a recording or a film (also MOV or WebM), which the project then calls `recordings/<name>.wav` |
 | `GET` at the same address | Whether it has arrived: `{size, whole}` |
 | `GET /files/<id>/<folder>/<name>` | Read a file of `recordings`, `film`, `renders`, `baked` or `plugins`. Players can jump in it |

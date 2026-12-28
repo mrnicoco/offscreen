@@ -47,18 +47,19 @@ const download = (address: string, name: string) => { const a = Object.assign(do
 
 // The finished sound and everything else that leaves Offscreen.
 export function ExportWindow({ close }: { close: () => void }) {
-  const id = useStudio(s => s.id)!, loop = useStudio(s => s.loop), name = useStudio(s => s.project!.name || s.id!), [part, setPart] = useState(false), [stems, setStems] = useState(false), [busy, setBusy] = useState(false), [made, setMade] = useState<Made>()
+  const id = useStudio(s => s.id)!, loop = useStudio(s => s.loop), name = useStudio(s => s.project!.name || s.id!), [part, setPart] = useState(false), [stems, setStems] = useState(false), [around, setAround] = useState(false), [busy, setBusy] = useState(false), [made, setMade] = useState<Made>()
   const render = async () => {
     setBusy(true); setMade(undefined)
     try {
-      setMade(await get<Made>(`/api/projects/${id}/render`, { method: 'POST', body: JSON.stringify({ ...(part ? { from: loop.from, to: loop.to } : {}), ...(stems ? { stems: true } : {}) }) }))
+      setMade(await get<Made>(`/api/projects/${id}/render`, { method: 'POST', body: JSON.stringify({ ...(part ? { from: loop.from, to: loop.to } : {}), ...(around ? { headphones: true } : stems ? { stems: true } : {}) }) }))
     } catch (e) { studio.tell((e as Error).message) } finally { setBusy(false) }
   }
   return (
     <Dialog name="Export" className="settings" close={close}>
       <h2>Export</h2>
       {loop.to > loop.from && <label className="tick"><input type="checkbox" checked={part} onChange={e => setPart(e.target.checked)} />Only the loop</label>}
-      <label className="tick"><input type="checkbox" checked={stems} onChange={e => setStems(e.target.checked)} />Also one file for each track</label>
+      <label className="tick"><input type="checkbox" checked={around} onChange={e => setAround(e.target.checked)} />For headphones, with every track at its place around the head</label>
+      <label className="tick"><input type="checkbox" checked={stems && !around} disabled={around} onChange={e => setStems(e.target.checked)} />Also one file for each track</label>
       <button className="button primary" style={{ height: 36 }} disabled={busy} onClick={() => void render()}>{busy ? 'Writing the sound…' : 'Write the sound as WAV'}</button>
       {made && <Result made={made} name={name} />}
       <h3>Other files</h3>

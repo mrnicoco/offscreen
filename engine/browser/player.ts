@@ -24,6 +24,7 @@ export class Player {
   #project: Obj | undefined
   #tried: Op[] = []
   #only: Only = {}
+  #headphones = false
   #loop: { from: number; to: number } | null = null
   #playing = false
   #position = 0
@@ -68,6 +69,8 @@ export class Player {
   // Heard by this person only, until the next load or a try without operations.
   try(ops: Op[]) { this.#tried = ops; this.#send(true) }
   listen(only: Only) { this.#only = only; this.#send(false) }
+  // Puts every track at its place around the head, or plays the stereo mix.
+  headphones(on: boolean) { this.#headphones = on; this.#send(false) }
   // A plugin layer has a new recording.
   baked() { this.#struck.clear(); for (const w of [this.#band, this.#helper]) this.#order(w, { do: 'baked' }) }
 
@@ -79,8 +82,8 @@ export class Player {
   #send(helperToo: boolean) {
     if (!this.#project) return
     try {
-      this.#order(this.#band, { do: 'load', project: heard(this.#project, this.#tried, this.#only) })
-      if (helperToo) { this.#struck.clear(); this.#order(this.#helper, { do: 'load', project: heard(this.#project, this.#tried, {}) }) }
+      this.#order(this.#band, { do: 'load', project: heard(this.#project, this.#tried, this.#only), headphones: this.#headphones })
+      if (helperToo) { this.#struck.clear(); this.#order(this.#helper, { do: 'load', project: heard(this.#project, this.#tried, {}), headphones: false }) }
     } catch (e) { this.#events.mistake((e as Error).message) }
   }
 

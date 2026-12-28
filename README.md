@@ -16,12 +16,13 @@ It is made for one person and their films: you run your own copy, on Cloudflare,
 - **Follows the picture.** Load a film, mark its scenes and cues, and let its movement or light drive any setting of a sound.
 - **Builds sounds in layers.** Synths, tones, noise, recordings and drum pads hold each other at any depth, with effects on each of them: equaliser, filters, compressor, limiter, saturator, echo, reverb and width.
 - **Moves everything.** Every setting can have an automation curve, LFOs, envelopes, or follow how loud another track is.
+- **Places sounds around you.** Each track has a direction, a height and a distance, and can move. One project gives the stereo mix and a version for headphones.
 - **Writes music.** Patterns, a note editor, a drum editor, tempo and time signatures, and MIDI files in and out.
 - **Plays your VST 3 plugins.** A small Windows program plays the plugins of your PC for the studio. The sound is kept in the project, so it still plays when the PC is off.
 - **Works with Claude.** Claude reads and edits projects, renders them, and measures loudness, pitch, harmonics and spectrum. It can't hear, so the last word stays with your ears.
 - **Gives the same sound each time.** The same build and project give the same samples, whatever the number of processor cores.
 
-Not there yet: surround sound, and reading recordings in formats other than WAV.
+Not there yet: files for surround loudspeakers or Dolby Atmos, and reading recordings in formats other than WAV.
 
 ## Try it on your computer
 
@@ -121,5 +122,7 @@ The guides of [`engine/`](engine/README.md#in-a-web-page), [`server/`](server/RE
 ## Licence
 
 Offscreen is free software under the [GNU Affero General Public License, version 3](LICENSE). Whoever changes it and passes it on, or lets others use it over a network, has to offer them the changed source under the same licence.
+
+The filters that place sounds around the head come from the [Open Binaural Renderer](https://github.com/google/obr) of Google, under [its own licence](engine/licenses/open-binaural-renderer.txt).
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.
