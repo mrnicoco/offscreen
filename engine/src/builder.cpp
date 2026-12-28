@@ -3,6 +3,7 @@
 #include "files.h"
 #include "kit.h"
 #include "plugin.h"
+#include "sampler.h"
 #include "score.h"
 
 namespace offscreen {
@@ -13,6 +14,14 @@ const std::vector<std::pair<std::string, Lfo::Shape>> kLfoShapes { { "sine", Lfo
   { "square", Lfo::square }, { "steps", Lfo::steps }, { "drift", Lfo::drift } };
 const std::vector<std::pair<std::string, Equaliser::Band::Shape>> kBandShapes { { "bell", Equaliser::Band::bell },
   { "low_shelf", Equaliser::Band::lowShelf }, { "high_shelf", Equaliser::Band::highShelf } };
+
+const std::vector<std::pair<std::string, Sampler::Voicing>> kVoicings { { "poly", Sampler::poly }, { "mono", Sampler::mono }, { "legato", Sampler::legato } };
+const std::vector<std::pair<std::string, ZoneGroup::On>> kTriggers { { "press", ZoneGroup::press }, { "first", ZoneGroup::first }, { "legato", ZoneGroup::legato },
+  { "release", ZoneGroup::release }, { "pedal_down", ZoneGroup::pedalDown }, { "pedal_up", ZoneGroup::pedalUp } };
+const std::vector<std::pair<std::string, ZoneGroup::Shape>> kGroupFilters { { "none", ZoneGroup::none }, { "lowpass", ZoneGroup::low }, { "highpass", ZoneGroup::high },
+  { "bandpass", ZoneGroup::band }, { "notch", ZoneGroup::notch } };
+const std::vector<std::pair<std::string, ZoneGroup::Mode>> kModes { { "resample", ZoneGroup::resample }, { "tone", ZoneGroup::tone }, { "texture", ZoneGroup::texture } };
+const std::vector<std::pair<std::string, bool>> kRounds { { "cycle", false }, { "random", true } };
 
 template <class T> std::function<std::unique_ptr<Effect>()> make() { return [] { return std::make_unique<T>(); }; }
 template <Filter::Mode mode> std::function<std::unique_ptr<Effect>()> makeFilter() {
@@ -60,6 +69,7 @@ class Builder {
     if (headphones) placeAround(*engine_.master_);
     if (alone.empty()) onlySoloed();
     order();
+    loadPlayed();
   }
 
  private:
@@ -111,7 +121,7 @@ class Builder {
     auto at = path + "/" + identity(m, path, type, used);
     std::unique_ptr<Modulator> out;
     std::set<std::string> known { "id", "type", "bypass" };
-    switch (choose<int>(at, type, { { "lfo", 0 }, { "envelope", 1 }, { "follow", 2 }, { "signal", 3 } })) {
+    switch (choose<int>(at, type, { { "lfo", 0 }, { "envelope", 1 }, { "follow", 2 }, { "signal", 3 }, { "velocity", 4 }, { "key", 5 }, { "random", 6 }, { "control", 7 } })) {
       case 0: {
         auto lfo = std::make_unique<Lfo>();
         lfo->shape = choose(at, m.value("shape", "sine"), kLfoShapes), lfo->seed = m.value("seed", uint64_t(1));
@@ -121,6 +131,11 @@ class Builder {
         if (beats < 0 || frames < 0 || (beats == 0 && m.contains("every_beats")) || (frames == 0 && m.contains("every_frames"))) throw Error(at + ": the length of a cycle must be above 0");
         if (beats > 0) lfo->turns = [this_ = tempo_, start, beats, first = tempo_.beats(start)](double t) { return (this_.beats(start + t) - first) / beats; };
         if (frames > 0) lfo->turns = [speed = fps_ / frames](double t) { return t * speed; };
+        if (m.value("every_note", false)) {
+          if (!eachNote_) throw Error(at + ": \"every_note\" gives each note an LFO of its own, which only works in a group of a sampler");
+          lfo->everyNote = true, lfo->seed ^= mark(at);
+        }
+        known.insert("every_note");
         out = std::move(lfo);
         break;
       }
@@ -128,7 +143,7 @@ class Builder {
         auto envelope = std::make_unique<EnvelopeModulator>();
         if (m.value("every_note", false)) {
           if (!notes_) throw Error(at + ": \"every_note\" needs a layer that plays notes");
-          envelope->noteStarts = notes_;
+          envelope->noteStarts = notes_, envelope->everyNote = eachNote_;
         }
         known.insert("every_note");
         out = std::move(envelope);
@@ -144,6 +159,23 @@ class Builder {
         out = std::move(signal);
         break;
       }
+      case 4: case 5: case 6: {
+        if (!eachNote_) throw Error(at + ": it differs from note to note, which only works in a group of a sampler");
+        auto note = std::make_unique<NoteModulator>(type == "velocity" ? NoteModulator::velocity : type == "key" ? NoteModulator::key : NoteModulator::random);
+        note->seed = m.value("seed", uint64_t(1)) ^ mark(at);
+        if (type == "random") known.insert("seed");
+        out = std::move(note);
+        break;
+      }
+      case 7: {
+        auto control = std::make_unique<ControlModulator>();
+        if (!score_) throw Error(at + ": it needs a layer that plays notes");
+        control->value.start({ 0, 0, 1, "" }, 0);
+        if (auto* c = moved(m.value("control", ""), at)) follow(control->value, *c, 0, [](float x) { return x; });
+        known.insert("control");
+        out = std::move(control);
+        break;
+      }
       default: {
         auto follower = std::make_unique<Follower>();
         links_.push_back({ at, m.value("track", ""), &follower->listener, owner_ });
@@ -154,7 +186,20 @@ class Builder {
     }
     out->bypassed = m.value("bypass", false);
     fill(m, at, *out, known);
+    if (auto* lfo = dynamic_cast<Lfo*>(out.get()); lfo && lfo->everyNote && !lfo->rate.steady()) throw Error(at + ": the speed of an LFO with \"every_note\" can differ from note to note, but not move during one");
     return out;
+  }
+
+  // What the player does with a control, or nothing if the layer has no such control.
+  const Control* moved(const std::string& id, const std::string& at) const {
+    if (id == "bend" || !isControl(id)) throw Error(at + ": choose \"pressure\" or \"cc0\" to \"cc119\" as the control");
+    return score_->control(id);
+  }
+  // A number of its own for each address, so that two random modulators are not the same.
+  static uint64_t mark(const std::string& at) {
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : at) h = (h ^ c) * 1099511628211ull;
+    return h;
   }
 
   // The source of a layer. Inside a drum pad it plays again at every hit.
@@ -165,7 +210,7 @@ class Builder {
     auto* hits = std::exchange(hits_, nullptr);
     for (size_t i = 0; i < std::clamp<size_t>(hits->size(), 1, Hits::kVoices); ++i) {
       auto voice = std::make_unique<Hits::Voice>();
-      voice->next = i, hit_ = &voice->start, notes_ = nullptr;
+      voice->next = i, hit_ = &voice->start, notes_ = nullptr, score_ = nullptr;
       voice->source = oneSource(j, at, start);
       if (dynamic_cast<Drums*>(voice->source.get())) throw Error(at + ": a drum pad can't hold another drum track");
       out->voices.push_back(std::move(voice));
@@ -178,7 +223,7 @@ class Builder {
     if (!j.is_object()) throw Error(at + ": expected an object");
     std::set<std::string> known { "type" };
     std::unique_ptr<Source> out;
-    switch (choose<int>(at, j.value("type", ""), { { "tone", 0 }, { "noise", 1 }, { "synth", 2 }, { "file", 3 }, { "drums", 4 }, { "plugin", 5 } })) {
+    switch (choose<int>(at, j.value("type", ""), { { "tone", 0 }, { "noise", 1 }, { "synth", 2 }, { "file", 3 }, { "drums", 4 }, { "plugin", 5 }, { "sampler", 6 } })) {
       case 0: {
         auto tone = std::make_unique<Tone>();
         tone->wave = choose(at, j.value("wave", "sine"), kWaves);
@@ -196,10 +241,10 @@ class Builder {
       }
       case 2: {
         auto synth = std::make_unique<Synth>();
-        sequencer_.read(j, at, start, *synth), synth->perform();
+        sequencer_.read(j, at, start, *synth), synth->performance.prepare(synth->controls);
         synth->unison = j.value("unison", 1), synth->seed = j.value("seed", uint64_t(1));
         if (synth->unison < 1 || synth->unison > Synth::kMaxUnison) throw Error(at + ": \"unison\" goes from 1 to 9");
-        notes_ = &synth->noteStarts;
+        notes_ = &synth->noteStarts, score_ = synth.get();
         auto waves = kWaves;
         waves.push_back({ "noise", Wave::noise });
         std::set<std::string> used;
@@ -219,7 +264,7 @@ class Builder {
         auto drums = std::make_unique<Drums>();
         drums->channel = 10;
         sequencer_.read(j, at, start, *drums);
-        notes_ = &drums->noteStarts;
+        notes_ = &drums->noteStarts, score_ = drums.get();
         known.insert({ "notes", "placements", "controls", "midi" });
         out = std::move(drums);
         break;
@@ -229,19 +274,116 @@ class Builder {
         known.insert({ "plugins", "file", "notes", "placements", "controls", "midi", "tail_s", "bend_range", "take" });
         break;
       }
+      case 6: {
+        out = sampler(j, at, start);
+        known.insert({ "groups", "notes", "placements", "controls", "midi", "voicing", "voices", "switch", "seed" });
+        break;
+      }
       default: {
         auto player = std::make_unique<Player>();
         auto file = j.value("file", "");
         if (file.empty()) throw Error(at + ": \"file\" is missing");
-        try { player->recording = recordingAt(file[0] == '/' ? file : folder_ + "/" + file); }
-        catch (const Error& e) { throw Error(at + ": " + e.what()); }
+        player->recording = recording(file, at);
         player->loop = j.value("loop", false) && player->recording->length() > 0;
         known.insert({ "file", "loop" });
         out = std::move(player);
       }
     }
     fill(j, at, *out, known);
+    if (auto* sampler = dynamic_cast<Sampler*>(out.get())) {
+      sampler->cast();
+      samplers_.push_back({ sampler, owner_, at });
+    }
     return out;
+  }
+
+  // Where a file is. The library is shared, so it can also lie beside the folder of the project.
+  std::string placeOf(const std::string& file) const {
+    if (file[0] == '/') return file;
+    auto own = folder_ + "/" + file;
+    return file.rfind("library/", 0) || hasFile(own) ? own : folder_ + "/../" + file;
+  }
+  std::shared_ptr<const Recording> recording(const std::string& file, const std::string& at) {
+    engine_.files_.insert(file);
+    try { return recordingAt(placeOf(file)); }
+    catch (const Error& e) { throw Error(at + ": " + e.what()); }
+  }
+
+  std::unique_ptr<Source> sampler(const Json& j, const std::string& at, double start) {
+    auto out = std::make_unique<Sampler>();
+    sequencer_.read(j, at, start, *out), out->performance.prepare(out->controls);
+    out->voicing = choose(at, j.value("voicing", "poly"), kVoicings), out->limit = j.value("voices", 64), out->seed = j.value("seed", uint64_t(1));
+    if (out->limit < 1 || out->limit > 256) throw Error(at + ": \"voices\" goes from 1 to 256");
+    if (j.contains("switch")) out->firstKey = keyOf(j["switch"], at);
+    out->beats = [tempo = tempo_, start](double t) { return tempo.beats(start + t); };
+    notes_ = &out->noteStarts, score_ = out.get();
+    std::set<std::string> used { "groups", "notes", "placements", "controls", "midi" };
+    out->visit([&](const char* name, Setting&, Spec) { used.insert(name); });
+    size_t zones = 0;
+    for (auto& g : j.value("groups", Json::array())) {
+      auto group = std::make_unique<ZoneGroup>();
+      group->id = identity(g, at, "", used);
+      auto where = at + "/" + group->id;
+      group->on = choose(where, g.value("play_on", "press"), kTriggers), group->filter = choose(where, g.value("filter", "none"), kGroupFilters);
+      group->mode = choose(where, g.value("mode", "resample"), kModes), group->randomRounds = choose(where, g.value("rounds", "cycle"), kRounds);
+      group->steep = choose<bool>(where, std::to_string(g.value("slope", 12)), { { "12", false }, { "24", true } });
+      group->oneShot = g.value("one_shot", false), group->muted = g.value("mute", false), group->choke = g.value("choke", ""), group->limit = g.value("voices", 0);
+      if (group->limit < 0 || group->limit > 256) throw Error(where + ": \"voices\" goes from 1 to 256, and 0 sets no limit");
+      if (g.contains("switch")) group->key = keyOf(g["switch"], where);
+      if (group->dynamics = g.value("dynamics", ""); !group->dynamics.empty()) {
+        group->dynamic.start({ 0, 0, 1, "" }, 0);
+        if (auto* c = moved(group->dynamics, where)) follow(group->dynamic, *c, c->points[0].second, [](float x) { return x; }), group->played = true;
+      }
+      std::set<std::string> inside;
+      for (auto& z : g.value("zones", Json::array())) group->zones.push_back(zone(z, where, inside));
+      zones += group->zones.size();
+      eachNote_ = true;
+      fill(g, where, *group, { "id", "name", "zones", "play_on", "filter", "mode", "rounds", "slope", "one_shot", "mute", "choke", "voices", "switch", "dynamics" });
+      eachNote_ = false;
+      out->groups.push_back(std::move(group));
+    }
+    if (zones > 4096) throw Error(at + ": a sampler holds 4096 zones at most");
+    return out;
+  }
+
+  static int keyOf(const Json& j, const std::string& at) {
+    int key = int(std::lround(pitchOf(j, at)));
+    if (key < 0 || key > 127) throw Error(at + ": a key goes from 0 to 127");
+    return key;
+  }
+
+  std::unique_ptr<Zone> zone(const Json& j, const std::string& group, std::set<std::string>& used) {
+    auto z = std::make_unique<Zone>();
+    z->id = identity(j, group, "", used);
+    auto at = group + "/" + z->id;
+    only(j, at, { "id", "name", "file", "root", "keys", "velocities", "key_fades", "velocity_fades", "tune", "level_db", "pan", "start", "end", "loop", "round", "reverse", "beats" });
+    auto pair = [&](const char* name) -> const Json* {
+      if (!j.contains(name)) return nullptr;
+      if (!j[name].is_array() || j[name].size() != 2) throw Error(at + ": \"" + name + "\" is a list of two, the lowest and the highest");
+      return &j[name];
+    };
+    if (z->file = j.value("file", ""); z->file.empty()) throw Error(at + ": \"file\" is missing");
+    if (!hasFile(placeOf(z->file))) throw Error(at + ": cannot open the recording " + z->file);
+    if (auto* k = pair("keys")) z->low = keyOf((*k)[0], at), z->high = keyOf((*k)[1], at);
+    if (auto* v = pair("velocities")) z->soft = (*v)[0], z->loud = (*v)[1];
+    if (auto* f = pair("key_fades")) z->keyIn = (*f)[0], z->keyOut = (*f)[1];
+    if (auto* f = pair("velocity_fades")) z->softIn = (*f)[0], z->loudOut = (*f)[1];
+    if (z->low > z->high || z->soft < 0 || z->loud > 1 || z->soft >= z->loud) throw Error(at + ": \"keys\" go from low to high, and \"velocities\" from soft to loud, between 0 and 1");
+    if (std::min({ z->keyIn, z->keyOut, z->softIn, z->loudOut }) < 0) throw Error(at + ": a fade can't be below 0");
+    z->root = j.contains("root") ? pitchOf(j["root"], at) : j.contains("keys") ? float(z->low) : 60.f;
+    double db = j.value("level_db", 0.0);
+    z->tune = j.value("tune", 0.f), z->gain = dbToGain(float(db)), z->pan = j.value("pan", 0.f), z->round = j.value("round", 0), z->reverse = j.value("reverse", false), z->beats = j.value("beats", 0.0);
+    if (db < -120 || db > 48 || std::abs(z->tune) > 96 || std::abs(z->pan) > 1) throw Error(at + ": \"level_db\" goes from -120 to 48, \"tune\" from -96 to 96 semitones and \"pan\" from -1 to 1");
+    if (z->round < 0 || z->round > 128 || z->beats < 0) throw Error(at + ": \"round\" counts from 1 to 128, and \"beats\" can't be below 0");
+    z->start = j.value("start", int64_t(0)), z->end = j.value("end", int64_t(0));
+    if (z->start < 0 || z->end < 0 || (z->end > 0 && z->end <= z->start)) throw Error(at + ": \"start\" and \"end\" count the samples of the file, and the end comes after the start");
+    if (j.contains("loop")) {
+      auto& l = j["loop"];
+      only(l, at + " loop", { "from", "to", "crossfade", "alternate", "until_release" });
+      z->loop = { l.value("from", int64_t(0)), l.value("to", int64_t(0)), l.value("crossfade", int64_t(0)), l.value("alternate", false), l.value("until_release", false) };
+      if (z->loop.from < 0 || z->loop.to - z->loop.from < 2 || z->loop.fade < 0) throw Error(at + ": a loop goes \"from\" one sample of the file \"to\" a later one");
+    }
+    return z;
   }
 
   std::unique_ptr<Source> plugin(const Json& j, const std::string& at, double start) {
@@ -253,11 +395,8 @@ class Builder {
     out->tail = j.value("tail_s", 4.0), out->bendRange = j.value("bend_range", 2.0), out->turn = j.value("take", 1);
     if (out->tail < 0 || out->tail > 60 || out->bendRange <= 0 || out->bendRange > 96) throw Error(at + ": \"tail_s\" goes from 0 to 60 seconds, and \"bend_range\" up to 96 semitones");
     out->input = j.value("file", "");
-    if (!out->input.empty()) {
-      try { out->recording = recordingAt(folder_ + "/" + out->input); }
-      catch (const Error& e) { throw Error(at + ": " + e.what()); }
-    }
-    notes_ = &out->noteStarts;
+    if (!out->input.empty()) out->recording = recording(out->input, at);
+    notes_ = &out->noteStarts, score_ = out.get();
     if (!j.contains("plugins") || !j["plugins"].is_array() || j["plugins"].empty()) throw Error(at + ": \"plugins\" is a list with an instrument, then effects");
     std::set<std::string> used { "plugins", "file", "notes", "placements", "controls", "midi" };
     for (auto& p : j["plugins"]) {
@@ -398,7 +537,7 @@ class Builder {
     Node& node = add(path, parent, start);
     if (!names_.emplace(path, &node).second) repeated_.insert(path);
     node.muted = j.value("mute", false), node.name = j.value("name", j.value("id", ""));
-    notes_ = nullptr, owner_ = &node;
+    notes_ = nullptr, score_ = nullptr, owner_ = &node;
     if (j.value("solo", false)) solo_.push_back(&node);
     auto kind = j.value("kind", "layer");
     bool outer = &parent == engine_.master_ || groups_.count(&parent);
@@ -406,7 +545,7 @@ class Builder {
     if (j.contains("source") && !j.contains("clips")) node.source = source(j["source"], path + "/source", start);
     if (hits_) {
       for (auto& h : *hits_) node.hits.push_back(double(h.start) * kTickSeconds);
-      notes_ = &node.hits;
+      notes_ = &node.hits, score_ = nullptr;
     }
     auto others = std::exchange(links_, {});
     node.place.visit([&](const char* name, Setting& s, Spec spec) {
@@ -418,7 +557,7 @@ class Builder {
     fill(j, path, node, { "id", "name", "kind", "start", "mute", "solo", "source", "children", "clips", "inserts", "sends", "colour", "key", "choke", "gated", "azimuth_deg", "elevation_deg", "distance_m", "width_deg" });
     choose<int>(path, j.value("kind", "layer"), { { "layer", 0 }, { "track", 0 }, { "group", 0 }, { "bus", 0 } });
     inserts(j, node);
-    notes_ = nullptr;
+    notes_ = nullptr, score_ = nullptr;
     sends(j, node);
     if (!j.contains("clips")) {
       if (j.contains("children")) children(j["children"], path, node, start);
@@ -446,7 +585,7 @@ class Builder {
       clip.muted = c.value("mute", false), clip.name = node.name, clip.shape = shape;
       owner_ = &clip;
       if (j.contains("source")) clip.source = source(j["source"], path + "/source", at);
-      notes_ = nullptr;
+      notes_ = nullptr, score_ = nullptr;
       if (!j.contains("children")) continue;
       Json chosen = j["children"];
       if (c.contains("layers")) {
@@ -645,6 +784,17 @@ class Builder {
     engine_.spare_ = std::move(spare_);
   }
 
+  // Loads the recordings that the samplers play, but not for tracks that nobody hears because another one is heard alone.
+  void loadPlayed() {
+    std::set<const Node*> heard;
+    std::function<void(const Node*)> visit = [&](const Node* n) { if (heard.insert(n).second) for (auto* o : n->needs) visit(o); };
+    visit(engine_.master_);
+    for (auto& [sampler, owner, at] : samplers_) {
+      if (!heard.count(owner)) { sampler->rest(); continue; }
+      for (auto* z : sampler->played()) z->recording = recording(z->file, at);
+    }
+  }
+
   struct Link { std::string at, name; Listener* listener; Node* owner; };
   struct Target { std::string at, name; Send* send; };
   Engine& engine_;
@@ -659,8 +809,12 @@ class Builder {
   std::set<std::string> repeated_;
   std::vector<Link> links_, placeLinks_;  // the second are of the places, which the master moves
   std::vector<Target> targets_;
+  struct Sampled { Sampler* sampler; const Node* owner; std::string at; };
+  std::vector<Sampled> samplers_;
   std::vector<Node*> solo_;
   const std::vector<double>* notes_ = nullptr;
+  const Score* score_ = nullptr;            // of the layer whose settings are being read
+  bool eachNote_ = false;                   // whether these are settings that each note can have its own value of
   const std::vector<Hit>* hits_ = nullptr;  // when a drum pad is being read
   const int64_t* hit_ = nullptr;            // the moment of the hit that is being heard
   std::map<const Node*, const Json*> groups_;  // of tracks, not of layers
@@ -679,24 +833,29 @@ Json Engine::catalogue() {
     return out;
   };
   Json out;
-  Tone tone; Noise noise; Synth synth; Oscillator oscillator; Player player; Lfo lfo; EnvelopeModulator envelope; Follower follower; SignalModulator signal; Node node; Send send; Equaliser::Band band;
+  NoteModulator velocity(NoteModulator::velocity), key(NoteModulator::key), random(NoteModulator::random);
+  Tone tone; Noise noise; Synth synth; Oscillator oscillator; Player player; Lfo lfo; EnvelopeModulator envelope; Follower follower; SignalModulator signal; Sampler sampler; ZoneGroup group; ControlModulator control; Node node; Send send; Equaliser::Band band;
   out["layer"] = list(node), out["place"] = list(node.place), out["send"] = list(send);
-  out["sources"] = { { "tone", list(tone) }, { "noise", list(noise) }, { "synth", list(synth) }, { "file", list(player) }, { "drums", Json::object() }, { "plugin", Json::object() } };
+  out["sources"] = { { "tone", list(tone) }, { "noise", list(noise) }, { "synth", list(synth) }, { "file", list(player) }, { "drums", Json::object() }, { "plugin", Json::object() }, { "sampler", list(sampler) } };
+  out["sampler_group"] = list(group);
   out["oscillator"] = list(oscillator);
   for (auto& [name, create] : kEffects) out["effects"][name] = list(*create());
   out["drum_kit"] = Json::array();
   for (int key : { 36, 38, 37, 39, 42, 44, 46, 41, 45, 48, 49, 51 }) out["drum_kit"].push_back(starterPad(key));
   out["equaliser_band"] = list(band);
-  out["modulators"] = { { "lfo", list(lfo) }, { "envelope", list(envelope) }, { "follow", list(follower) }, { "signal", list(signal) } };
+  out["modulators"] = { { "lfo", list(lfo) }, { "envelope", list(envelope) }, { "follow", list(follower) }, { "signal", list(signal) },
+    { "velocity", list(velocity) }, { "key", list(key) }, { "random", list(random) }, { "control", list(control) } };
   auto names = [](auto& options) { Json all = Json::array(); for (auto& o : options) all.push_back(o.first); return all; };
   auto yes = Json { false, true };
   Json wave { { "wave", names(kWaves) } }, oscillatorWave = wave;
   oscillatorWave["wave"].push_back("noise");
   // What is chosen from a list instead of set to a number. The first one is the standard.
   out["choices"] = { { "layer", { { "mute", yes }, { "solo", yes } } }, { "pad", { { "gated", yes } } }, { "send", { { "before_fader", yes } } },
-    { "sources", { { "tone", wave }, { "noise", { { "colour", { "white", "pink" } } } }, { "file", { { "loop", yes } } } } }, { "oscillator", oscillatorWave },
+    { "sources", { { "tone", wave }, { "noise", { { "colour", { "white", "pink" } } } }, { "file", { { "loop", yes } } }, { "sampler", { { "voicing", names(kVoicings) } } } } },
+    { "sampler_group", { { "play_on", names(kTriggers) }, { "one_shot", yes }, { "mute", yes }, { "mode", names(kModes) }, { "rounds", names(kRounds) }, { "filter", names(kGroupFilters) }, { "slope", { 12, 24 } } } }, { "oscillator", oscillatorWave },
     { "effects", Json::object() }, { "equaliser_band", { { "shape", names(kBandShapes) } } },
-    { "modulators", { { "lfo", { { "shape", names(kLfoShapes) }, { "bypass", yes } } }, { "envelope", { { "every_note", yes }, { "bypass", yes } } }, { "follow", { { "bypass", yes } } }, { "signal", { { "bypass", yes } } } } } };
+    { "modulators", { { "lfo", { { "shape", names(kLfoShapes) }, { "every_note", yes }, { "bypass", yes } } }, { "envelope", { { "every_note", yes }, { "bypass", yes } } }, { "follow", { { "bypass", yes } } }, { "signal", { { "bypass", yes } } },
+      { "velocity", { { "bypass", yes } } }, { "key", { { "bypass", yes } } }, { "random", { { "bypass", yes } } }, { "control", { { "bypass", yes } } } } } };
   for (auto& [name, create] : kEffects) out["choices"]["effects"][name] = { { "bypass", yes } };
   for (auto* name : { "lowpass", "highpass", "bandpass" }) out["choices"]["effects"][name]["slope"] = { 12, 24 };
   return out;
@@ -711,7 +870,7 @@ Json& settingAt(Json& project, const std::string& path) {
     if (part == "main" && here->is_object() && here->value("type", "") == "synth" && !here->contains("oscillators"))
       (*here)["oscillators"] = standardOscillators();
     Json* next = nullptr;
-    for (auto* list : { "tracks", "children", "inserts", "sends", "bands", "oscillators", "modulators", "plugins" })
+    for (auto* list : { "tracks", "children", "inserts", "sends", "bands", "oscillators", "modulators", "plugins", "groups", "zones" })
       if (here->is_object() && here->contains(list))
         for (auto& item : (*here)[list]) {
           auto standard = item.contains("to") ? "to-" + item.value("to", "") : item.value("type", "");

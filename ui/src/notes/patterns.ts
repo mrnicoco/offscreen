@@ -8,7 +8,7 @@ export type Change = { label: string; ops: Op[] }
 export type Use = { track: string; layer: Layer; placement: Placement }
 
 export const isDrums = (l: Layer) => l.source?.type === 'drums'
-export const playsNotes = (l: Layer) => l.source?.type === 'drums' || l.source?.type === 'synth' || (l.source?.type === 'plugin' && !l.source.file)
+export const playsNotes = (l: Layer) => l.source?.type === 'drums' || l.source?.type === 'synth' || l.source?.type === 'sampler' || (l.source?.type === 'plugin' && !l.source.file)
 export const patternAt = (p: Project, id: string) => p.patterns?.find(x => x.id === id)
 
 /** Every layer that can hold patterns, at any depth. */

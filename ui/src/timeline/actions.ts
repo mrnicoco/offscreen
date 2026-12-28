@@ -4,6 +4,7 @@ import type { MenuItem } from '../controls/menu.tsx'
 import { openMenu } from '../controls/menu.tsx'
 import { studio } from '../core/studio.ts'
 import type { Clip, Layer, Obj, Op } from '../core/types.ts'
+import { chooseInstrument } from '../sampler/library.ts'
 import { makeOwn, uses } from '../notes/patterns.ts'
 import { resolve, settingsOf, title as settingName } from '../sound/address.ts'
 import { duplicateLayer, flip, removeLayer } from '../sound/edits.ts'
@@ -144,6 +145,8 @@ export function addMenu(files: () => void, place?: Element): MenuItem[] {
       if (t.name === 'Sound effect') studio.show('sound')
       if (t.name === 'Drums' || t.name === 'Synth') studio.show('notes')
     } })),
+    // The window opens once the find box or the menu has closed.
+    { label: 'Instrument…', hint: 'recorded, from the library', run: () => { setTimeout(chooseInstrument) } },
     { label: 'Recording…', hint: 'or drop a file', run: files },
     ...(place ? pluginItems(place, 'instrument', p => {
       const { project, selection } = studio.state, plugin = pluginOf(p), { ops, at } = addTrack(project!, { name: p.name, kind: 'track', source: { type: 'plugin', plugins: [plugin], placements: [] } } as unknown as Omit<Layer, 'id'>, homeOf(project!, selection.layer, 'Synth'))

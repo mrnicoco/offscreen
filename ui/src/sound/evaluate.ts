@@ -154,7 +154,7 @@ export function reach(value: Json | undefined, spec: Spec, catalogue: Catalogue)
     const depth = catalogue.modulators[String(m.type)]?.depth
     if (!depth || m.bypass === true) continue
     const [a, b] = reach(m.depth, depth, catalogue)
-    if (m.type === 'lfo') { const w = Math.max(Math.abs(a), Math.abs(b)); low -= w, high += w }
+    if (['lfo', 'key', 'random'].includes(String(m.type))) { const w = Math.max(Math.abs(a), Math.abs(b)); low -= w, high += w }
     else low += Math.min(0, a), high += Math.max(0, b)
   }
   return [clamp(low, spec.low, spec.high), clamp(high, spec.low, spec.high)]

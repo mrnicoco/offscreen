@@ -17,7 +17,9 @@ namespace offscreen {
 //   {"do": "loop", "from": 4, "to": 8}                                repeats a part without a gap. Without times it ends
 //   {"do": "render", "frames": 4800}                                  the next piece of sound
 //   {"do": "sound", "at": "drums/kick", "pitch": 36, "velocity": 0.8, "seconds": 2}
-//                                                                     one drum pad, key or layer by itself
+//                                                                     one drum pad, key or layer by itself. In a sampler
+//                                                                     "strings/source/long" is one group and
+//                                                                     "strings/source/long/a3" one recording
 //   {"do": "waveform", "at": "boom/body"}                             the peaks of a layer, 100 per second, from 0 to 1
 // "sound" and "waveform" take the project that is open, or a "project" of their own.
 //   {"do": "check", "project": {...}, "folder": "..."}                finds mistakes, and changes nothing
@@ -28,6 +30,11 @@ namespace offscreen {
 //   {"do": "export-midi", "project": {...}, "track": "...", "pattern": "..."}  answers with the file as data
 //   {"do": "give", "name": "recordings/a.wav"}                        a file for a program without a disk, as data
 //   {"do": "give", "name": "...", "frames": 96000, "rate": 48000}     only its length, which is enough for "check"
+//   {"do": "give", "names": ["...", "..."]}                          tells that these files exist, without their sound
+//   {"do": "files", "project": {...}, "folder": "...", "alone": "..."}  the "files" with recordings that are heard, as the
+//                                                                     project calls them. With "at", "pitch", "velocity" and
+//                                                                     "seconds" those of one "sound". A sampler only needs
+//                                                                     the recordings that its notes play
 //   {"do": "forget", "name": "..."}
 //   {"do": "piece", "layer": "strings/source", "from": 48000, "frames": 9600}
 //                                                                     a part of the sound of a plugin layer that has no

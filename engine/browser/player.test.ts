@@ -30,10 +30,21 @@ const page = `<!doctype html><script type="module">
   window.player = new Player('/files/', { playing: on => log.push(on ? 'plays' : 'rests'), ended: () => log.push('ended'), mistake: m => log.push(m) })
 </script>`
 
+// Two seconds of a tone for the sampler, as 16-bit mono.
+function tone(hz: number): Buffer {
+  const n = 96000, b = Buffer.alloc(44 + 2 * n)
+  b.write('RIFF', 0); b.writeUInt32LE(36 + 2 * n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22)
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(2 * n, 40)
+  for (let i = 0; i < n; ++i) b.writeInt16LE(Math.round(10000 * Math.sin(2 * Math.PI * hz * i / 48000)), 44 + 2 * i)
+  return b
+}
+const library: Record<string, Buffer> = { '/library/test/a2.wav': tone(110), '/library/test/a3.wav': tone(220), '/library/test/a4.wav': tone(440) }, fetched: string[] = []
+
 const types: Record<string, string> = { js: 'text/javascript', ts: 'text/javascript', wasm: 'application/wasm' }
 const server = createServer(async (req, res) => {
   const path = normalize(new URL(req.url!, 'http://x').pathname)
   if (path === '/') return res.setHeader('content-type', 'text/html').end(page)
+  if (path.startsWith('/library/')) { fetched.push(path.slice(14)); return library[path] ? res.end(library[path]) : res.writeHead(404).end() }
   try {
     const file = await readFile(join(root, path)), type = path.split('.').at(-1)!
     res.setHeader('content-type', types[type] ?? 'application/octet-stream').end(type === 'ts' ? stripTypeScriptTypes(String(file)) : file)
@@ -153,6 +164,38 @@ test('a plugin layer is heard before its bake is finished', async () => {
   assert.deepEqual(await run(w => w.log.splice(0)), ['plays', 'rests'])
 })
 
+test('a sampler only fetches the recordings that its notes play', async () => {
+  const zones = [33, 45, 57, 69].map((root, i) => ({ id: `a${i + 1}`, file: `library/test/a${i + 1}.wav`, root, keys: [root - 6, root + 5] })), notes = [{ start: 0, length: 1.5, pitch: 57 }]
+  const sampled = { offscreen: 1, length_seconds: 3, tracks: [{ id: 'keys', source: { type: 'sampler', groups: [{ id: 'all', zones }], notes } }] }
+  await run((w, p) => { w.player.load(p); w.player.seek(0); w.player.play() }, sampled)
+  await wait(600)
+  assert.ok((await loudest('keys')) > -20)
+  assert.deepEqual(fetched.splice(0), ['a3.wav'])
+  await run((w, p) => { w.player.pause(); w.record.length = 0; w.player.strike('keys', 71) }, sampled)
+  await wait(700)
+  assert.ok((await recorded()).some(x => Math.abs(x) > 0.05))
+  assert.deepEqual(fetched.splice(0), ['a4.wav'])
+  assert.ok(Math.max(...(await run(w => w.player.waveform('keys'))).peaks) > 0.05)
+  assert.deepEqual(fetched.splice(0), [])  // the browser still has it
+  assert.deepEqual(await run(w => w.log.splice(0)), ['plays', 'rests'])
+  await run((w, p) => w.player.load(p), { ...sampled, tracks: [{ id: 'keys', source: { ...sampled.tracks[0].source, notes: [{ start: 0, length: 1, pitch: 33 }] } }] })
+  await wait(400)
+  assert.match((await run(w => w.log.splice(0))).join(), /a1.wav/)  // which the server doesn't have
+})
+
+test('a part of the film is written as a file here', async () => {
+  const instrument = { offscreen: 1, length_seconds: 4, tracks: [{ id: 'keys', source: { type: 'sampler', notes: [{ beat: 0, pitch: 'A3', beats: 4 }], groups: [{ id: 'all', zones: [{ id: 'a3', file: 'library/test/a3.wav', root: 'A3' }] }] } }] }
+  await run((w, p) => w.player.load(p), instrument)
+  const { size, head, peak, told } = await run(async w => {
+    const told: number[] = [], { file, measured } = await w.player.write({ from: 0.5, to: 1.5 }, n => told.push(n)), bytes = new Uint8Array(await file.arrayBuffer())
+    return { size: file.size, head: String.fromCharCode(...bytes.slice(0, 4)), peak: measured.peak, told }
+  })
+  assert.deepEqual([size, head, told.at(-1)], [44 + 48000 * 6, 'RIFF', 1])
+  assert.ok(peak > -20 && peak < -6, `${peak}`)
+  assert.match(await run(w => w.player.write({ from: 2, to: 1 }).catch(e => e.message)), /nothing to write/)
+  await run((w, p) => w.player.load(p), project)
+})
+
 test('a part of the film sounds the same after another version of it', async () => {
   const louder = structuredClone(project); louder.tracks[1].level_db = -3
   const [a, b, again]: number[][] = await run(async (_, [a, b]) => {
@@ -173,4 +216,18 @@ test('a part of the film sounds the same after another version of it', async () 
   const engine = await Engine.start()
   engine.ask({ do: 'load', project: louder }); engine.ask({ do: 'seek', seconds: 4 }); engine.ask({ do: 'seek', seconds: 4 })
   assert.ok(apart(b!, Array.from(engine.sound({ do: 'render', frames: 3 * 48000 }).sound)) < 1e-4)
+})
+
+test('a part of the film has the recordings of its instruments', async () => {
+  const instrument = { offscreen: 1, length_seconds: 4, tracks: [{ id: 'keys', source: { type: 'sampler', notes: [{ start: 0, pitch: 'A3', length: 3 }], groups: [{ id: 'all', zones: [{ id: 'a3', file: 'library/test/a3.wav', root: 'A3' }] }] } }] }
+  const peak: number = await run(async (_, project) => {
+    const worker = new Worker('/engine/browser/worker.ts', { type: 'module' })
+    worker.postMessage({ do: 'start', files: `${location.origin}/files/` })
+    worker.postMessage({ do: 'load', project, headphones: false })
+    worker.postMessage({ do: 'part', ref: 1, from: 0.5, to: 1.5 })
+    const sound: Float32Array = await new Promise((done, failed) => { worker.onmessage = ({ data }) => (data.sound ? done(data.sound) : failed(new Error(data.mistake))) })
+    worker.terminate()
+    return sound.reduce((most, x) => Math.max(most, Math.abs(x)), 0)
+  }, instrument)
+  assert.ok(peak > 0.1, `${peak}`)
 })

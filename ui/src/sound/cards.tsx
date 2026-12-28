@@ -14,6 +14,7 @@ import { EffectGraph, hasGraph } from './EffectGraph.tsx'
 import { addEffect, addSend, flip, fresh, moveEffect, sendTargets } from './edits.ts'
 import { partsOf, push } from './feel.ts'
 import { PluginCard } from './PluginCard.tsx'
+import { SamplerCard } from '../sampler/SamplerCard.tsx'
 import { pluginItems, pluginOf } from './plugins.ts'
 import { sourceItems } from './sources.ts'
 import { idOf, isObj, join, objects, type Obj } from './types.ts'
@@ -95,6 +96,7 @@ export function SourceCard({ at }: { at: string }) {
   if (!found) return null
   const source = found.value as Obj, type = String(source.type)
   if (type === 'plugin') return <PluginCard found={found} />
+  if (type === 'sampler') return <SamplerCard found={found} at={at} />
   const kind = type === 'drums' ? <h3>Drum pads</h3>
     : <button className="kind" aria-haspopup="menu" title="Make this sound with something else" onClick={e => openMenu(e.currentTarget, sourceItems(e.currentTarget, at, source), 'Source')}>{found.name}<Icon name="open" size={9} /></button>
   if (type === 'drums') return null

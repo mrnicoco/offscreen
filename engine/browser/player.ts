@@ -2,6 +2,7 @@
 // play, pause and seek must follow a click or a key the first time, because browsers keep pages silent before that.
 import type { Obj, Op } from '../../server/src/address.ts'
 import { heard, type Only } from '../../server/src/heard.ts'
+import type { Measure } from '../../server/src/loudness.ts'
 import type { Answer, Order } from './worker.ts'
 
 export type PlayerEvents = {
@@ -17,6 +18,7 @@ const rate = 48000
 export class Player {
   readonly #context = new AudioContext({ sampleRate: rate, latencyHint: 'interactive' })
   readonly #events: PlayerEvents
+  readonly #files: string
   readonly #band = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })     // plays
   readonly #helper = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })   // calculates single sounds and waveforms
   readonly #speaker: Promise<AudioWorkletNode>
@@ -39,9 +41,10 @@ export class Player {
   // `files` is the address of the project's files, such as "/files/orbit/".
   constructor(files: string, events: PlayerEvents) {
     this.#events = events
+    this.#files = new URL(files, location.href).href
     const { port1, port2 } = new MessageChannel()
-    this.#order(this.#band, { do: 'start', files: new URL(files, location.href).href, speaker: port1 }, [port1])
-    this.#order(this.#helper, { do: 'start', files: new URL(files, location.href).href })
+    this.#order(this.#band, { do: 'start', files: this.#files, speaker: port1 }, [port1])
+    this.#order(this.#helper, { do: 'start', files: this.#files })
     this.#band.onmessage = ({ data }: MessageEvent<Answer>) => events.mistake(data.mistake!)
     this.#helper.onmessage = ({ data }: MessageEvent<Answer>) => {
       const asked = this.#asked.get(data.ref!)
@@ -135,6 +138,18 @@ export class Player {
   }
   // The layer after its effects and before its level, without clips.
   async waveform(at: string): Promise<Waveform> { return (await this.#ask({ do: 'waveform', at })).waveform! }
+
+  // Writes a part of the film as a WAV file, with a worker of its own. `told` hears how far it is, from 0 to 1.
+  async write({ from = 0, to = this.#length, headphones = false }: { from?: number; to?: number; headphones?: boolean }, told: (done: number) => void = () => {}): Promise<{ file: Blob; measured: Measure }> {
+    const writer = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+    try {
+      return await new Promise((done, failed) => {
+        writer.onmessage = ({ data }: MessageEvent<Answer>) => { if (data.mistake !== undefined) failed(new Error(data.mistake)); else if (data.file) done({ file: data.file, measured: data.measured! }); else told(data.written ?? 0) }
+        writer.onerror = e => failed(new Error(e.message || 'this computer has too little memory for it'))
+        this.#order(writer, { do: 'write', files: this.#files, project: this.#project!, from, to, headphones })
+      })
+    } finally { writer.terminate() }
+  }
 
   // Plays one drum pad, key or layer at once, and returns how to let go.
   strike(at: string, pitch: number, velocity = 0.8, seconds = 2): () => void {

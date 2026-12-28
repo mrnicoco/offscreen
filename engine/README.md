@@ -74,6 +74,37 @@ A beat is a quarter note. `examples/patterns.json` shows all of this together.
 - **Drum pads** are ordinary layers with a `key`, the pitch that hits them. A pad plays its sound to the end. A hit cuts the other pads of the same `choke` group, and a `gated` pad stops with its note. Up to 16 hits of a pad overlap. `offscreen catalogue` includes a kit to start from.
 - **Controls** are what a player moves: `bend` in semitones, `pressure` and `cc0` to `cc119` from 0 to 1. The synth reacts to the bend, volume (7), pan (10), expression (11) and the pedal (64). The others are kept for plugins and MIDI files.
 
+## Samplers
+
+A `sampler` source plays recordings over the keys, with notes and patterns like a synth. Its `groups` hold `zones`, one for each recording.
+
+```json
+{ "id": "violin", "source": { "type": "sampler", "voicing": "legato", "switch": "C2",
+    "placements": [{ "pattern": "theme", "beat": 0 }],
+    "groups": [
+      { "id": "long", "switch": "C2", "release_s": 0.4, "dynamics": "cc1",
+        "cutoff_hz": { "value": 4000, "modulators": [{ "type": "velocity", "depth": 2 }] }, "filter": "lowpass",
+        "zones": [
+          { "id": "g3-soft", "file": "library/my-violin/g3-p.wav", "root": "G3", "keys": ["F#3", "A3"], "velocities": [0, 0.5],
+            "loop": { "from": 44100, "to": 132300, "crossfade": 4410 } },
+          { "id": "g3-loud", "file": "library/my-violin/g3-f.wav", "root": "G3", "keys": ["F#3", "A3"], "velocities": [0.5, 1] }
+        ] },
+      { "id": "plucked", "switch": "D2", "one_shot": true, "zones": [{ "id": "g3-1", "file": "recordings/pluck.wav", "root": "G3", "round": 1 }] },
+      { "id": "lift", "play_on": "release", "zones": [{ "id": "noise", "file": "recordings/lift.wav" }] }
+    ] } }
+```
+
+- **Zones** have a `file`, the `root` that it was played at, and the `keys` and `velocities` that they answer to. `key_fades` and `velocity_fades` say how many keys, or how much velocity, a zone fades over at both ends, so that neighbours can blend. `tune`, `level_db`, `pan` and `reverse` change one recording. `start`, `end` and the `loop` count its samples. A loop can also `alternate` between forwards and backwards, or play `until_release`. `beats` is the length of a recording that has to follow the tempo.
+- **Takes** of the same note have a `round` from 1 on. They play in turn, or with `"rounds": "random"` in any order that does not repeat one. The order is the same in each render.
+- **Groups** have the envelope, the filter and the level of their zones, and all of it moves like any setting. `play_on` says when they sound: `press`, `first` and `legato` for the notes that begin a phrase or are tied, `release`, `pedal_down` and `pedal_up`. `one_shot` plays to the end, `choke` cuts the other groups of the same name, and `voices` limits how many sound together.
+- **Keys that switch:** groups with a `switch` only play after that key, which itself is silent. The `switch` of the source is the one to begin with.
+- **`dynamics`** names a control, such as `cc1`: the wheel then chooses between the layers of velocity and blends them, also while a note is held.
+- **`mode`** is `resample`, in which higher notes are shorter as on a tape, `tone`, which keeps the length, for a single voice, or `texture`, which plays grains of `grain_ms`. In the last two, `speed` changes the time without the pitch.
+- **Modulators inside a group** can go by the note: `velocity`, `key` (its distance from the `centre`), `random`, and an `lfo` or `envelope` with `every_note`. `control` follows the wheel, and works in every layer that has notes.
+- **`voicing`** is `poly`, `mono` or `legato`. With `glide_s` the pitch slides from note to note. In `legato`, a tied note takes over in `legato_fade_s` and skips `legato_skip_s` of its recording, unless a group plays the ties.
+
+The choice of recordings is made before anything sounds, so a render is always the same, and only the recordings that some note plays are loaded. `library/<pack>/<sound>.wav` is looked for in the folder of the project, and then beside it, where all projects share it. `offscreen catalogue` lists the settings of a group under `sampler_group`.
+
 ## Plugins of another computer
 
 A `plugin` source plays VST 3 plugins that run on another computer. That computer plays the notes ahead of time and sends back a recording, a bake, so the project also plays when it is off.

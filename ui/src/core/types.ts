@@ -4,7 +4,7 @@ export type { Json, Obj, Op }
 
 export type CurvePoint = [seconds: number, offset: number, shape?: 'line' | 'hold' | 'smooth']
 export type Modulator = {
-  id?: string; type: 'lfo' | 'envelope' | 'follow' | 'signal'; bypass?: boolean; shape?: string; seed?: number; every_beats?: number; every_frames?: number
+  id?: string; type: 'lfo' | 'envelope' | 'follow' | 'signal' | 'velocity' | 'key' | 'random' | 'control'; control?: string; bypass?: boolean; shape?: string; seed?: number; every_beats?: number; every_frames?: number
   every_note?: boolean; track?: string; signal?: string
   [setting: string]: Setting | string | boolean | undefined
 }
@@ -51,7 +51,7 @@ export type Edit = { n: number; at: string; by: string; label: string; ops?: Op[
 export type Spec = { initial: number; low: number; high: number; unit: string; depth?: true; reads?: string[]; steps?: number; round?: true }  // a depth counts both ways from zero, and what is round goes on after its end
 export type Specs = Record<string, Spec>
 export type Catalogue = {
-  layer: Specs; place?: Specs; send: Specs; sources: Record<string, Specs>; oscillator: Specs; effects: Record<string, Specs>
+  layer: Specs; place?: Specs; send: Specs; sources: Record<string, Specs>; oscillator: Specs; sampler_group?: Specs; effects: Record<string, Specs>
   equaliser_band: Specs; modulators: Record<string, Specs>; drum_kit: Layer[]
   choices?: Choices
   parameters?: Record<string, Parameter[]>  // of the plugins that the studio PC described, by their class
@@ -62,7 +62,7 @@ export type Plugin = { plugin: string; name: string; maker?: string; version?: s
 export type Parameter = { id: string; name: string; initial: number; value?: number; unit?: string; group?: string; steps?: number; reads?: string[] }
 // What is chosen from a list instead of set to a number, by the name of the setting. The first one is the standard.
 export type Options = Record<string, (string | number | boolean)[]>
-export type Choices = { layer: Options; pad: Options; send: Options; oscillator: Options; equaliser_band: Options; sources: Record<string, Options>; effects: Record<string, Options>; modulators: Record<string, Options> }
+export type Choices = { layer: Options; pad: Options; send: Options; oscillator: Options; sampler_group?: Options; equaliser_band: Options; sources: Record<string, Options>; effects: Record<string, Options>; modulators: Record<string, Options> }
 
 export const baseOf = (setting: Setting | undefined, initial = 0) => (typeof setting === 'object' ? setting.value : setting) ?? initial
 export const nameOf = (item: { id?: string; name?: string; type?: string }) => item.name ?? readable(item.id ?? item.type ?? '')
