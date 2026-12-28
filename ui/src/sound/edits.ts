@@ -85,8 +85,9 @@ export function addBand(found: Found, hz: number, gain: number): { ops: Op[]; at
 
 // ---- Sends
 
-export function addSend(at: string, to: string): Op[] {
-  return [{ op: 'add', to: `${at}/sends`, item: { to, level_db: -12 } }]
+export function addSend(project: Obj, catalogue: Catalogue, at: string, to: string): Op[] {
+  const id = fresh(namesIn(layerAt(project, catalogue, at), catalogue), `to-${last(to)}`)  // an id can't hold the "/" of a nested address
+  return [{ op: 'add', to: `${at}/sends`, item: { id, to, level_db: -12 } }]
 }
 // The layers whose sound a layer listens to, through followers at any depth and through the side chains of its compressors.
 export function listensTo(layer: Obj): string[] {

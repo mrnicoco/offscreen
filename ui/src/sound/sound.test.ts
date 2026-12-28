@@ -156,6 +156,13 @@ test('effects are added before the last limiter, moved, and copied to another la
   project = edited(project, edits.addEffect(project, catalogue, 'hall', 'reverb').ops)
 })
 
+test('a layer can send to a bus inside a group', () => {
+  let project: Obj = { offscreen: 1, tracks: [{ id: 'sfx', kind: 'group', children: [{ id: 'hit', source: { type: 'noise' } }, { id: 'hall', kind: 'bus' }] }] }
+  assert.ok(edits.sendTargets(project, 'sfx/hit').some(t => t.at === 'sfx/hall'))
+  project = edited(project, edits.addSend(project, catalogue, 'sfx/hit', 'sfx/hall'))
+  assert.equal(resolve(project, catalogue, 'sfx/hit/to-hall/level_db')!.trail.at(-2)!.name, 'Hall')
+})
+
 test('a removed layer takes along what names it', () => {
   let project = edited(film(), edits.removeLayer(film(), catalogue, 'drums'))
   assert.equal(resolve(project, catalogue, 'boom/air/level_db/follow'), undefined)
@@ -176,6 +183,6 @@ test('layers are added and duplicated, and sends never go round in a circle', ()
   assert.deepEqual(edits.sendTargets(project, 'boom/air').map(t => t.at), ['hall'])  // it listens to the drums already
   assert.deepEqual(edits.listenTargets(project, 'drums').map(t => t.at), [])
   assert.deepEqual(edits.listenTargets(project, 'hall').map(t => t.at), ['boom', 'drums'])
-  for (const t of edits.sendTargets(project, 'boom/air')) project = edited(project, edits.addSend('boom/air', t.at))
+  for (const t of edits.sendTargets(project, 'boom/air')) project = edited(project, edits.addSend(project, catalogue, 'boom/air', t.at))
   for (const t of edits.listenTargets(project, 'hall')) project = edited(project, edits.addMovement(resolve(project, catalogue, 'hall/level_db')!, 'follow', { track: t.at }).ops)
 })

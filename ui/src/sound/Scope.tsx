@@ -42,14 +42,14 @@ export function Scope({ at }: { at: string }) {
       kept.current = { key, value, line, axis }
     }
     const { line, axis } = kept.current
-    c.fillStyle = of(css, '--line', '#d3d7db')
+    c.fillStyle = of(css, '--edge', '#d3d7db')
     for (let s = Math.ceil(from); s < from + seconds; ++s) c.fillRect(toX(s), 0, 1, height)
     c.strokeStyle = of(css, '--soft', '#54575c'); c.lineWidth = 1; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(0, axis.toY(base)); c.lineTo(width, axis.toY(base)); c.stroke(); c.setLineDash([])
     const curve = curveOf(value)
     if (curve.length && r.moved) {  // what the automation alone would do
       c.beginPath(); for (let x = 0; x <= width; x += 2) c.lineTo(x, axis.toY(base + curveAt(curve, from + x / width * seconds))); c.stroke()
     }
-    c.strokeStyle = r.moved ? of(css, '--hot', '#d94300') : css.color; c.lineWidth = 2; c.stroke(line)
+    c.strokeStyle = r.moved ? of(css, '--move-bright', '#ff6a26') : css.color; c.lineWidth = 2; c.stroke(line)
     if (t >= 0) {
       c.fillStyle = css.color; c.fillRect(toX(t) - 0.5, 0, 1, height)
       c.beginPath(); c.arc(toX(t), axis.toY(r.read(t)), 4.5, 0, 7); c.fill()
@@ -81,7 +81,7 @@ export function Wavelet({ modulator, at }: { modulator: Obj; at: string }) {
     const { move, most } = kept.current, t = layerTime(at), rate = modulator.type === 'lfo' ? baseOf(modulator.rate_hz, { initial: 1, low: 0, high: 200, unit: 'Hz' }) : 0
     const wide = modulator.type === 'lfo' ? 2.5 / Math.max(0.05, rate) : 2, one = modulator.type === 'envelope', first = one ? 0 : Math.max(0, t) - wide / 2
     const toY = (v: number) => height / 2 - v / most * (height / 2 - 3)
-    c.strokeStyle = of(css, '--hot', '#d94300'); c.lineWidth = 1.5; c.beginPath()
+    c.strokeStyle = of(css, '--move-bright', '#ff6a26'); c.lineWidth = 1.5; c.beginPath()
     if (modulator.type === 'follow') { const y = toY(move(t)); c.moveTo(0, y); c.lineTo(width, y) }
     else for (let x = 0; x <= width; ++x) c.lineTo(x, toY(move(Math.max(0, first + x / width * wide))))
     c.stroke()

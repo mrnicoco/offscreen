@@ -1,12 +1,12 @@
 // A line that moves one setting over time. The timeline shows it over the film, and the sound editor beside the knob.
-import { type PointerEvent, useEffect, useMemo, useRef, useState } from 'react'
+import { type PointerEvent, useEffect, useRef, useState } from 'react'
 import { format } from '../controls/scale.ts'
+import { useFound } from '../controls/useFound.ts'
 import { pull } from '../core/drag.ts'
 import { onFrame } from '../core/frame.ts'
 import { studio } from '../core/studio.ts'
 import { useKeys } from '../core/useKeys.ts'
 import { useStudio } from '../core/useStudio.ts'
-import { resolve } from './address.ts'
 import { type Axis, axisOf, pathOf } from './axis.ts'
 import * as curves from './curve.ts'
 import { firstDepth, setCurve } from './edits.ts'
@@ -25,13 +25,8 @@ export type CurveLaneProps = {
   snap?: (seconds: number) => number  // to the grid, in seconds from the left edge
 }
 
-export function useSetting(at: string) {
-  const project = useStudio(s => s.project), catalogue = useStudio(s => s.catalogue)
-  return useMemo(() => (project && catalogue ? resolve(project, catalogue, at) : undefined), [project, catalogue, at])
-}
-
 export function CurveLane({ at, start, pixelsPerSecond, height, seconds, snap }: CurveLaneProps) {
-  const found = useSetting(at), lane = useLane(at), film = useStudio(s => s.project?.length_seconds ?? 0)
+  const found = useFound(at), lane = useLane(at), film = useStudio(s => s.project?.length_seconds ?? 0)
   const svg = useRef<SVGSVGElement>(null), dot = useRef<SVGCircleElement>(null), hovered = useRef<number | null>(null), added = useRef(0)
   const [held, setHeld] = useState<Axis | null>(null), [says, setSays] = useState<{ x: number; y: number; text: string } | null>(null)
   const spec = found?.spec, curve = curveOf(found?.value), base = spec ? baseOf(found.value, spec) : 0
@@ -127,7 +122,7 @@ const forms: { shape: Shape; name: string; path: string }[] = [
 
 // The buttons of a lane: how to draw, ready-made shapes, and what the point in hand does until the next one.
 export function CurveTools({ at }: { at: string }) {
-  const found = useSetting(at), lane = useLane(at), [open, setOpen] = useState(false)
+  const found = useFound(at), lane = useLane(at), [open, setOpen] = useState(false)
   if (!found?.spec) return null
   const spec = found.spec, curve = curveOf(found.value), base = baseOf(found.value, spec), point = lane.point !== null ? curve[lane.point] : undefined
   const put = (shape: (typeof curves.shapes)[number]) => {
@@ -139,14 +134,14 @@ export function CurveTools({ at }: { at: string }) {
     setOpen(false)
   }
   return <div className="curve-tools">
-    <div role="group" aria-label="How to draw">
-      <button aria-pressed={lane.tool === 'points'} title="Click to add a point, drag to move it, double-click to remove it" onClick={() => setLane(at, { tool: 'points' })}>Points</button>
-      <button aria-pressed={lane.tool === 'draw'} title="Draw the line by hand" onClick={() => setLane(at, { tool: 'draw' })}>Draw</button>
-      <button aria-expanded={open} title="Put a ready-made shape in the loop, or in the next two seconds" onClick={() => setOpen(!open)}>Shapes</button>
+    <div className="group" role="group" aria-label="How to draw">
+      <button className="button" aria-pressed={lane.tool === 'points'} title="Click to add a point, drag to move it, double-click to remove it" onClick={() => setLane(at, { tool: 'points' })}>Points</button>
+      <button className="button" aria-pressed={lane.tool === 'draw'} title="Draw the line by hand" onClick={() => setLane(at, { tool: 'draw' })}>Draw</button>
+      <button className="button" aria-expanded={open} title="Put a ready-made shape in the loop, or in the next two seconds" onClick={() => setOpen(!open)}>Shapes</button>
     </div>
-    {open && <div role="group" aria-label="Shapes">{curves.shapes.map(s => <button key={s.name} title={s.name} aria-label={s.name} onClick={() => put(s)}><ShapeIcon make={s.make} /></button>)}</div>}
-    {point && lane.point! < curve.length - 1 && <div role="group" aria-label="From this point on">{forms.map(f =>
-      <button key={f.shape} title={f.name} aria-label={f.name} aria-pressed={(point[2] ?? 'line') === f.shape}
+    {open && <div className="group" role="group" aria-label="Shapes">{curves.shapes.map(s => <button className="button" key={s.name} title={s.name} aria-label={s.name} onClick={() => put(s)}><ShapeIcon make={s.make} /></button>)}</div>}
+    {point && lane.point! < curve.length - 1 && <div className="group" role="group" aria-label="From this point on">{forms.map(f =>
+      <button className="button" key={f.shape} title={f.name} aria-label={f.name} aria-pressed={(point[2] ?? 'line') === f.shape}
         onClick={() => studio.edit(`Reshaped ${wordsOf(found)}`, [setCurve(at, curves.reshape(curve, lane.point!, f.shape))])}>
         <svg width="18" height="15" aria-hidden="true"><path d={f.path} /></svg></button>)}</div>}
   </div>

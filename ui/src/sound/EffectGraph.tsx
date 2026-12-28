@@ -24,7 +24,7 @@ const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(
 // Colours come from the page, so the graph follows its look.
 function ink(canvas: HTMLElement) {
   const css = getComputedStyle(canvas), of = (name: string, other: string) => css.getPropertyValue(name).trim() || other
-  return { line: css.color, faint: of('--line', '#d3d7db'), soft: of('--soft', '#54575c'), moved: of('--hot', '#d94300'), sound: of('--sound', '#2457d6'), paper: of('--paper', '#fff'), font: css.fontFamily }
+  return { line: css.color, faint: of('--edge', '#d3d7db'), soft: of('--soft', '#54575c'), moved: of('--move-bright', '#ff6a26'), sound: of('--sound', '#2457d6'), paper: of('--field', '#fff'), font: css.fontFamily }
 }
 type Ink = ReturnType<typeof ink>
 
