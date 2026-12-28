@@ -1,5 +1,6 @@
 // Finds out which files a project uses, and how long a WAV file is without reading its sound.
 import { isObj, type Json, Mistake } from './address.ts'
+import type { Bake } from './store.ts'
 
 export function usedFiles(x: Json, found = new Set<string>()): Set<string> {
   if (Array.isArray(x)) for (const y of x) usedFiles(y, found)
@@ -22,6 +23,12 @@ export function wavLength(name: string, head: Uint8Array, size: number): { frame
     at += 8 + length + (length & 1)
   }
   throw new Mistake(`${name} holds no sound, or too much text before it`)
+}
+
+export function jobAt(bakes: Bake[] | undefined, path: string): Bake {
+  const found = bakes?.find(b => b.path === path)
+  if (!found) throw new Mistake(`there are no plugins at "${path}"`)
+  return found
 }
 
 export function wavHead(frames: number, float = false): Uint8Array {  // 48 kHz stereo, in 24 bits or 32-bit float

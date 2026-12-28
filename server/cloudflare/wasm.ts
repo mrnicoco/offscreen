@@ -1,6 +1,6 @@
 // Calculates sound with the engine as a WebAssembly module, inside a Durable Object.
 import { Mistake, type Obj, type Op } from '../src/address.ts'
-import { usedFiles, wavLength } from '../src/files.ts'
+import { jobAt, usedFiles, wavLength } from '../src/files.ts'
 import type { Bake, MidiPart, RenderOptions, Sound } from '../src/store.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
 import module from '../../engine/wasm/dist/offscreen.wasm'
@@ -49,6 +49,10 @@ export class Wasm implements Sound {
     }
   }
 
+  async job(id: string, project: Obj, path: string) {
+    await this.#prepare(id, project)
+    return jobAt((await this.#ask({ do: 'check', jobs: true, project, folder: id })).reply.bakes, path)
+  }
   async check(id: string, project: Obj) { return (await this.#look(id, project)).bakes }
   // Checks the project, and finds the bakes that its plugin layers play now.
   async #look(id: string, project: Obj) {

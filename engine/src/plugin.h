@@ -2,11 +2,29 @@
 // a "bake". A bake is named after everything that shapes its sound, so an edit, an undo or a move finds the right one
 // by itself: "baked/<key>.wav" in the folder of the project. "baked/index.json" tells which bake each layer had last.
 #pragma once
+#include <array>
 #include "reading.h"
 #include "sources.h"
 #include "tempo.h"
 
 namespace offscreen {
+
+// Pieces of a sound that is still being played by the other computer. They are heard instead of the bake where they exist.
+class Preview {
+ public:
+  void put(int64_t from, const float* stereo, size_t frames);  // nullptr for silence
+  void drop() { pages_.clear(); }
+  bool covers(int64_t from, int64_t to) const { return has(from) && has(to - 1); }
+  void add(int64_t from, float gainFrom, float gainTo, float* l, float* r) const;  // one tick
+
+ private:
+  static constexpr int64_t kPage = 9600;
+  struct Page { std::array<float, 2 * kPage> sound {}; std::array<bool, kPage> known {}; };
+  bool has(int64_t i) const { auto p = pages_.find(i / kPage); return i >= 0 && p != pages_.end() && p->second.known[size_t(i % kPage)]; }
+  std::map<int64_t, Page> pages_;
+};
+// The one of a layer, by its folder and path. It stays the same while the project changes.
+std::shared_ptr<Preview> previewAt(const std::string& name);
 
 struct Plugin : Source, Score {
   struct Chained {
@@ -30,12 +48,14 @@ struct Plugin : Source, Score {
   void prepare(const std::string& folder, const Tempo& tempo, double start);
 
   void visit(const Visit&) override {}
-  bool run(double t, float* l, float* r) override { return state != State::missing && player_.run(t, l, r); }
+  bool run(double t, float* l, float* r) override;
   void skip(int64_t tick, int64_t count) override { if (state != State::missing) player_.skip(tick, count); }
-  void restart() override { player_.restart(); }
+  void restart() override { player_.restart(), shown_ = -1; }
 
  private:
   Player player_;
+  std::shared_ptr<Preview> preview_;
+  float shown_ = -1;                  // how much of the preview is heard, from 0 to 1. Below 0 at the start
 };
 
 }  // namespace offscreen

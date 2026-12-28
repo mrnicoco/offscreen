@@ -24,10 +24,16 @@ namespace offscreen {
 //   {"do": "give", "name": "recordings/a.wav"}                        a file for a program without a disk, as data
 //   {"do": "give", "name": "...", "frames": 96000, "rate": 48000}     only its length, which is enough for "check"
 //   {"do": "forget", "name": "..."}
+//   {"do": "piece", "layer": "strings/source", "from": 48000, "frames": 9600}
+//                                                                     a part of the sound of a plugin layer that has no
+//                                                                     bake yet, as data, or nothing for silence. It counts
+//                                                                     in samples from the start of the layer. Without
+//                                                                     "frames" all its pieces go away
 //
 // Sound is 32-bit float stereo at 48 kHz, little-endian. The reply to "render" holds the peaks of each layer in dB and the
 // "reductions" of the compressors and limiters. The reply to "check" lists the layers with plugins in "bakes": their path,
-// the key of their bake, its state ("ready", "old" or "missing") and the job that makes it (see plugin.h).
+// the key of their bake, its state ("ready", "old" or "missing") and the job that makes it (see plugin.h). Layers that are
+// "ready" come without their job, unless the command has "jobs": true.
 class Session {
  public:
   explicit Session(int threads = 0) : threads_(threads) {}

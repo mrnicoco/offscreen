@@ -117,3 +117,18 @@ test('single keys and waveforms', async () => {
   assert.ok((await recorded()).some(x => Math.abs(x) > 0.05))
   await assert.rejects(run(w => w.player.waveform('nobody')), /no layer/)
 })
+
+test('a plugin layer is heard before its bake is finished', async () => {
+  const plugin = { offscreen: 1, length_seconds: 4, tracks: [{ id: 'keys', source: { type: 'plugin', plugins: [{ id: 'piano', plugin: '0123456789ABCDEF0123456789ABCDEF' }], notes: [{ start: 0, length: 3, pitch: 60 }] } }] }
+  await run((w, p) => {
+    w.player.load(p); w.player.seek(0); w.player.play()
+    w.player.piece('keys/source', 0, 96000, Float32Array.from({ length: 192000 }, (_, i) => Math.sin(i / 40) / 2))
+  }, plugin)
+  await wait(600)  // what was calculated before is heard first
+  assert.ok((await loudest('keys')) > -7)
+  await run(w => { w.player.dropPieces('keys/source'); w.player.seek(0.5) })
+  await wait(600)
+  assert.ok((await loudest('keys')) < -90)
+  await run(w => w.player.pause())
+  assert.deepEqual(await run(w => w.log.splice(0)), ['plays', 'rests'])
+})

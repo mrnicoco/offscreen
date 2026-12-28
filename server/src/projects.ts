@@ -116,6 +116,7 @@ export const lastOf = (data: Obj) => (isObj(data.history) && typeof data.history
 export class Projects {
   readonly store: Store
   readonly sound: Sound
+  opened: ((project: Project) => void) | undefined  // called once for each project that is opened, by a page or by Claude
   #open = new Map<string, Promise<Project>>()
 
   constructor(store: Store, sound: Sound) { this.store = store; this.sound = sound }
@@ -131,7 +132,9 @@ export class Projects {
     if (!project) {
       project = this.store.open(id).then(found => {
         if (!found) throw new Mistake(`there is no project "${id}"`)
-        return new Project(id, found.data, found.edits, this.store, this.sound)
+        const project = new Project(id, found.data, found.edits, this.store, this.sound)
+        this.opened?.(project)
+        return project
       })
       project.catch(() => this.#open.delete(id))
       this.#open.set(id, project)
