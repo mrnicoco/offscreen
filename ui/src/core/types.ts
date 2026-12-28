@@ -31,10 +31,15 @@ export type Layer = {
   source?: Source; children?: Layer[]; clips?: Clip[]; inserts?: Effect[]; sends?: Send[]
   key?: number | string; choke?: string; gated?: boolean
 }
+export type Comment = { id: string; at_seconds: number; address?: string; text: string; by?: string; done?: boolean }
+export type Film = { file: string; name?: string; fps?: number; width?: number; height?: number; offset_s?: number }
+export type Signal = { id: string; rate: number; values: number[] }  // 0 to 1, measured in the film
+
 export type Project = {
   offscreen: 1; name?: string; about?: string; fps?: number; length_seconds: number
   tempo?: { beat: number; bpm: number }[]; signatures?: { beat: number; beats: number; unit: number }[]
   patterns?: Pattern[]; master?: Pick<Layer, 'inserts' | 'level_db' | 'pan'>; tracks: Layer[]
+  comments?: Comment[]; film?: Film; signals?: Signal[]
 }
 
 // A step of the history. The server sends the operations of new steps only.
