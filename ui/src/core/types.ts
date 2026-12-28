@@ -4,7 +4,8 @@ export type { Json, Obj, Op }
 
 export type CurvePoint = [seconds: number, offset: number, shape?: 'line' | 'hold' | 'smooth']
 export type Modulator = {
-  id?: string; type: 'lfo' | 'envelope' | 'follow'; shape?: string; seed?: number; every_note?: boolean; track?: string
+  id?: string; type: 'lfo' | 'envelope' | 'follow' | 'signal'; bypass?: boolean; shape?: string; seed?: number; every_beats?: number; every_frames?: number
+  every_note?: boolean; track?: string; signal?: string
   [setting: string]: Setting | string | boolean | undefined
 }
 export type Setting = number | { value?: number; curve?: CurvePoint[]; modulators?: Modulator[] }
@@ -34,7 +35,7 @@ export type Layer = {
 export type Comment = { id: string; at_seconds: number; address?: string; text: string; by?: string; done?: boolean }
 export type Marker = { id: string; at_seconds: number; name?: string; kind?: 'scene' | 'cue' }
 export type Film = { file: string; name?: string; fps?: number; width?: number; height?: number; offset_s?: number }
-export type Signal = { id: string; rate: number; values: number[] }  // 0 to 1, measured in the film
+export type Signal = { id: string; name?: string; rate: number; values: number[] }  // 0 to 1, measured in the film
 
 export type Project = {
   offscreen: 1; name?: string; about?: string; fps?: number; length_seconds: number
@@ -51,7 +52,11 @@ export type Specs = Record<string, Spec>
 export type Catalogue = {
   layer: Specs; send: Specs; sources: Record<string, Specs>; oscillator: Specs; effects: Record<string, Specs>
   equaliser_band: Specs; modulators: Record<string, Specs>; drum_kit: Layer[]
+  choices?: Choices
 }
+// What is chosen from a list instead of set to a number, by the name of the setting. The first one is the standard.
+export type Options = Record<string, (string | number | boolean)[]>
+export type Choices = { layer: Options; pad: Options; send: Options; oscillator: Options; equaliser_band: Options; sources: Record<string, Options>; effects: Record<string, Options>; modulators: Record<string, Options> }
 
 export const baseOf = (setting: Setting | undefined, initial = 0) => (typeof setting === 'object' ? setting.value : setting) ?? initial
 export const nameOf = (item: { id?: string; name?: string; type?: string }) => item.name ?? readable(item.id ?? item.type ?? '')

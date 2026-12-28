@@ -24,6 +24,8 @@ export type State = {
   bakes: Bake[]     // the layers that play plugins, and whether their recordings are up to date
   connection: 'none' | 'opening' | 'open' | 'lost'
   message: string | null
+  baking: { [key: string]: number }         // how far a recording is, from 0 to 1
+  computer: boolean | null                  // whether the studio PC is there, once it is known
 }
 
 // A drag of a knob, a clip or a note: any number of updates, then one edit. Each update replaces the one before.
@@ -34,7 +36,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null,
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null,
 }
 
 export class Studio {
@@ -99,11 +101,14 @@ export class Studio {
       bakes: bakes => {
         const ready = (list: Bake[]) => list.filter(b => b.state === 'ready').map(b => b.key).join()
         if (ready(bakes) !== ready(this.state.bakes)) this.#player?.baked?.()
-        this.#set({ bakes })
+        const waits = new Set(bakes.filter(b => b.state !== 'ready').map(b => b.key))
+        this.#set({ bakes, baking: Object.fromEntries(Object.entries(this.state.baking).filter(([key]) => waits.has(key))) })
       },
       done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
       mistake: (message: string, ref?: number) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
+      baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
+      computer: computer => this.#set({ computer }),
       lost: () => {
         if (!mine()) return
         this.#set({ connection: 'lost' })

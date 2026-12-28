@@ -1,5 +1,5 @@
 // How a setting moves over time, calculated as the engine does in engine/src/setting.h, so that what is drawn is what is heard.
-import type { CurvePoint } from '../core/types.ts'
+import type { CurvePoint, Signal } from '../core/types.ts'
 import { isObj, objects, type Catalogue, type Json, type Obj, type Spec } from './types.ts'
 
 export type Point = CurvePoint
@@ -8,6 +8,10 @@ export type Around = {
   catalogue: Catalogue
   notes?: number[]                    // when the notes of the layer start, for envelopes that restart
   loudness?: (track: string) => number  // in dB, for followers. Only known for this moment
+  start?: () => number                // the second of the film where the layer's own time began
+  beats?: (seconds: number) => number   // counts the beats of the film, for LFOs that follow them
+  fps?: number
+  signals?: { [id: string]: Signal }  // what was measured in the film
 }
 export type Mover = (t: number) => number
 
@@ -70,15 +74,36 @@ function turnsOf(rate: Mover): Mover {
   }
 }
 
+// Measured values, with the mean of the time around a moment, so that they move smoothly.
+function smoothed({ values, rate }: Signal): (seconds: number, over: number) => number {
+  const last = values.length - 1, sums = [0]
+  for (let i = 0; i < last; ++i) sums.push(sums[i] + (values[i] + values[i + 1]) / 2)
+  const at = (x: number) => { const y = clamp(x, 0, last), i = Math.floor(y); return values[i] + (values[Math.min(i + 1, last)] - values[i]) * (y - i) }
+  const area = (x: number) => {  // below the line, which goes on straight at both ends
+    if (x <= 0) return x * values[0]
+    if (x >= last) return sums[last] + (x - last) * values[last]
+    const i = Math.floor(x)
+    return sums[i] + (values[i] + at(x)) / 2 * (x - i)
+  }
+  return (seconds, over) => { const x = seconds * rate, half = over * rate / 2; return half < 1e-9 ? at(x) : (area(x + half) - area(x - half)) / (2 * half) }
+}
+
+// How long one turn of an LFO takes when it follows the beats or the frames of the film.
+export const everyOf = (m: Obj): { unit: 'beats' | 'frames'; count: number } | undefined =>
+  Number(m.every_beats) > 0 ? { unit: 'beats', count: Number(m.every_beats) } : Number(m.every_frames) > 0 ? { unit: 'frames', count: Number(m.every_frames) } : undefined
+
 export function modulatorMover(m: Obj, around: Around): Mover {
   const specs = around.catalogue.modulators[String(m.type)] ?? {}
   const own = (name: string): Mover => (specs[name] ? mover(m[name], specs[name], around) : () => 0)
   const depth = own('depth')
   if (m.type === 'lfo') {
-    const shape = String(m.shape ?? 'sine'), seed = Number(m.seed ?? 1), phase = own('phase'), rate = own('rate_hz')
+    const shape = String(m.shape ?? 'sine'), seed = Number(m.seed ?? 1), phase = own('phase'), rate = own('rate_hz'), fade = own('fade_in_s'), every = everyOf(m)
     const fixed = isMoved(m.rate_hz) ? undefined : rate(0)
-    const turns = fixed === undefined ? turnsOf(rate) : (t: number) => Math.max(0, t) * fixed
-    return t => lfoWave(shape, turns(t) + phase(t), seed) * depth(t)
+    const start = around.start ?? (() => 0), beats = around.beats ?? (t => t * 2)
+    const turns = every?.unit === 'beats' ? (t: number) => { const from = start(); return (beats(from + Math.max(0, t)) - beats(from)) / every.count }
+      : every ? (t: number) => Math.max(0, t) * (around.fps ?? 24) / every.count
+      : fixed === undefined ? turnsOf(rate) : (t: number) => Math.max(0, t) * fixed
+    return t => { const over = fade(t); return lfoWave(shape, turns(t) + phase(t), seed) * depth(t) * (over > 0 ? clamp(t / over, 0, 1) : 1) }
   }
   if (m.type === 'envelope') {
     const attack = own('attack_s'), hold = own('hold_s'), decay = own('decay_s'), notes = m.every_note === true ? around.notes ?? [] : undefined
@@ -91,6 +116,12 @@ export function modulatorMover(m: Obj, around: Around): Mover {
   if (m.type === 'follow') {
     const floor = own('floor_db'), full = own('full_db')
     return t => clamp(((around.loudness?.(String(m.track ?? '')) ?? -120) - floor(t)) / Math.max(1, full(t) - floor(t)), 0, 1) * depth(t)
+  }
+  if (m.type === 'signal') {
+    const signal = around.signals?.[String(m.signal ?? '')]
+    if (!signal?.values.length) return () => 0
+    const read = smoothed(signal), floor = own('floor'), full = own('full'), smooth = own('smooth_ms'), start = around.start ?? (() => 0)
+    return t => { const low = floor(t), high = full(t); return clamp((read(start() + t, smooth(t) / 1000) - low) / (high === low ? 1 : high - low), 0, 1) * depth(t) }
   }
   return () => 0
 }

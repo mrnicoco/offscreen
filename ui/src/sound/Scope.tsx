@@ -2,9 +2,10 @@
 import { useEffect, useRef } from 'react'
 import { onFrame } from '../core/frame.ts'
 import { studio } from '../core/studio.ts'
+import { Tempo } from '../core/time.ts'
 import { type Axis, axisOf } from './axis.ts'
-import { baseOf, curveAt, curveOf, modulatorMover, reach } from './evaluate.ts'
-import { layerTime, readingOf } from './live.ts'
+import { baseOf, curveAt, curveOf, everyOf, modulatorMover, reach } from './evaluate.ts'
+import { aroundOf, layerTime, readingOf } from './live.ts'
 import type { Obj } from './types.ts'
 
 const seconds = 6
@@ -76,9 +77,10 @@ export function Wavelet({ modulator, at }: { modulator: Obj; at: string }) {
       const depth = catalogue.modulators[String(modulator.type)]?.depth, [low, high] = depth ? reach(modulator.depth, depth, catalogue) : [0, 1]
       // The picture shows its shape, whatever its depth, so a depth of 0 shows it too.
       const flat = !low && !high
-      kept.current = { modulator, most: flat ? 1 : Math.max(Math.abs(low), Math.abs(high)), move: modulatorMover(flat ? { ...modulator, depth: 1 } : modulator, { catalogue, loudness: track => studio.peak(track) }) }
+      kept.current = { modulator, most: flat ? 1 : Math.max(Math.abs(low), Math.abs(high)), move: modulatorMover(flat ? { ...modulator, depth: 1 } : modulator, aroundOf(at)!) }
     }
-    const { move, most } = kept.current, t = layerTime(at), rate = modulator.type === 'lfo' ? baseOf(modulator.rate_hz, { initial: 1, low: 0, high: 200, unit: 'Hz' }) : 0
+    const { move, most } = kept.current, t = layerTime(at), every = everyOf(modulator)
+    const rate = every ? (every.unit === 'beats' ? new Tempo(studio.state.project!).bpm(studio.now()) / 60 : studio.state.project!.fps ?? 24) / every.count : baseOf(modulator.rate_hz, { initial: 1, low: 0, high: 200, unit: 'Hz' })
     const wide = modulator.type === 'lfo' ? 2.5 / Math.max(0.05, rate) : 2, one = modulator.type === 'envelope', first = one ? 0 : Math.max(0, t) - wide / 2
     const toY = (v: number) => height / 2 - v / most * (height / 2 - 3)
     c.strokeStyle = of(css, '--move-bright', '#ff6a26'); c.lineWidth = 1.5; c.beginPath()

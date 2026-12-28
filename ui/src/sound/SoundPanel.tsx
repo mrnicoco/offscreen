@@ -83,14 +83,15 @@ function Chain({ found }: { found: Found }) {
   const owner = columns.length ? open!.trail.find((s, i) => i > 0 && open!.trail[i - 1].at === found.at && s.kind !== 'layer') : undefined
   const beside = (kinds: string[], at?: string) => owner && kinds.includes(owner.kind) && (!at || owner.at === at) ? columns.map(c => <SettingColumn key={c} at={c} />) : null
   const inserts = objects(layer.inserts), deepest = columns.at(-1)
+  const movers = open && isObj(open.value) ? objects(open.value.modulators).length + (Array.isArray(open.value.curve) ? 1 : 0) : 0
   const drums = isObj(layer.source) && layer.source.type === 'drums'
 
   useEdgeScroll(box)
   useEffect(() => {
     if (!deepest) return
-    const last = [...(box.current?.querySelectorAll('.column') ?? [])].at(-1)
+    const last = [...(box.current?.querySelectorAll('.column > header, .column .mover') ?? [])].at(-1)
     last?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
-  }, [deepest])
+  }, [deepest, movers])
 
   return <div ref={box} className="chain">
     {found.at !== 'master' && <PushPad at={found.at} />}

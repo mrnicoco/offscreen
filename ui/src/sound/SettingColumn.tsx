@@ -7,32 +7,38 @@ import { Setting, Typed } from '../controls/Setting.tsx'
 import { setTo } from '../controls/turn.ts'
 import { useFound } from '../controls/useFound.ts'
 import { studio } from '../core/studio.ts'
-import type { Obj as Plain } from '../core/types.ts'
+import { Tempo } from '../core/time.ts'
+import type { Obj as Plain, Signal } from '../core/types.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { type Found, resolve, settingsOf } from './address.ts'
-import { Choices, layerItems, nameAt, project } from './Choices.tsx'
+import { Choices, layerItems, nameAt, Power, project, signalName } from './Choices.tsx'
 import { CurveLane, CurveTools } from './CurveLane.tsx'
-import { addMovement, listenTargets, movements, setCurve } from './edits.ts'
-import { baseOf, curveOf, isMoved, modulatorsOf } from './evaluate.ts'
+import { addMovement, listenTargets, movements, setCurve, setSpeed } from './edits.ts'
+import { baseOf, curveOf, everyOf, isMoved, modulatorsOf } from './evaluate.ts'
 import { Scope, Wavelet } from './Scope.tsx'
 import { idOf } from './types.ts'
 import { wordsOf } from './words.ts'
 
 const parentOf = (found: Found) => found.trail.filter(s => s.kind === 'setting').at(-2)?.at ?? null
 
-function move(found: Found, type: (typeof movements)[number]['type'], track?: string) {
-  const { ops } = addMovement(found, type, track ? { track } : {})
-  studio.edit(`Added ${type === 'lfo' ? 'an LFO' : type === 'envelope' ? 'an envelope' : type === 'random' ? 'a random movement' : `a follower of ${nameAt(track!)}`} to ${wordsOf(found)}`, ops)
+function move(found: Found, type: (typeof movements)[number]['type'], { track, signal }: { track?: string; signal?: Signal } = {}) {
+  const { ops } = addMovement(found, type, { track, signal: signal?.id })
+  studio.edit(`Added ${type === 'lfo' ? 'an LFO' : type === 'envelope' ? 'an envelope' : type === 'random' ? 'a random movement' : type === 'signal' ? `${signalName(signal!)} of the film` : `a follower of ${nameAt(track!)}`} to ${wordsOf(found)}`, ops)
 }
 const isParameter = (found: Found) => found.trail.some(s => s.kind === 'plugin')
 
 function ways(found: Found): { label: string; go: (place: Element) => void }[] {
-  const out: { label: string; go: (place: Element) => void }[] = movements.filter(m => m.type !== 'follow').map(m => ({ label: m.name, go: () => move(found, m.type) }))
+  const out: { label: string; go: (place: Element) => void }[] = movements.filter(m => m.type !== 'follow' && m.type !== 'signal').map(m => ({ label: m.name, go: () => move(found, m.type) }))
   // A plugin is played ahead of time, so it can't react to another sound.
   if (!isParameter(found)) out.push({ label: 'A sound', go: place => {
     const rows = listenTargets(project(), found.layer)
     if (!rows.length) return studio.tell('No other sound can be followed from here without going round in a circle')
-    openMenu(place, [{ title: 'Follow the level of' }, ...layerItems(rows, at => move(found, 'follow', at))], 'Follow a sound')
+    openMenu(place, [{ title: 'Follow the level of' }, ...layerItems(rows, track => move(found, 'follow', { track }))], 'Follow a sound')
+  } })
+  const { catalogue, project: film } = studio.state, signals = film?.signals ?? []
+  if (catalogue?.modulators.signal) out.push({ label: 'The film', go: place => {
+    if (!signals.length) return studio.tell('Nothing was measured in the film yet')
+    openMenu(place, [{ title: 'Follow in the film' }, ...signals.map((signal): MenuItem => ({ label: signalName(signal), run: () => move(found, 'signal', { signal }) }))], 'Follow the film')
   } })
   if (!curveOf(found.value).length) out.push({ label: 'Automation', go: () => studio.edit(`Started the automation of ${wordsOf(found)}`, [setCurve(found.at, [[0, 0]])]) })
   return out
@@ -88,13 +94,43 @@ function Modulator({ at, moves }: { at: string; moves: Found }) {
   const settings = useMemo(() => (found && catalogue ? settingsOf(catalogue, found, moves.spec) : []), [found, catalogue, moves.spec])
   if (!found) return null
   const item = found.value as Plain, notes = playsNotes(found)
-  return <div className="mover">
-    <header><b>{found.name}</b><Wavelet modulator={item} at={at} /><span className="grow" />
+  const off = item.bypass === true, every = everyOf(item)
+  return <div className="mover" data-off={off || undefined}>
+    <header>{catalogue?.choices?.modulators && <Power found={found} />}<b>{found.name}</b><Wavelet modulator={item} at={at} /><span className="grow" />
       <button className="button quiet small" aria-label={`Remove ${found.name}`} title="Remove" onClick={() => { studio.edit(`Removed ${found.name} from ${wordsOf(moves)}`, [{ op: 'remove', at }]); studio.select({ setting: moves.at }) }}><Icon name="close" size={11} /></button>
     </header>
-    <Choices found={found} only={c => c.name !== 'every_note' || notes || item.every_note === true} />
-    <div className="knobs">{settings.map(s => <Setting key={s.name} at={s.at} />)}</div>
+    <Choices found={found} only={c => c.name !== 'every_note' || notes || item.every_note === true}>{item.type === 'lfo' && catalogue?.choices?.modulators && <Speed at={at} item={item} words={wordsOf(found)} />}</Choices>
+    <div className="knobs">{settings.filter(s => !every || s.name !== 'rate_hz').map(s => <Setting key={s.name} at={s.at} />)}</div>
   </div>
+}
+
+// An LFO turns at its own speed, or in time with the music or the film.
+const units = [['seconds', 'Hz'], ['beats', 'Beats'], ['frames', 'Frames']] as const
+function Speed({ at, item, words }: { at: string; item: Plain; words: string }) {
+  const [typing, setTyping] = useState(false), every = everyOf(item), unit = every?.unit ?? 'seconds'
+  const tidy = (n: number) => Number(n.toPrecision(4)), exact = (n: number) => Number(n.toPrecision(10))  // thirds of a beat stay in time
+  const set = (unit: (typeof units)[number][0], count: number) => {
+    const says = unit === 'seconds' ? `${tidy(count)} times a second` : `every ${tidy(count)} ${count === 1 ? unit.slice(0, -1) : unit}`
+    studio.edit(`${words} turns ${says}`, setSpeed(at, item, unit, exact(count)))
+  }
+  const change = (to: typeof unit) => {
+    if (to === unit) return
+    const film = studio.state.project!, beat = 60 / new Tempo(film).bpm(studio.now()), frame = 1 / (film.fps ?? 24)
+    const rate = typeof item.rate_hz === 'number' ? item.rate_hz : baseOf(item.rate_hz, { initial: 1, low: 0, high: 200, unit: 'Hz' })
+    const turn = every ? every.count * (every.unit === 'beats' ? beat : frame) : 1 / Math.max(0.01, rate)  // in seconds
+    // Beats go to the nearest half, double and so on, and frames to a whole one.
+    set(to, to === 'beats' ? 2 ** Math.max(-4, Math.round(Math.log2(turn / beat))) : to === 'frames' ? Math.max(1, Math.round(turn / frame)) : 1 / turn)
+  }
+  return <>
+    <span className="group" role="group" aria-label="How its speed is counted">{units.map(([u, name]) => <button key={u} className="button small" aria-pressed={u === unit} onClick={() => change(u)}>{name}</button>)}</span>
+    {every && (typing
+      ? <Typed start={String(every.count)} label={`How many ${unit}`} done={text => { setTyping(false); const [a, b = '1'] = (text ?? '').split('/'), n = Number(a) / Number(b); if (text && Number.isFinite(n) && n > 0 && n !== every.count) set(unit, n) }} />
+      : <span className="group count">
+        <button className="button small" aria-label="Twice as fast" title="Twice as fast" onClick={() => set(unit, every.count / 2)}>−</button>
+        <button className="button small" title="Click to type how long one turn is, such as 1/3" onClick={() => setTyping(true)}>Every {tidy(every.count)}</button>
+        <button className="button small" aria-label="Half as fast" title="Half as fast" onClick={() => set(unit, every.count * 2)}>+</button>
+      </span>)}
+  </>
 }
 
 // An envelope can only start again with each note where there are notes.

@@ -6,7 +6,7 @@ import { onTrack, patternAt } from '../notes/patterns.ts'
 import { pitchOf } from '../notes/notes.ts'
 import { type Found, resolve } from './address.ts'
 import { startOf } from './clock.ts'
-import { isMoved, type Mover, mover } from './evaluate.ts'
+import { type Around, isMoved, type Mover, mover } from './evaluate.ts'
 import { isObj, objects, type Obj } from './types.ts'
 
 const keyOf = (pitch: unknown) => Math.round(pitchOf(pitch as number | string))
@@ -41,6 +41,16 @@ function noteTimes(project: Project, found: Found): number[] {
   }
   return out.sort((a, b) => a - b)
 }
+// What a moving setting depends on besides itself.
+export function aroundOf(address: string): Around | undefined {
+  const { project, catalogue } = studio.state
+  if (!project || !catalogue) return undefined
+  const tempo = new Tempo(project)
+  return {
+    catalogue, fps: tempo.fps, beats: t => tempo.beats(t), start: () => startOf(project, address, studio.now()), loudness: track => studio.peak(track),
+    signals: Object.fromEntries((project.signals ?? []).map(s => [s.id, s])),
+  }
+}
 export function readingOf(address: string): Reading | undefined {
   const { project, catalogue } = studio.state
   if (!project || !catalogue) return undefined
@@ -53,7 +63,7 @@ export function readingOf(address: string): Reading | undefined {
     if (!notes && JSON.stringify(found.value ?? 0).includes('every_note')) known.notes.set(found.layer, notes = noteTimes(project, found))
     let move: Mover | undefined
     const { value, spec } = found
-    reading = { ...found, moved: isMoved(value), read: t => (move ??= mover(value, spec!, { catalogue, notes, loudness: track => studio.peak(track) }))(t) }
+    reading = { ...found, moved: isMoved(value), read: t => (move ??= mover(value, spec!, { ...aroundOf(address)!, notes }))(t) }
   }
   known.readings.set(address, reading)
   return reading

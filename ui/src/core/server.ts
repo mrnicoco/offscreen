@@ -24,6 +24,8 @@ export type LinkEvents = PlayerEvents & {
   edit(edit: Edit): void
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
+  baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
+  computer(online: boolean): void         // whether the studio PC is there
   lost(): void
 }
 export type Link = {
@@ -56,6 +58,8 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'bakes': return events.bakes(m.bakes)
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
+      case 'baking': return events.baking(m.key, m.done)
+      case 'plugins': return events.computer(m.online === true)
       default: return stream?.hear(m)
     }
   }
