@@ -4,3 +4,4 @@ node_modules/
 /projects/
 .env
 engine/wasm/dist/
+.wrangler/

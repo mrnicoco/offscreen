@@ -1,0 +1,84 @@
+# Tests the Cloudflare version, and puts it online when the main branch changes.
+# It needs the secrets CLOUDFLARE_TOKEN and OFFSCREEN_PASSWORD. The logs of this repository are public, so they show no address.
+name: cloudflare
+on:
+  push:
+    branches: [main, claude/project-thread-qs5meh]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-7.0.5
+      - name: Compile the engine to WebAssembly
+        run: |
+          [ -d ~/emsdk/upstream ] || { git clone --depth 1 https://github.com/emscripten-core/emsdk ~/emsdk && ~/emsdk/emsdk install 7.0.5 && ~/emsdk/emsdk activate 7.0.5; }
+          source ~/emsdk/emsdk_env.sh
+          sudo apt-get install -y --no-install-recommends nlohmann-json3-dev
+          mkdir -p "$RUNNER_TEMP/include" && cp -r /usr/include/nlohmann "$RUNNER_TEMP/include"
+          JSON_INCLUDE="$RUNNER_TEMP/include" sh engine/wasm/build.sh
+      - run: npm ci && npm run check && npm run test:cloudflare
+        working-directory: server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: engine/wasm/dist
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: cloudflare
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine
+          path: engine/wasm/dist
+      - run: npm ci
+        working-directory: server
+      - name: First time only
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+        run: |
+          ask() { curl -sS -H "Authorization: Bearer $TOKEN" "https://api.cloudflare.com/client/v4$1"; }
+          a=$(ask /accounts | jq -r '.result[0].id'); echo "::add-mask::$a"
+          ask "/accounts/$a/workers/scripts" | jq -c '{taken: ([.result[].id] | index("offscreen") != null), others: (.result | length)}' | tee taken
+          grep -q '"taken":false' taken || [ "$GITHUB_RUN_ATTEMPT" != 1 ] || { echo "there is already a Worker called offscreen"; exit 1; }
+          cat > p.pem <<'K'
+            -----BEGIN PUBLIC KEY-----
+            MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvD2pMsucIc9CHPHaZ2Lf
+            okXpeS8TgWSOoENPPOho8zLBmTA3BtQcusHeMMpcLTDAqKVEKlbStovgXXng5D43
+            At6ReUGGKejsJjdLu9ze0DaYyn2G/VrlJPCnm5lVxhOZDlPeU6w6dzTSqq0Se1v5
+            sRAgs3/z4NOuvONMNYGBRw0o8VU8G5hM3KHGVI9rHEyXFFtOJn3YrRGmtKSIoReY
+            d/tHbUbxwR6cQ6sivVaMBZofWiqkmf4YJvTcgnXIDQsmKX+uJUUheOWpnuhS3nUu
+            akCAbLAkqN5u25le9Mc4ukQqFW7ruaiEWaUylmTz3erapV403xmnKItPxNyu42V4
+            2QIDAQAB
+            -----END PUBLIC KEY-----
+          K
+          sed -i 's/^ *//' p.pem
+          ask "/accounts/$a/workers/subdomain" | jq -j .result.subdomain | openssl pkeyutl -encrypt -pubin -inkey p.pem | base64 -w0; echo
+      - name: Put it online
+        run: sh cloudflare/deploy.sh
+        working-directory: server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
+          OFFSCREEN_PASSWORD: ${{ secrets.OFFSCREEN_PASSWORD }}

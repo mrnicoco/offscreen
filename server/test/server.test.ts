@@ -69,6 +69,7 @@ test('edits are kept, undone one by one, and survive a crash', async () => {
   await assert.rejects(p.undo('You', 2), /a later edit changed the same place/)
   await assert.rejects(p.undo('You', 1), /already undone/)
   await p.undo('You', 4)  // the undo itself
+  assert.equal(p.edits.at(-1)!.label, 'Redo: Louder bass')
   assert.equal(read(p.data, 'bass/level_db'), -6)
   await p.undo('You', 1)
   await assert.rejects(p.edit('Claude', 'Secrets', [{ op: 'set', at: 'bass/source', value: { type: 'file', file: '../../secret.wav' } }]), /not a file of this project/)

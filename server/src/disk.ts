@@ -63,7 +63,7 @@ export class Disk implements Store {
     return draft?.isFile() ? { size: draft.size, whole: file !== undefined } : undefined
   }
 
-  async write(id: string, name: string, body: Bytes, from: number, size: number | undefined) {
+  async write(id: string, name: string, body: Bytes, { from, size }: { from: number; length?: number; size?: number }) {
     const path = join(this.folder(id), name), part = `${path}.part`
     await mkdir(dirname(path), { recursive: true })
     const file = await open(part, from ? 'r+' : 'w')

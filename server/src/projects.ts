@@ -52,7 +52,8 @@ export class Project extends EventEmitter<{ edit: [Edit] }> {
       if (this.edits.some(e => e.undoes?.includes(n) && !this.#isUndone(e.n))) throw new Mistake(`edit ${n} is already undone`)
       if (!force && !edit.ops.every((op, i) => this.#hidden(edit, i) || untouched(this.data, op)))
         throw new Mistake(`a later edit changed the same place as edit ${n}. Undo that one first, or force this one and lose the later change`)
-      return this.#change(by, `Undo: ${edit.label}`, [...edit.back].reverse(), [n])
+      const [, was, plain] = /^(Undo|Redo): (.*)$/s.exec(edit.label) ?? [], label = edit.undoes && was ? `${was === 'Undo' ? 'Redo' : 'Undo'}: ${plain}` : `Undo: ${edit.label}`
+      return this.#change(by, label, [...edit.back].reverse(), [n])
     })
   }
 
@@ -139,14 +140,7 @@ export class Projects {
   async importMidi(project: Project, by: string, name: string, midi: Uint8Array, seconds: number, ownTempo: boolean): Promise<{ edit: Edit; remarks: string }> {
     // The engine names the new group after the file.
     const plain = name.replace(/\.midi?$/i, '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'midi'
-    const old = project.data, empty = !(old.tracks as Json[]).length && !(old.patterns as Json[] | undefined)?.length
-    const { project: found, remarks } = await this.sound.importMidi(project.id, empty ? undefined : old, plain, midi, seconds, ownTempo)
-    const ops: Op[] = []
-    if (empty) for (const key of ['tempo', 'signatures']) ops.push({ op: 'set', at: key, value: found[key] })
-    if (Number(found.length_seconds) > Number(old.length_seconds)) ops.push({ op: 'set', at: 'length_seconds', value: found.length_seconds })
-    const fresh = (list: string) => (found[list] as Obj[]).slice(((old[list] as Json[] | undefined) ?? []).length)
-    for (const p of fresh('patterns')) ops.push({ op: 'add', to: 'patterns', item: p })
-    for (const t of fresh('tracks')) ops.push({ op: 'add', to: 'tracks', item: empty ? t : { ...t, name } })
+    const { ops, remarks } = await this.sound.importMidi(project.id, project.data, plain, midi, { seconds, ownTempo })
     return { edit: await project.edit(by, `Import ${name}`, ops), remarks }
   }
 

@@ -88,11 +88,11 @@ export async function createApp({ url, password, store, sound, readme, page }: S
     if (req.method !== 'PUT') return send(405, { error: 'use GET or PUT' })
     if (!uploads[folder].test(name)) throw new Mistake(folder === 'film' ? 'the film must be an MP4, MOV or WebM file' : 'the engine only reads WAV files')
     if (found?.whole) throw new Mistake(`there is already a file called "${name}"`)
-    const parted = q.has('size'), from = parted ? Number(q.get('from') ?? 0) : 0, length = Number(req.headers.get('content-length') ?? Infinity), size = parted ? Number(q.get('size')) : undefined
+    const parted = q.has('size'), from = parted ? Number(q.get('from') ?? 0) : 0, length = req.headers.has('content-length') ? Number(req.headers.get('content-length')) : undefined, size = parted ? Number(q.get('size')) : undefined
     if (!Number.isSafeInteger(from) || from < 0 || (size !== undefined && (!Number.isSafeInteger(size) || size <= 0))) throw new Mistake('"from" and "size" are numbers of bytes')
-    if ((size ?? length) > 2e9) return send(413, { error: 'the file is too large' })
-    if (from > (found?.size ?? 0)) return send(409, { error: 'the part before this one has not arrived', size: found?.size ?? 0 })
-    const now = await store.write(project.id, path, req.body ?? new Blob([]).stream(), from, size)
+    if ((size ?? length ?? Infinity) > 2e9) return send(413, { error: 'the file is too large' })
+    if (from && from !== (found?.size ?? 0)) return send(409, { error: 'this part does not follow what has arrived', size: found?.size ?? 0 })
+    const now = await store.write(project.id, path, req.body ?? new Blob([]).stream(), { from, length, size })
     return send(now.whole ? 201 : 202, { file: path, ...now })
   }
 

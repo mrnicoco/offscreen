@@ -15,7 +15,8 @@ export interface Store {
 
   // Files of a project, such as "recordings/rain.wav". A file exists once all of it has arrived.
   arrived(id: string, name: string): Promise<{ size: number; whole: boolean } | undefined>
-  write(id: string, name: string, body: Bytes, from: number, size: number | undefined): Promise<{ size: number; whole: boolean }>
+  // Adds `length` bytes from the place `from` on. Without a `size` this is the whole file. Parts have equal sizes, from 5 to 90 MB, except the last.
+  write(id: string, name: string, body: Bytes, part: { from: number; length?: number; size?: number }): Promise<{ size: number; whole: boolean }>
   // `range` picks the part once the size is known, or refuses with undefined.
   read(id: string, name: string, range: (size: number) => { from: number; to: number } | undefined): Promise<Part | 'nothing' | 'outside'>
 
@@ -28,7 +29,7 @@ export type RenderOptions = { from?: number; to?: number; stems?: boolean }
 export interface Sound {
   check(id: string, project: Obj): Promise<void>               // throws a Mistake that explains what is wrong
   catalogue(): Promise<Obj>
-  importMidi(id: string, project: Obj | undefined, name: string, midi: Uint8Array, seconds: number, ownTempo: boolean): Promise<{ project: Obj; remarks: string }>
+  importMidi(id: string, project: Obj, name: string, midi: Uint8Array, options: { seconds: number; ownTempo: boolean; track?: string }): Promise<{ ops: Op[]; remarks: string }>
   exportMidi(id: string, project: Obj): Promise<Uint8Array>
   render(id: string, project: Obj, name: string, options: RenderOptions): Promise<{ stems: string[]; measured: Measure }>  // into "renders/<name>.wav"
   close(): void
