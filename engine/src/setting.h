@@ -34,6 +34,7 @@ struct Spec {
   float initial, low, high;
   const char* unit;
   bool toGain = false;  // written in dB, used as a multiplier
+  bool round = false;   // an angle: a curve or a modulator may turn it past its ends, any number of times
 };
 
 class Setting;
@@ -68,7 +69,10 @@ class Setting {
     base_ = glide_ = value;
     from_ = to_ = convert(std::clamp(value, s.low, s.high));
   }
-  void set(float value) { base_ = value, settled_ = false; }
+  void set(float value) {
+    if (spec_.round) glide_ += 360 * std::round((value - glide_) / 360);  // the short way around
+    base_ = value, settled_ = false;
+  }
   void restart() {
     glide_ = base_, next_ = 1, fresh_ = true, settled_ = false;
     for (auto& m : modulators) restartAll(*m), m->restart();
@@ -87,7 +91,7 @@ class Setting {
     float x = glide_;
     if (!curve.empty()) x += curveAt(t);
     for (auto& m : modulators) if (!m->bypassed) x += m->tick(t);
-    x = convert(std::clamp(x, spec_.low, spec_.high));
+    x = convert(spec_.round ? x : std::clamp(x, spec_.low, spec_.high));
     from_ = fresh_ ? x : to_;
     to_ = x;
     fresh_ = false;

@@ -176,7 +176,19 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
   assert.deepEqual([about.track, about.seconds, about.analysis.cents_from_written === null], ['bass', 3, false])
   assert.equal((bass.content[1] as { mimeType?: string }).mimeType, 'image/png')
   assert.match((await call('render', { project: 'beat', track: 'nobody' })).text, /no track, group, bus or layer that plays at "nobody"/)
+  assert.match((await call('read_format', {})).text, /azimuth_deg/)
+  assert.match((await call('render', { project: 'beat', headphones: true, stems: true })).text, /choose either "stems" or "headphones"/)
   assert.equal(JSON.stringify((await server.projects.get('beat')).data), before)
+  assert.match((await call('edit_project', { project: 'beat', label: 'Bass on the left', operations: [{ op: 'set', at: 'bass/azimuth_deg', value: 90 }] })).text, /Bass on the left/)
+  assert.match((await call('read_project', { project: 'beat' })).text, /azimuth_deg 90/)
+  const sides = async (headphones: boolean) => {
+    const { listen } = JSON.parse((await call('render', { project: 'beat', track: 'bass', from: 2, to: 5, headphones })).text), sum = [0, 0]
+    const wav = await readFile(join(folder, 'served', decodeURIComponent(new URL(listen).pathname.replace('/files/', ''))))
+    for (let i = 44; i + 6 <= wav.length; i += 6) for (const side of [0, 1]) sum[side]! += wav.readIntLE(i + 3 * side, 3) ** 2
+    return 10 * Math.log10(sum[0]! / sum[1]!)
+  }
+  assert.ok(Math.abs(await sides(false)) < 0.1 && (await sides(true)) > 2)
+  assert.match((await call('undo_edit', { project: 'beat', edit: 3 })).text, /undoes 3/)
   assert.match((await call('list_plugins', {})).text, /not connected/)
   const midi = (await call('export_midi', { project: 'beat' })).content[1].resource!.blob
   await call('create_project', { id: 'copy', name: 'Copy', length_seconds: 4 })

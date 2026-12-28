@@ -152,6 +152,8 @@ test('Claude hears one track, and sees its spectrum', async () => {
   const chord = JSON.parse((await call('render', { project: 'brass', track: 'brass', from: 20.5, analysis: true })).content[0].text)
   assert.deepEqual([chord.analysis.fundamental_hz, chord.analysis.harmonics_db], [null, null])
   assert.equal((await ask(new URL(heard.listen).pathname, { headers: { range: 'bytes=0-43' } })).status, 206)
+  const around = JSON.parse((await call('render', { project: 'brass', track: 'brass/tuba', from: 20.5, headphones: true })).content[0].text)
+  assert.ok(around.headphones && around.loudness_lufs > -60)
   assert.match((await call('render', { project: 'brass', track: 'horns' })).content[0].text, /no track, group, bus or layer that plays at "horns"/)
   assert.match((await call('render', { project: 'brass', stems: true })).content[0].text, /one "track" at a time/)
   assert.deepEqual(await json('/api/projects/brass'), before)

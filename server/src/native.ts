@@ -57,6 +57,7 @@ export class Native implements Sound {
       if (options.from !== undefined) args.push('--from', String(options.from))
       if (options.to !== undefined) args.push('--to', String(options.to))
       if (options.track) args.push('--track', options.track)
+      if (options.headphones) args.push('--headphones')
       if (options.stems) args.push('--stems', join(folder, name))
       await command(this.program, args)
       const from = Math.round((options.from ?? 0) * 3000) / 3000, samples = Math.round(((options.to ?? Number(project.length_seconds)) - from) * 48000)

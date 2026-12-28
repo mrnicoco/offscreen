@@ -6,7 +6,7 @@ import { Engine, EngineMistake } from '../wasm/engine.ts'
 
 export type Order =
   | { do: 'start'; files: string; speaker?: MessagePort }  // the address of the project's files
-  | { do: 'load'; project: Obj }
+  | { do: 'load'; project: Obj; headphones: boolean }
   | { do: 'piece'; layer: string; from?: number; frames?: number; sound?: Float32Array }
   | { do: 'baked' }                                        // a plugin layer has a new recording
   | { do: 'play'; on: boolean; seconds: number; jump: number }
@@ -20,7 +20,7 @@ const rate = 48000, pieceFrames = 2400, ahead = 0.4 * rate  // an edit is heard 
 const folder = 'project'
 
 let engine: Engine | undefined, files = '', speaker: MessagePort | undefined
-let wanted: Obj | undefined, loaded: Obj | undefined, following = false, anew = false
+let wanted: Obj | undefined, loaded: Obj | undefined, following = false, anew = false, headphones = false
 let playing = false, jump = 0, position = 0, waiting = 0, loop = { from: 0, to: 0 }
 const given = new Set<string>(), absent = new Set<string>()
 const jobs: Extract<Order, { ref: number }>[] = []
@@ -79,7 +79,7 @@ function change(next: Obj) {
     try { for (const s of sets) engine!.ask({ do: 'set', ...s }); loaded = next; return } catch { /* a number that is not a setting, such as a start */ }
   }
   const first = !loaded
-  engine!.ask({ do: 'load', project: next, folder, ...(first ? { seconds: position } : {}) })
+  engine!.ask({ do: 'load', project: next, folder, listen: headphones ? 'headphones' : 'stereo', ...(first ? { seconds: position } : {}) })
   loaded = next; anew = false
   if (first && loop.to) engine!.ask({ do: 'loop', ...loop })
   fill()
@@ -122,7 +122,7 @@ onmessage = async ({ data }: MessageEvent<Order>) => {
         if (speaker) speaker.onmessage = ({ data: done }: MessageEvent<{ jump: number; frames: number }>) => { if (done.jump === jump) { waiting -= done.frames; fill() } }
         engine = await Engine.start()
         return follow()
-      case 'load': wanted = data.project; return follow()
+      case 'load': anew ||= data.headphones !== headphones; headphones = data.headphones; wanted = data.project; return follow()
       case 'piece': {
         const { sound, ...command } = data
         engine?.ask({ ...command, folder }, sound && new Uint8Array(sound.buffer, sound.byteOffset, sound.byteLength))

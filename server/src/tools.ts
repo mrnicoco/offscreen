@@ -27,7 +27,7 @@ function outline(project: Obj): string {
       const s = o.source, count = (k: string, what: string) => (Array.isArray(s[k]) ? `, ${(s[k] as Json[]).length} ${what}` : '')
       facts.push(`${s.type}${s.type === 'file' ? ` ${s.file}` : ''}${count('notes', 'notes')}${count('placements', 'placements')}`)
     }
-    for (const k of ['start', 'level_db', 'pan', 'key']) if (o[k] !== undefined) facts.push(`${k} ${n(o[k])}`)
+    for (const k of ['start', 'level_db', 'pan', 'azimuth_deg', 'elevation_deg', 'distance_m', 'width_deg', 'key']) if (o[k] !== undefined) facts.push(`${k} ${n(o[k])}`)
     for (const k of ['clips', 'inserts', 'sends']) if (Array.isArray(o[k]) && o[k].length) facts.push(`${k}: ${o[k].map(idOf).join(', ')}`)
     for (const k of ['mute', 'solo']) if (o[k]) facts.push(k)
     lines.push(`${'  '.repeat(depth)}${address}: ${facts.join('; ') || 'empty'}`)
@@ -72,7 +72,7 @@ export function studio(projects: Projects, plugins: () => Plugins | undefined, b
   tool('read_format', 'Read the project format', 'Explains how a project is written: layers, settings, curves, modulators, patterns, drums and MIDI.', z.object({}), 'read', async () => format)
 
   tool('read_catalogue', 'Read the catalogue', 'Lists the sources, effects and modulators with their settings, ranges and units, and a starter drum kit.', z.object({
-    section: z.enum(['layer', 'send', 'sources', 'oscillator', 'effects', 'equaliser_band', 'modulators', 'drum_kit']).optional(),
+    section: z.enum(['layer', 'place', 'send', 'sources', 'oscillator', 'effects', 'equaliser_band', 'modulators', 'drum_kit']).optional(),
   }), 'read', async a => {
     const all = await projects.sound.catalogue()
     return JSON.stringify(a.section ? all[a.section] : { ...all, drum_kit: 'Ask for this section to see it.' })
@@ -159,6 +159,7 @@ Each voice is a line of notes that follow each other from beat 0: "A3:1@.55 D4:2
   })
 
   tool('render', 'Render, measure and analyse', `Calculates a WAV file of the film or of a part, and measures its loudness, peak and silences. The person can open the link to listen.
+With "headphones", every track is heard from its place around the head ("azimuth_deg", "elevation_deg", "distance_m" and "width_deg"), for a person who wears headphones. Without it the file is the stereo mix, where these four settings change nothing.
 With "track", only that track, group, bus or layer is heard: after its own effects, level and pan, and before the groups around it, the sends to other buses and the master with its limiter. Mutes and solos of the project don't matter then, and nothing in the project changes. To hear a track with its reverb, render the bus too.
 "analysis" adds numbers about one note, chosen among those that sound alone ("analysed" tells when it plays): the fundamental and its nearest note (C4 is MIDI note 60), the note that the project writes there, up to 16 harmonics in dB against the fundamental, which can be weaker than they are, and the attack from 10 to 90 % of the highest level. For a chord or a mix they are null. "brightness_hz", the centre of the power spectrum, is about everything rendered. To judge an instrument, render one track around a single long note.
 "spectrogram" adds a picture of the spectrum over time, from 20 Hz to 20 kHz, always from -100 to 0 dB, so that two pictures can be compared.
@@ -166,10 +167,11 @@ With "track", only that track, group, bus or layer is heard: after its own effec
     project: id, track: z.string().min(1).optional().describe('The address of one track, group, bus or layer, such as "horns" or "percussion/taiko-low". Without it, the whole mix'),
     from: z.number().min(0).optional().describe('Seconds'), to: z.number().positive().optional(),
     analysis: z.boolean().default(false).describe('Also give pitch, harmonics, brightness and attack'), spectrogram: z.boolean().default(false).describe('Also give a picture of the spectrum'),
+    headphones: z.boolean().default(false).describe('Put every track at its place around the head. Not with stems'),
     stems: z.boolean().default(false).describe('Also write each track, group and bus. Not on Cloudflare: render one "track" at a time there'),
   }), 'change', async ({ project: name, ...a }) => {
     const project = await projects.get(name), { file, stems, measured: m, waiting, heard } = await projects.render(project, a)
-    const words = JSON.stringify({ listen: url + file, stems: stems.map(s => url + s), ...(a.track ? { track: a.track } : {}), starts_at: a.from ?? 0,
+    const words = JSON.stringify({ listen: url + file, stems: stems.map(s => url + s), ...(a.track ? { track: a.track } : {}), ...(a.headphones ? { headphones: true } : {}), starts_at: a.from ?? 0,
       seconds: m.seconds, loudness_lufs: m.loudness, peak_db: m.peak, loudest_3_seconds: m.loudest, silences: m.silences, ...(waiting.length ? { waiting_plugins: waiting } : {}), ...(heard?.analysis ? { analysis: heard.analysis } : {}) })
     return { content: [{ type: 'text', text: words }, ...(heard?.spectrogram ? [picture(heard.spectrogram, 'image/png')] : [])] }
   })

@@ -124,7 +124,7 @@ An export writes the notes that are not muted, with the repeats written out. MID
 | | |
 | --- | --- |
 | `wasm/engine.ts` | The commands of `src/live.h` as one object, for a page, a worker, Node or Cloudflare |
-| `browser/player.ts` | Plays a project in a page: play, seek, loop, hear a part alone, turn knobs, strike single keys, draw waveforms, meters. The engine runs in the background, so the page stays smooth |
+| `browser/player.ts` | Plays a project in a page: play, seek, loop, hear a part alone, hear the places on headphones, turn knobs, strike single keys, draw waveforms, meters. The engine runs in the background, so the page stays smooth |
 
 ```sh
 cd engine/wasm && OFFSCREEN_ENGINE=../../build/offscreen node --test     # compares it with the program
@@ -134,6 +134,23 @@ cd engine/browser && node --test                                         # compa
 ## Order inside a layer
 
 Source and children, then inserts from top to bottom, then level and pan, then the sends and the parent. A send with `before_fader` leaves before the level. Paths with different delays are lined up automatically, and so are side chains and `follow`. Tracks that listen to each other in a circle are refused.
+
+### Around the head, on headphones
+
+A track, a group and a bus also have a place, which is heard in a render for headphones (`render --headphones`, or `"headphones": true` for Claude). The stereo mix leaves it out, so one project gives both.
+
+| | |
+| --- | --- |
+| `azimuth_deg` | -180 to 180. 0 is in front, 90 on the left, -90 on the right and 180 behind |
+| `elevation_deg` | -90 to 90. 0 is at the height of the ears, 90 above |
+| `distance_m` | 0.5 to 50. At 2, where the loudspeakers would stand, a sound is as loud as in the mix, and twice as far is 6 dB softer. It doesn't change the reverb: send more to a bus for that |
+| `width_deg` | 0 to 360, the angle between the left and the right of the sound. 0 is one point |
+
+They are settings like any other, so curves, LFOs, `follow` and signals of the film move them. A curve that goes from 0 to 720 turns twice. Without a place, a track comes from 0° with a width of 60, which is the stereo mix on two loudspeakers. To surround someone with a hall, give its bus a width of 220 or so.
+
+- **Groups** turn their tracks with them: the angles of a group are added to those of its tracks, and its distance counts as a multiple of 2 m. If no track inside has a place, the group is one sound with a width of its own. This is also so if the group has effects or receives sends, because its tracks are mixed by then, and their places don't count.
+- **Layers inside a track** have no place. Make them tracks of a group for that.
+- **The master** comes after: its effects and its limiter work on what the two ears hear. A widening effect there spoils the places.
 
 ## What it guarantees
 
@@ -147,4 +164,4 @@ An LFO whose own speed moves can't jump, and neither can a note whose pitch it b
 
 ## Not there yet
 
-Reading formats other than WAV and surround sound. Drum tracks ignore controls.
+Reading formats other than WAV, and files for surround loudspeakers or Dolby Atmos. Drum tracks ignore controls.

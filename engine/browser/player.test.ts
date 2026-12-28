@@ -108,6 +108,26 @@ test('loops, knobs, solo and mistakes', async () => {
   assert.deepEqual(await run(w => w.log.splice(0)), ['rests', 'ended'])
 })
 
+test('headphones can be put on while it plays', async () => {
+  const placed = { offscreen: 1, length_seconds: 8, tracks: [{ id: 'tone', source: { type: 'tone', hz: 2000 }, level_db: -12, azimuth_deg: 90, width_deg: 0 }] }
+  const loud = async () => {  // the recorder keeps the left ear
+    await run(w => { w.record.length = 0 }); await wait(300)
+    return Math.max(...(await recorded()).map(Math.abs))
+  }
+  await run((w, p) => { w.player.load(p); w.player.seek(0); w.player.play() }, placed)
+  await wait(500)
+  const stereo = await loud()
+  await run(w => w.player.headphones(true))
+  await wait(800)
+  const near = await loud()
+  await run((w, p) => w.player.load({ ...p, tracks: [{ ...p.tracks[0], azimuth_deg: -90 }] }), placed)
+  await wait(800)
+  const far = await loud()
+  assert.ok(near > 2 * far && Math.abs(near - stereo) > 0.01, `${stereo}, ${near}, ${far}`)
+  await run((w, p) => { w.player.headphones(false); w.player.pause(); w.player.load(p) }, project)
+  assert.deepEqual(await run(w => w.log.splice(0)), ['plays', 'rests'])
+})
+
 test('single keys and waveforms', async () => {
   const wave = await run(w => w.player.waveform('bass'))
   assert.equal(wave.rate, 100)

@@ -30,6 +30,7 @@ For the work itself, also use `offscreen-compose` (music), `offscreen-sound-effe
 - Send one render at a time. Several at once can fail on Cloudflare.
 - Ask for a spectrogram of 19 seconds or less. Longer ones can fail there.
 - `track` is heard without the sends and without the master. To judge the reverb, render its bus.
+- `headphones` puts every track at its place around the head. Without it you get the stereo mix, where places change nothing.
 - `waiting_plugins` in an answer means that the studio PC has not sent that sound yet. It is not silence. Wait a minute and render again.
 - If a render fails with "Something went wrong in the server", try once more with a shorter part. Then tell the person.
 

@@ -48,6 +48,14 @@ A `follow` that makes room, on the level of the bass: `{ "id": "duck", "type": "
 3. Ask where the sound goes if a target matters. Without one, don't push the loudness: around -20 to -16 LUFS leaves music for film its dynamics. The peak that Offscreen gives is that of the samples, not the true peak, so keep the ceiling at -1 dB or lower.
 4. If old and new differ by more than 1 LUFS, say so, because the louder one seems better.
 
+## 5. For headphones, if the person wants it
+
+- Finish the stereo mix first. Then set `azimuth_deg`, `elevation_deg`, `distance_m` and `width_deg` on tracks, groups and buses. They change nothing in stereo.
+- Keep dialogue, bass and the main beat in front. Place what surrounds the scene, and move only what moves in the picture.
+- Left is positive: 90 is on the left, -90 on the right, 180 behind. `read_format` explains groups.
+- Give a reverb bus a width of about 220, so that the room is around the person.
+- Render with `headphones`, and compare its loudness and peak with the stereo mix. Whether a sound seems to be behind or above differs from person to person, so ask them to listen with headphones.
+
 ## Report
 
 Give both links, then a short table: the problem, the number before, the number after. Then name what only an ear can judge, such as whether the brass is too aggressive, and any weakness that mixing can't solve, such as a theme that repeats without change.

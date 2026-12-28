@@ -92,7 +92,7 @@ export async function createApp({ url, password, store, sound, plugins, readme, 
       }
       if (verb === 'POST render') {
         const j = JSON.parse(String(await body(req, 1e4)) || '{}') as RenderOptions, second = (x: unknown) => (x === undefined ? undefined : Number(x))
-        return send(200, await projects.render(project, { from: second(j.from), to: second(j.to), stems: j.stems === true }))
+        return send(200, await projects.render(project, { from: second(j.from), to: second(j.to), stems: j.stems === true, headphones: j.headphones === true }))
       }
       if (parts.length === 5 && uploads[parts[3]]) return upload(req, q, project, parts[3], parts[4])
     }

@@ -29,7 +29,7 @@ Json standardOscillators() { return Json::array({ Json { { "id", "main" }, { "wa
 
 class Builder {
  public:
-  Builder(Engine& e, const Json& project, std::string folder, const std::string& alone) : engine_(e), sequencer_(checked(project)), tempo_(project.value("tempo", Json())), folder_(std::move(folder)) {
+  Builder(Engine& e, const Json& project, std::string folder, const std::string& alone, bool headphones) : engine_(e), sequencer_(checked(project)), tempo_(project.value("tempo", Json())), folder_(std::move(folder)) {
     engine_.length_ = project.value("length_seconds", 0.0);
     if (engine_.length_ <= 0) throw Error("project: \"length_seconds\" must be above 0");
 
@@ -55,8 +55,10 @@ class Builder {
     pool_.push_back(std::move(master));
     if (!project.contains("tracks") || !project["tracks"].is_array()) throw Error("project: \"tracks\" is missing");
     children(project["tracks"], "", *m, 0);
-    connect(!alone.empty());
+    connect();
     if (!alone.empty()) listenTo(alone);
+    if (headphones) placeAround(*engine_.master_);
+    if (alone.empty()) onlySoloed();
     order();
   }
 
@@ -398,12 +400,22 @@ class Builder {
     node.muted = j.value("mute", false), node.name = j.value("name", j.value("id", ""));
     notes_ = nullptr, owner_ = &node;
     if (j.value("solo", false)) solo_.push_back(&node);
+    auto kind = j.value("kind", "layer");
+    bool outer = &parent == engine_.master_ || groups_.count(&parent);
+    if (outer && kind == "group" && !j.contains("source") && !j.contains("clips")) groups_[&node] = &j;
     if (j.contains("source") && !j.contains("clips")) node.source = source(j["source"], path + "/source", start);
     if (hits_) {
       for (auto& h : *hits_) node.hits.push_back(double(h.start) * kTickSeconds);
       notes_ = &node.hits;
     }
-    fill(j, path, node, { "id", "name", "kind", "start", "mute", "solo", "source", "children", "clips", "inserts", "sends", "colour", "key", "choke", "gated" });
+    auto others = std::exchange(links_, {});
+    node.place.visit([&](const char* name, Setting& s, Spec spec) {
+      if (j.contains(name) && !outer) throw Error(path + ": only a track, a group or a bus has a place, so \"" + name + "\" does not work on a layer inside a track");
+      if (outer) load(j.contains(name) ? j[name] : Json(), path + "/" + name, s, spec);
+    });
+    placeLinks_.insert(placeLinks_.end(), links_.begin(), links_.end());
+    links_ = std::move(others);
+    fill(j, path, node, { "id", "name", "kind", "start", "mute", "solo", "source", "children", "clips", "inserts", "sends", "colour", "key", "choke", "gated", "azimuth_deg", "elevation_deg", "distance_m", "width_deg" });
     choose<int>(path, j.value("kind", "layer"), { { "layer", 0 }, { "track", 0 }, { "group", 0 }, { "bus", 0 } });
     inserts(j, node);
     notes_ = nullptr;
@@ -471,16 +483,25 @@ class Builder {
     return *it->second;
   }
 
-  void connect(bool alone) {
+  void link() {
     for (auto& [at, name, listener, owner] : links_) {
       auto& to = named(at, name);
       listener->track = &to.loud, listener->start = owner->start;
       owner->listeners.push_back(listener);
       owner->listensTo.push_back(&to);
     }
+    links_.clear();
+  }
+
+  void connect() {
+    link();
+    for (auto& l : placeLinks_) named(l.at, l.name);  // they are only heard with headphones, but always explained
     for (auto& [at, name, send] : targets_) send->to = &named(at, name);
     for (auto& s : engine_.sends_) s->to->inputs.push_back(s.get());
-    if (solo_.empty() || alone) return;
+  }
+
+  void onlySoloed() {
+    if (solo_.empty()) return;
     std::set<Node*> heard, passed;
     std::function<void(Node*)> up = [&](Node* n) {                            // where a soloed track goes
       heard.insert(n);
@@ -519,6 +540,78 @@ class Builder {
       out->inputs.push_back(s.get());
       engine_.sends_.push_back(std::move(s));
     }
+  }
+
+  // ---- Headphones
+
+  // A group whose tracks have places of their own. Its effects would mix them, so a group with effects stays one sound, and
+  // so does one that other tracks are sent to.
+  bool opens(const Node* n) const {
+    auto it = groups_.find(n);
+    if (it == groups_.end() || !n->inserts.empty()) return false;
+    std::function<bool(const Json&)> inside = [&](const Json& group) {
+      for (auto& c : group.value("children", Json::array()))
+        if (c.contains("azimuth_deg") || c.contains("elevation_deg") || c.contains("distance_m") || c.contains("width_deg") || (c.value("kind", "") == "group" && inside(c))) return true;
+      return false;
+    };
+    return inside(*it->second) && std::all_of(n->inputs.begin(), n->inputs.end(), [](auto* s) { return s->route; });
+  }
+
+  // Every sound that goes into `sink` comes from its place. The tracks of a group that opens go there one by one, each through
+  // a copy of the level and pan of the group. The group itself stays for its sends, its meter and those who listen to it.
+  void placeAround(Node& sink) {
+    std::map<const Node*, Node*> parents;
+    for (auto& s : engine_.sends_) if (s->route && s->to != &sink) parents[s->from] = s->to;
+    auto old = std::exchange(sink.inputs, {});
+    std::set<Node*> placed;
+    std::function<void(Node*, Node*, std::vector<Node*>, std::vector<Node*>)> put = [&](Node* n, Node* whose, std::vector<Node*> around, std::vector<Node*> through) {
+      if (n == whose && opens(n)) {
+        around.insert(around.begin(), n), through.push_back(n);
+        for (auto* s : std::vector<Send*>(n->inputs)) put(s->from, s->from, around, through);
+        return;
+      }
+      while (!through.empty()) {
+        auto* group = through.back();
+        auto& j = *groups_[group];
+        Node& copy = add(group->path, sink, double(group->start) * kTickSeconds);
+        engine_.sends_.pop_back();
+        copy.name = group->name, copy.muted = group->muted, owner_ = &copy;
+        fill({ { "level_db", j.value("level_db", Json()) }, { "pan", j.value("pan", Json()) } }, group->path, copy, {});
+        route(*n, copy), n = &copy;
+        through.pop_back();
+      }
+      auto& s = route(*n, sink);
+      around.insert(around.begin(), whose);
+      for (auto* a : around) s.around.push_back(&a->place), placed.insert(a);
+    };
+    for (auto* s : old) {
+      if (!s->route) { sink.inputs.push_back(s); continue; }
+      std::vector<Node*> chain { s->from };  // from the outermost group, which matters if one track is heard alone
+      while (parents.count(chain[0]) && parents[chain[0]] != engine_.master_ && parents[chain[0]]->path != "master") chain.insert(chain.begin(), parents[chain[0]]);
+      std::vector<Node*> around;
+      size_t k = 0;
+      while (k + 1 < chain.size() && opens(chain[k])) around.insert(around.begin(), chain[k++]);
+      put(s->from, chain[k], around, {});
+    }
+    link();
+    sink.headphones = std::make_unique<Headphones>(sink.inputs.size());
+    for (auto& l : placeLinks_) {
+      if (!placed.count(l.owner)) continue;
+      auto& to = named(l.at, l.name);
+      l.listener->track = &to.loud, l.listener->start = l.owner->start;
+      sink.listeners.push_back(l.listener), sink.listensTo.push_back(&to);
+    }
+    sink.placed.assign(placed.begin(), placed.end());
+    std::sort(sink.placed.begin(), sink.placed.end(), [](auto* a, auto* b) { return a->order < b->order; });
+  }
+
+  Send& route(Node& from, Node& to) {
+    auto owned = std::make_unique<Send>();
+    Send& s = *owned;
+    s.from = &from, s.to = &to, s.route = true;
+    to.inputs.push_back(&s);
+    engine_.sends_.push_back(std::move(owned));
+    return s;
   }
 
   void order() {  // a node is calculated after everything that feeds it
@@ -564,17 +657,18 @@ class Builder {
   std::vector<std::unique_ptr<Effect>> spare_;
   std::map<std::string, Node*> names_;
   std::set<std::string> repeated_;
-  std::vector<Link> links_;
+  std::vector<Link> links_, placeLinks_;  // the second are of the places, which the master moves
   std::vector<Target> targets_;
   std::vector<Node*> solo_;
   const std::vector<double>* notes_ = nullptr;
   const std::vector<Hit>* hits_ = nullptr;  // when a drum pad is being read
   const int64_t* hit_ = nullptr;            // the moment of the hit that is being heard
+  std::map<const Node*, const Json*> groups_;  // of tracks, not of layers
   Node* owner_ = nullptr;  // the layer whose settings are being read
 };
 
-void build(Engine& engine, const Json& project, const std::string& folder, const std::string& alone) {
-  try { Builder(engine, project, folder, alone); }
+void build(Engine& engine, const Json& project, const std::string& folder, const std::string& alone, bool headphones) {
+  try { Builder(engine, project, folder, alone, headphones); }
   catch (const nlohmann::json::exception& e) { throw Error(std::string("the project file has a value of the wrong kind: ") + e.what()); }
 }
 
@@ -586,7 +680,7 @@ Json Engine::catalogue() {
   };
   Json out;
   Tone tone; Noise noise; Synth synth; Oscillator oscillator; Player player; Lfo lfo; EnvelopeModulator envelope; Follower follower; SignalModulator signal; Node node; Send send; Equaliser::Band band;
-  out["layer"] = list(node), out["send"] = list(send);
+  out["layer"] = list(node), out["place"] = list(node.place), out["send"] = list(send);
   out["sources"] = { { "tone", list(tone) }, { "noise", list(noise) }, { "synth", list(synth) }, { "file", list(player) }, { "drums", Json::object() }, { "plugin", Json::object() } };
   out["oscillator"] = list(oscillator);
   for (auto& [name, create] : kEffects) out["effects"][name] = list(*create());

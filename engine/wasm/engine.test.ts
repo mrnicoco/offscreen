@@ -22,9 +22,9 @@ function native(commands: object[]) {
 }
 
 test('a web page hears the same as the program', async () => {
-  for (const name of ['orbit-ring', 'patterns']) {
+  for (const [name, listen] of [['orbit-ring', 'stereo'], ['patterns', 'stereo'], ['patterns', 'headphones']] as const) {
     const engine = await Engine.start()
-    const commands = [{ do: 'load', project: example(name) }, { do: 'render', frames: 240000 }, { do: 'loop', from: 6, to: 7 }, { do: 'seek', seconds: 6.5 }, { do: 'render', frames: 96000 }]
+    const commands = [{ do: 'load', project: example(name), listen }, { do: 'render', frames: 240000 }, { do: 'loop', from: 6, to: 7 }, { do: 'seek', seconds: 6.5 }, { do: 'render', frames: 96000 }]
     const began = performance.now(), mine = commands.map(c => engine.sound(c)), took = performance.now() - began
     const theirs = native(commands)
     for (const i of [1, 4]) {
@@ -33,7 +33,7 @@ test('a web page hears the same as the program', async () => {
       assert.equal(mine[i].sound.length, theirs[i].sound.length)
       assert.ok(worst < 0.001, `${name}: ${worst}`)
     }
-    console.log(`${name}: ${(7000 / took).toFixed(1)} times faster than real time`)
+    console.log(`${name}, ${listen}: ${(7000 / took).toFixed(1)} times faster than real time`)
   }
 })
 

@@ -167,8 +167,9 @@ export class Projects {
   // `waiting` are the plugin layers that are silent or play an older sound, because the other computer has not sent the new one.
   async render(project: Project, { analysis = false, spectrogram = false, ...options }: Omit<RenderOptions, 'listen'> & Partial<Listening>) {
     if (options.track && options.stems) throw new Mistake('choose either one "track" or all "stems"')
+    if (options.headphones && options.stems) throw new Mistake('"stems" are the tracks before they get their place, so choose either "stems" or "headphones"')
     const data = project.data, from = options.from ?? 0, time = (x: number) => String(Math.round(x * 100) / 100)
-    const title = `${data.name ?? project.id} - ${options.track ?? 'whole mix'} - ${time(from)} to ${time(options.to ?? Number(data.length_seconds))} s`
+    const title = `${data.name ?? project.id} - ${options.track ?? 'whole mix'} ${options.headphones ? '- headphones ' : ''}- ${time(from)} to ${time(options.to ?? Number(data.length_seconds))} s`
     const name = `${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}-${randomUUID().slice(0, 4)}`
     const waiting = (await this.sound.check(project.id, data)).filter(b => b.state !== 'ready').map(({ path, state }) => ({ path, state }))
     const { stems, measured, heard } = await this.sound.render(project.id, data, name, { ...options, ...(analysis || spectrogram ? { listen: { analysis, spectrogram, title } } : {}) })
