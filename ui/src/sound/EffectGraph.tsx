@@ -73,6 +73,12 @@ function paint(c: CanvasRenderingContext2D, found: Found, width: number, height:
     line(x => toY(out((x / width - 1) * span.level)))
     if (type === 'compressor') put({ at: found.at, x: clamp(toX(threshold), 6, width - 6), y: clamp(toY(out(threshold)), 6, height - 6), across: 'threshold_db', up: 'ratio' }, moved('threshold_db') || moved('ratio'))
     else put({ at: found.at, x: width - 8, y: clamp(toY(v('ceiling_db')), 6, height - 6), across: '', up: 'ceiling_db' }, moved('ceiling_db'))
+    const held = Math.abs(studio.reduction(found.at))  // how much it holds back now, from the right
+    if (held >= 0.1) {
+      const wide = Math.min(1, held / 24) * width
+      c.fillStyle = k.sound; c.fillRect(width - wide, 0, wide, 5)
+      c.font = `11px ${k.font}`; c.fillStyle = k.soft; c.fillText(`−${held.toFixed(1)} dB`, 6, 16)
+    }
   } else if (type === 'saturator') {
     rule(width / 2, 0, width / 2, height); rule(0, height / 2, width, height / 2)
     const drive = v('drive_db'), output = v('output_db'), top = Math.max(1, 10 ** (output / 20)) * 1.08

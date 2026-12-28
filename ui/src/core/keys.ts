@@ -8,9 +8,10 @@ export type Shortcuts = Record<string, Shortcut>
 const mac = typeof navigator !== 'undefined' && /Mac|iP/.test(navigator.platform)
 const scopes = new Map<Element | null, Shortcuts[]>()
 const held = new Map<string, () => void>()
-let pointed: Element | null = null
+let pointed: Element | null = null, x = 0, y = 0
 
-export const pointedElement = () => pointed
+// The element under the mouse. A click can remove it, and then the one behind it counts.
+export const pointedElement = () => (pointed?.isConnected === false ? (pointed = document.elementFromPoint(x, y)) : pointed)
 
 export function nameOfKey(e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): string {
   // With Alt, a Mac types another character, so the place of the key counts.
@@ -37,7 +38,7 @@ export function addShortcuts(scope: Element | null, shortcuts: Shortcuts): () =>
 // What the keys do where the mouse is, the nearest panel first.
 export function shortcutsHere(): Shortcuts[] {
   const out: Shortcuts[] = []
-  for (let e = pointed; e; e = e.parentElement) out.push(...(scopes.get(e) ?? []).toReversed())
+  for (let e = pointedElement(); e; e = e.parentElement) out.push(...(scopes.get(e) ?? []).toReversed())
   return [...out, ...(scopes.get(null) ?? []).toReversed()]
 }
 
@@ -46,8 +47,9 @@ const isTyping = (target: EventTarget | null) =>
 
 export function startKeys(): () => void {
   const stop = new AbortController(), { signal } = stop
-  addEventListener('pointermove', e => { pointed = e.target instanceof Element ? e.target : null }, { signal, capture: true, passive: true })
-  addEventListener('pointerdown', e => { pointed = e.target instanceof Element ? e.target : null }, { signal, capture: true, passive: true })
+  const point = (e: PointerEvent) => { pointed = e.target instanceof Element ? e.target : null; x = e.clientX; y = e.clientY }
+  addEventListener('pointermove', point, { signal, capture: true, passive: true })
+  addEventListener('pointerdown', point, { signal, capture: true, passive: true })
   addEventListener('keydown', e => {
     if (isTyping(e.target) || e.defaultPrevented) return
     if (e.target instanceof Element && e.target.closest('[role=menu], dialog')) return

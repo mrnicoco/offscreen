@@ -1,7 +1,7 @@
 // Drum patterns: a row for each pad, a hit for each note.
 import { nameOf, type Layer } from '../core/types.ts'
 import { line, onGrid, stepAt, stepOf, type Grid } from './grid.ts'
-import { add, beatOf, pitchOf, type Edited, type Note } from './notes.ts'
+import { add, beatOf, clamp, move, pitchOf, type Edited, type Note, type Picked } from './notes.ts'
 
 export type Row = { key: number; name: string; pad?: string }
 
@@ -50,4 +50,11 @@ export function fillRow(notes: Note[], key: number, length: number, fill?: Fill)
     more.push({ beat, beats: 0.25, pitch: key, velocity: fill.accent && k % fill.accent ? 0.5 : 0.8 })
   }
   return [...others, ...more]
+}
+
+/** Moves hits over the rows as they are shown, because the keys of neighbouring pads don't follow each other. */
+export function moveHits(notes: Note[], picked: Picked, by: { beats: number; rows: number }, rows: Row[], length: number): Edited {
+  const row = (n: Note) => rows.findIndex(r => r.key === pitchOf(n.pitch)), at = [...picked].map(i => row(notes[i]!))
+  const down = clamp(by.rows, -Math.min(...at), rows.length - 1 - Math.max(...at)), moved = move(notes, picked, { beats: by.beats, pitch: 0 }, length)
+  return !down ? moved : { ...moved, notes: moved.notes.map((n, i) => (picked.has(i) ? { ...n, pitch: rows[row(n) + down]!.key } : n)) }
 }

@@ -1,5 +1,5 @@
 // The cards of a layer in the order that the sound takes: what it holds, its source, its effects, and where it goes.
-import { type PointerEvent, type ReactNode, useMemo, useRef } from 'react'
+import { type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react'
 import { Icon } from '../controls/Icon.tsx'
 import { openMenu } from '../controls/menu.tsx'
 import { Setting, Typed } from '../controls/Setting.tsx'
@@ -16,7 +16,6 @@ import { partsOf, push } from './feel.ts'
 import { PluginCard } from './PluginCard.tsx'
 import { idOf, isObj, join, objects, type Obj } from './types.ts'
 import { wordsOf } from './words.ts'
-import { useState } from 'react'
 
 const lastOf = (at: string) => at.slice(at.lastIndexOf('/') + 1)
 
@@ -162,10 +161,9 @@ export function useEffectDrop(place: React.RefObject<Element | null>, layer: str
   })
 }
 
-export function EffectCard({ at, before }: { at: string; before?: string }) {
+export function EffectCard({ at }: { at: string }) {
   const found = useFound(at), card = useRef<HTMLElement>(null)
   useEffectDrop(card, found?.layer ?? '', lastOf(at))
-  void before
   if (!found) return null
   const effect = found.value as Obj, type = String(effect.type), off = effect.bypass === true
   return <section ref={card} className="card effect" data-card={at} data-off={off || undefined}>

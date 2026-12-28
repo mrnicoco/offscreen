@@ -11,6 +11,7 @@ import { layerName, title } from './address.ts'
 import { chooseEffect, chooseSend, Switches, useEffectDrop } from './cards.tsx'
 import { nameAt } from './Choices.tsx'
 import { idOf, join, objects, type Obj } from './types.ts'
+import { useEdgeScroll } from './useEdgeScroll.ts'
 import './sound.css'
 
 type Row = { at: string; layer: Obj; kind: 'track' | 'layer' | 'group' | 'bus' | 'master' }
@@ -20,7 +21,7 @@ export function strips(project: Obj, withLayers: boolean): Row[] {
   const out: Row[] = []
   const add = (list: Obj[], outside: string) => {
     for (const layer of list) {
-      const at = join(outside, idOf(layer)), kind = layer.kind === 'group' ? 'group' : layer.kind === 'bus' ? 'bus' : outside && !out.length ? 'track' : 'track'
+      const at = join(outside, idOf(layer)), kind = layer.kind === 'group' || layer.kind === 'bus' ? layer.kind : 'track'
       if (kind === 'group') add(objects(layer.children), at)
       out.push({ at, layer, kind })
       if (kind !== 'group' && withLayers) inside(objects(layer.children), at)
@@ -32,10 +33,11 @@ export function strips(project: Obj, withLayers: boolean): Row[] {
 }
 
 export function MixerPanel() {
-  const project = useStudio(s => s.project) as unknown as Obj, [layers, setLayers] = useState(() => kept('mixer.layers', false))
+  const project = useStudio(s => s.project) as unknown as Obj, [layers, setLayers] = useState(() => kept('mixer.layers', false)), desk = useRef<HTMLDivElement>(null)
+  useEdgeScroll(desk)
   return <div className="sound">
     <div className="head"><h2>Every track</h2><span className="grow" /><button className="button" aria-pressed={layers} onClick={() => { setLayers(!layers); keep('mixer.layers', !layers) }}>Show layers</button></div>
-    <div className="mixer">{strips(project, layers).map(r => <Strip key={r.at} {...r} />)}</div>
+    <div ref={desk} className="mixer">{strips(project, layers).map(r => <Strip key={r.at} {...r} />)}</div>
   </div>
 }
 
@@ -45,7 +47,7 @@ function Strip({ at, layer, kind }: Row) {
   const select = () => studio.select({ layer: at, setting: null, items: [] })
   return <section ref={box} className="strip" data-kind={kind} data-on={selected || undefined} aria-label={name}>
     <button className="name cut" title={`${at}\nDouble-click to open its sound`} onClick={select} onDoubleClick={() => { select(); studio.show('sound') }}>{name}</button>
-    <div className="inserts">
+    <div className="works"><div className="inserts">
       {objects(layer.inserts).map(e => { const to = join(at, idOf(e)); return <button key={to} className="button small cut" data-off={e.bypass === true || undefined} title="Click to open it, drag to move it"
         onPointerDown={d => { if (!d.button) startDrag(d, { kind: 'effect', at: to }, { label: title(idOf(e)), click: () => { select(); studio.show('sound') } }) }}
         onKeyDown={k => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); select(); studio.show('sound') } }}>{title(idOf(e))}</button> })}
@@ -54,9 +56,8 @@ function Strip({ at, layer, kind }: Row) {
     <div className="sends">
       {objects(layer.sends).map(s => <Setting key={idOf(s)} at={join(at, idOf(s))+'/level_db'} label={nameAt(String(s.to))} look="value" />)}
       {kind !== 'master' && <button className="button quiet small" aria-haspopup="menu" aria-label={`Send ${name} to another track`} onClick={e => chooseSend(e.currentTarget, at)}><Icon name="plus" size={10} />Send</button>}
-    </div>
-    <Setting at={`${at}/pan`} />
+    </div></div>
     <div className="level"><Setting at={`${at}/level_db`} look="fader" /><Meter at={at} style={{ width: 8 }} /></div>
-    {kind === 'master' ? <span className="switches" /> : <Switches at={at} layer={layer} />}
+    <div className="foot"><Setting at={`${at}/pan`} look="value" />{kind !== 'master' && <Switches at={at} layer={layer} />}</div>
   </section>
 }

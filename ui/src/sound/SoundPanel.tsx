@@ -12,6 +12,7 @@ import { nameAt, project } from './Choices.tsx'
 import { addLayer, duplicateLayer, newSources, removeLayer } from './edits.ts'
 import { SettingColumn } from './SettingColumn.tsx'
 import { idOf, isObj, join, objects, type Obj } from './types.ts'
+import { useEdgeScroll } from './useEdgeScroll.ts'
 import './sound.css'
 
 const parentOf = (at: string) => at.slice(0, Math.max(0, at.lastIndexOf('/')))
@@ -84,6 +85,7 @@ function Chain({ found }: { found: Found }) {
   const inserts = objects(layer.inserts), deepest = columns.at(-1)
   const drums = isObj(layer.source) && layer.source.type === 'drums'
 
+  useEdgeScroll(box)
   useEffect(() => {
     if (!deepest) return
     const last = [...(box.current?.querySelectorAll('.column') ?? [])].at(-1)

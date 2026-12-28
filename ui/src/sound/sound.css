@@ -99,18 +99,22 @@
 
 /* The mixer. */
 .mixer { flex: 1; min-height: 0; display: flex; gap: 1px; padding: 8px 8px 0; overflow: auto; background: var(--edge); }
-.strip { flex: none; width: 132px; min-height: 330px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0 6px 8px; background: #f0f1f3; }
+.strip { flex: none; width: 190px; min-height: 190px; display: grid; grid-template: 30px minmax(0, 1fr) auto / minmax(0, 1fr) 72px; gap: 4px; padding: 0 0 8px 6px; background: #f0f1f3; }
 .strip[data-kind=layer] { background: #e6ecfb; }
 .strip[data-kind=group] { background: #d9dce0; }
 .strip[data-kind=master] { background: #c9cdd3; }
 .strip[data-on] { background: #fff; box-shadow: inset 0 3px 0 var(--ink); }
-.strip > .name { position: sticky; top: 0; z-index: 3; flex: none; width: 100%; height: 30px; text-align: center; font-weight: 500; background: inherit; }
+.strip > .name { grid-column: 1 / -1; margin-top: 3px; padding: 0 6px; text-align: left; font-weight: 500; background: none; }
+.strip > .works { display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; scrollbar-width: thin; }
+.strip > .foot { display: flex; flex-direction: column; gap: 5px; }
 .strip:is([data-kind=group], [data-kind=master]) > .name { font-weight: 600; }
 .strip .inserts, .strip .sends { flex: none; width: 100%; display: flex; flex-direction: column; gap: 2px; }
 .strip .inserts .button { justify-content: flex-start; width: 100%; height: 24px; }
 .strip .inserts .button[data-off] { opacity: .5; }
-.strip .inserts .button.quiet, .strip .sends .button.quiet { justify-content: center; width: 100%; height: 24px; color: var(--soft); }
+.strip .inserts .button.quiet, .strip .sends .button.quiet { justify-content: flex-start; width: 100%; height: 24px; padding: 0 8px; color: var(--soft); }
 .strip .value { width: 100%; height: 24px; justify-content: space-between; }
 .strip .value > .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.strip .level { flex: 1; min-height: 110px; display: flex; gap: 6px; margin-top: auto; }
+.strip > .level { grid-column: 2; grid-row: 2 / 4; display: flex; min-height: 0; }
+.strip .level > .fader { width: 62px; }
+.strip[data-on] .value, .strip[data-on] .inserts .button:not(.quiet) { background: var(--hover); }
 .strip .level .meter { margin: 9px 0 27px; }
