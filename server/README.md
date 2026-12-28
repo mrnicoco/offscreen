@@ -1,0 +1,74 @@
+# The Offscreen server
+
+It keeps the projects, runs the engine, and lets a browser and Claude work on the same project at the same time. It needs Node 22.18 or later, and no build step.
+
+```sh
+cmake -S engine -B build && cmake --build build -j --target offscreen
+cd server && npm ci && npm start
+```
+
+Then open http://localhost:4300. The page in `public/` is a small working one: it plays, moves levels, shows the history, and imports and exports MIDI. The full interface will replace it and use the same addresses.
+
+## On a server
+
+Claude can only reach Offscreen at a public address with HTTPS. `compose.yaml` runs the server with Caddy in front, which gets the certificate:
+
+```sh
+printf 'OFFSCREEN_DOMAIN=studio.example.com\nOFFSCREEN_PASSWORD=...\n' > .env
+docker compose up -d --build
+```
+
+Without Docker, or behind another proxy, use these variables. The proxy must keep the `Host` header and let WebSockets through.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `OFFSCREEN_PASSWORD` | none | 12 characters or more. Without it, the server only accepts to run for its own computer |
+| `OFFSCREEN_URL` | `http://localhost:4300` | The public address |
+| `OFFSCREEN_HOST`, `PORT` | `127.0.0.1`, `4300` | Where it listens |
+| `OFFSCREEN_DATA` | `projects/` | Where the projects are kept. This is the folder to back up |
+| `OFFSCREEN_ENGINE` | `build/offscreen` | The engine |
+
+## Connect Claude
+
+In Claude, add a custom connector with the address `https://<your domain>/mcp`. Claude opens a page of your server, where you type the password. Claude Code can do the same:
+
+```sh
+claude mcp add --transport http offscreen https://<your domain>/mcp
+```
+
+Claude gets a key that lasts one hour and renews itself. To disconnect everything, browsers included, stop the server, delete `.access.json` in the data folder, and start it again.
+
+The commands are `list_projects`, `create_project`, `read_format`, `read_catalogue`, `read_project`, `edit_project`, `read_history`, `undo_edit`, `restore_version`, `import_midi`, `export_midi` and `render`. Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the peak, the loudest three seconds and the silences.
+
+## Edits and history
+
+An edit is a label and a list of operations that are done together or not at all:
+
+```json
+{ "do": "edit", "label": "Darker boom", "ops": [
+  { "op": "set", "at": "boom/body/compressor/threshold_db", "value": -28 },
+  { "op": "add", "to": "boom/inserts", "item": { "id": "dark", "type": "lowpass", "hz": 900 } }
+] }
+```
+
+The operations are `set`, `unset`, `add`, `remove` and `move`, and they work at any depth. The engine checks each edit before it is kept. Any single edit can be undone without touching the later ones, unless they changed the same place. The project is `project.json`, and each edit is a line of `history.jsonl`. After a crash the server puts the two back in agreement.
+
+## For the interface
+
+All of it needs the login cookie, except on a server without a password.
+
+| | |
+| --- | --- |
+| `GET /api/projects`, `POST /api/projects` | List, or create from `{id, project}` |
+| `GET /api/projects/<id>` | The project and its last 200 edits |
+| `GET /api/catalogue` | Every source, effect and modulator with its settings |
+| `GET`, `POST /api/projects/<id>/midi` | Export, or import (`?name=&at=<seconds>&own_tempo=1`) |
+| `POST /api/projects/<id>/render` | Write a WAV file from `{from, to, stems}`, all optional |
+| `PUT /api/projects/<id>/recordings/<name>.wav` | Add a recording, which the project then calls `recordings/<name>.wav` |
+| `WS /live?project=<id>` | Play, edit and hear. The messages are described in `src/live.ts` |
+
+`try` in the live connection is for a knob that is being turned: you hear it at once and nothing is kept. Send `edit` when the knob is released.
+
+## Tests
+
+`npm run check` checks the types. `OFFSCREEN_ENGINE=../build/offscreen npm test` runs the server with the real engine, a real Claude connector client and a real live connection.

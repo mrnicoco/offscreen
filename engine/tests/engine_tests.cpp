@@ -4,8 +4,10 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <sstream>
 #include "engine.h"
 #include "kit.h"
+#include "live.h"
 #include "midi.h"
 #include "wav.h"
 
@@ -435,6 +437,31 @@ static void midi() {
   check(read + refused == 3000 && refused > 500, "damaged MIDI files are read or refused, never a crash (refused, of 3000)", refused);
 }
 
+static void remote() {
+  auto p = fullPiece();
+  auto line = [](Json j) { return j.dump() + "\n"; };
+  std::stringstream in, out;
+  in << line({ { "do", "render" } }) << line({ { "do", "load" }, { "project", p } }) << line({ { "do", "render" }, { "frames", 48000 } })
+     << line({ { "do", "check" }, { "project", project(Json::array({ { { "id", "x" }, { "pan", 7 } } })) } }) << "nonsense\n" << line({ { "do", "render" }, { "frames", 1000 } });
+  live(in, out, 2);
+  std::vector<Json> replies;
+  std::vector<float> sound;
+  auto size = [&] { uint32_t n = 0; for (int i = 0; i < 4; ++i) n |= uint32_t(uint8_t(out.get())) << (8 * i); return n; };
+  while (out.peek() != EOF) {
+    std::string text(size(), ' ');
+    out.read(text.data(), std::streamsize(text.size()));
+    replies.push_back(Json::parse(text));
+    std::vector<float> part(size() / 4);
+    out.read(reinterpret_cast<char*>(part.data()), std::streamsize(part.size() * 4));
+    sound.insert(sound.end(), part.begin(), part.end());
+  }
+  auto expected = play(p, 49000.0 / kRate);
+  double d = sound.size() == 98000 ? 0 : 1e9;
+  for (size_t i = 0; i < 49000 && d < 1e9; ++i) d = std::max({ d, double(std::abs(sound[2 * i] - expected[0][i])), double(std::abs(sound[2 * i + 1] - expected[1][i])) });
+  bool errors = replies.size() == 6 && replies[0].contains("error") && replies[3].contains("error") && replies[4].contains("error") && replies[5]["position"] > 1.02;
+  check(errors && d == 0, "another program hears the same sound, and mistakes do not stop it (difference)", d);
+}
+
 static void mistakes() {
   struct { const char* what; std::function<void(Json&)> change; const char* expected; } cases[] = {
     { "an unknown setting", [](Json& p) { p["tracks"][0]["source"]["pitchh"] = 1; }, "\"pitchh\" is not known" },
@@ -512,7 +539,7 @@ static void speed() {
 
 int main() {
   std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), mistakes(), abuse(), speed();
+  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), mistakes(), abuse(), speed();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

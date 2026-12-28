@@ -152,11 +152,17 @@ std::vector<SettingInfo> Engine::settings() const {
   return out;
 }
 
+std::map<std::string, float> Engine::peaks() const {
+  std::map<std::string, float> out;
+  for (auto& n : nodes_) out[n->path] = std::max(out[n->path], n->loudest);
+  return out;
+}
+
 float Engine::peak(const std::string& path) const {
-  float p = -1;
-  for (auto& n : nodes_) if (n->path == path) p = std::max(p, n->loudest);
-  if (p < 0) throw Error("there is no track at " + path);
-  return p;
+  auto all = peaks();
+  auto it = all.find(path);
+  if (it == all.end()) throw Error("there is no track at " + path);
+  return it->second;
 }
 
 std::vector<std::string> Engine::stems() const {

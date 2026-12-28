@@ -8,7 +8,7 @@ ctest --test-dir build --output-on-failure
 build/offscreen render engine/examples/orbit-ring.json ring.wav --stems stems
 ```
 
-`offscreen help` lists the commands. `offscreen catalogue` prints every source, effect and modulator with its settings, ranges and units, for the Studio and the MCP server to use.
+`offscreen help` lists the commands. `offscreen catalogue` prints every source, effect and modulator with its settings, ranges and units, for the interface and the server to use. `offscreen live` lets another program play and edit a project: it reads one JSON command per line and answers with sound (see `src/live.h`).
 
 ## A project
 

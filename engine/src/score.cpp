@@ -65,7 +65,7 @@ Sequencer::Sequencer(const Json& project) : tempo_(project.value("tempo", Json()
 }
 
 Sequencer::Key Sequencer::key(const Json& n, const std::string& at) {
-  only(n, at, { "beat", "beats", "pitch", "velocity" });
+  only(n, at, { "id", "beat", "beats", "pitch", "velocity" });
   Key k { n.value("beat", 0.0), n.value("beats", 1.0), 0, n.value("velocity", 0.8f) };
   if (k.beat < 0 || k.beats <= 0) throw Error(at + ": starts before beat 0, or has no length");
   if (!n.contains("pitch")) throw Error(at + ": \"pitch\" is missing");
@@ -155,7 +155,7 @@ void Sequencer::read(const Json& j, const std::string& at, double start, Score& 
   for (auto& n : j.value("notes", Json::array())) {  // placed in beats, or in seconds with "start" and "length"
     auto where = at + " note " + std::to_string(++index);
     if (n.is_object() && !n.contains("beat")) {
-      only(n, where, { "start", "length", "pitch", "velocity" });
+      only(n, where, { "id", "start", "length", "pitch", "velocity" });
       Note note { n.value("start", 0.0), n.value("length", 0.5), 0, n.value("velocity", 0.8f) };
       if (note.start < 0 || note.length <= 0) throw Error(where + ": starts before its layer, or has no length");
       if (!n.contains("pitch")) throw Error(where + ": \"pitch\" is missing");
