@@ -1,0 +1,66 @@
+/* The library of instruments and the sampler. */
+dialog.instruments { width: 640px; }
+dialog.instruments > div { display: flex; flex-direction: column; height: min(620px, 100vh - 100px); }
+dialog.instruments header, dialog.instruments footer { display: flex; align-items: center; gap: 8px; flex: none; padding: 14px 18px; }
+dialog.instruments header h2 { flex: 1; min-width: 0; }
+dialog.instruments header .button svg { rotate: 180deg; }
+dialog.instruments header .field { width: 200px; }
+dialog.instruments footer { border-top: 1px solid var(--edge); padding: 12px 18px; }
+dialog.instruments .list { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; }
+dialog.instruments .list > p { padding: 8px; line-height: 1.5; max-width: 480px; }
+dialog.instruments .busy { flex: none; padding: 9px 18px; background: var(--move-pale); }
+dialog.instruments section h3 { padding: 10px 8px 4px; }
+dialog.instruments section h3 span { font-weight: 400; }
+.instrument { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px 0 2px; border-radius: 8px; }
+.instrument:hover { background: var(--hover); }
+.instrument .name { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 10px; padding: 0 6px; text-align: left; }
+.instrument .name b { font-weight: 500; flex: none; max-width: 280px; }
+
+.sampler > header .choices { flex-wrap: nowrap; }
+.sampler > .body { gap: 12px; }
+.sampler .groups { flex: none; width: 212px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.sampler .lines { align-self: stretch; max-height: 150px; overflow-y: auto; }
+.group-line { display: flex; align-items: center; gap: 4px; height: 30px; padding-right: 2px; border-radius: 6px; }
+.group-line .name { flex: 1; min-width: 0; height: 100%; padding: 0 7px; text-align: left; font-weight: 500; }
+.group-line .typed { flex: 1; min-width: 0; }
+.group-line:hover { background: var(--field); }
+.group-line[aria-selected=true] { background: var(--field); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.group-line[data-off] .name { opacity: .5; }
+.group-line .switches > button { width: 22px; height: 22px; font-size: 12px; }
+.group-line .button.small { padding: 0 5px; }
+
+.map { position: relative; flex: none; }
+.map > svg { display: block; touch-action: none; border-radius: 6px; }
+.map > .empty { position: absolute; inset: 40px 0 auto; padding: 0; text-align: center; pointer-events: none; }
+.map .ground { fill: var(--field); }
+.map .octave { stroke: var(--edge); }
+.map .white { fill: #fff; stroke: #c4c4bf; stroke-width: .6; }
+.map .black { fill: #2a2a2d; }
+.map .white[data-down], .map .black[data-down] { fill: var(--move); }
+.map text { font-size: 7px; fill: #5c5c60; pointer-events: none; }
+.map .zone rect { fill: var(--sound); fill-opacity: .28; stroke: var(--sound); stroke-opacity: .8; }
+.map .zone circle { fill: var(--ink); }
+.map .zone:hover rect { fill-opacity: .4; }
+.map .zone[aria-selected=true] rect { fill: var(--move); fill-opacity: .8; stroke: var(--ink); stroke-opacity: 1; }
+
+.zone-card { flex: none; width: 400px; display: flex; flex-direction: column; gap: 5px; padding: 0 8px; border-left: 1px solid var(--edge); }
+.zone-card > header { display: flex; align-items: center; gap: 8px; height: 24px; }
+.zone-card > header b { font-weight: 600; flex: none; max-width: 150px; }
+.zone-card .fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.zone-card .range { display: inline-flex; gap: 4px; }
+.zone-card .field-of { display: inline-flex; align-items: center; gap: 4px; }
+.zone-card .field-of .button { padding: 0 7px; }
+.zone-card .field-of .typed { width: 56px; height: 24px; }
+.wave { display: block; flex: none; height: 74px; border-radius: 6px; background: var(--field); touch-action: none; cursor: ew-resize; overflow: hidden; }
+.wave path { fill: var(--sound); }
+.wave .fade { fill: none; stroke: var(--move-line); stroke-width: 1.5; }
+.wave .loop { fill: var(--move); fill-opacity: .4; }
+.wave .away { fill: var(--field); fill-opacity: .75; }
+.wave line { stroke: var(--ink); stroke-width: 2; }
+.wave .turns { stroke: var(--move-line); }
+.sampler .parts { display: flex; gap: 4px; }
+.sampler .part { flex: none; }
+.sampler .ways-of { flex: none; width: 150px; }
+.sampler .ways-of .choices { flex-direction: column; align-items: flex-start; }
+.sampler .ways-of .button { max-width: 150px; }
+dialog.instruments a { color: inherit; }

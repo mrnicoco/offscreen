@@ -17,7 +17,9 @@ namespace offscreen {
 //   {"do": "loop", "from": 4, "to": 8}                                repeats a part without a gap. Without times it ends
 //   {"do": "render", "frames": 4800}                                  the next piece of sound
 //   {"do": "sound", "at": "drums/kick", "pitch": 36, "velocity": 0.8, "seconds": 2}
-//                                                                     one drum pad, key or layer by itself
+//                                                                     one drum pad, key or layer by itself. In a sampler
+//                                                                     "strings/source/long" is one group and
+//                                                                     "strings/source/long/a3" one recording
 //   {"do": "waveform", "at": "boom/body"}                             the peaks of a layer, 100 per second, from 0 to 1
 // "sound" and "waveform" take the project that is open, or a "project" of their own.
 //   {"do": "check", "project": {...}, "folder": "..."}                finds mistakes, and changes nothing

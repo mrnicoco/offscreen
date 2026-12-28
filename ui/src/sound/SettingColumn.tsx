@@ -13,7 +13,7 @@ import { useStudio } from '../core/useStudio.ts'
 import { type Found, resolve, settingsOf } from './address.ts'
 import { Choices, layerItems, nameAt, Power, project, signalName } from './Choices.tsx'
 import { CurveLane, CurveTools } from './CurveLane.tsx'
-import { addMovement, listenTargets, movements, setCurve, setSpeed } from './edits.ts'
+import { addMovement, listenTargets, type Movement, movements, ofNotes, setCurve, setSpeed } from './edits.ts'
 import { baseOf, curveOf, everyOf, isMoved, modulatorsOf } from './evaluate.ts'
 import { Scope, Wavelet } from './Scope.tsx'
 import { idOf } from './types.ts'
@@ -21,14 +21,18 @@ import { wordsOf } from './words.ts'
 
 const parentOf = (found: Found) => found.trail.filter(s => s.kind === 'setting').at(-2)?.at ?? null
 
-function move(found: Found, type: (typeof movements)[number]['type'], { track, signal }: { track?: string; signal?: Signal } = {}) {
+function move(found: Found, type: Movement, { track, signal }: { track?: string; signal?: Signal } = {}) {
   const { ops } = addMovement(found, type, { track, signal: signal?.id })
+  const note = ofNotes.find(n => n.type === type)
+  if (note) return studio.edit(`${wordsOf(found)} follows ${note.said}`, ops)
   studio.edit(`Added ${type === 'lfo' ? 'an LFO' : type === 'envelope' ? 'an envelope' : type === 'random' ? 'a random movement' : type === 'signal' ? `${signalName(signal!)} of the film` : `a follower of ${nameAt(track!)}`} to ${wordsOf(found)}`, ops)
 }
+const inGroup = (found: Found) => found.trail.some(s => s.kind === 'group')
 const isParameter = (found: Found) => found.trail.some(s => s.kind === 'plugin')
 
 function ways(found: Found): { label: string; go: (place: Element) => void }[] {
   const out: { label: string; go: (place: Element) => void }[] = movements.filter(m => m.type !== 'follow' && m.type !== 'signal').map(m => ({ label: m.name, go: () => move(found, m.type) }))
+  if (inGroup(found)) out.push(...ofNotes.map(m => ({ label: m.name, go: () => move(found, m.type) })))
   // A plugin is played ahead of time, so it can't react to another sound.
   if (!isParameter(found)) out.push({ label: 'A sound', go: place => {
     const rows = listenTargets(project(), found.layer)
@@ -99,7 +103,7 @@ function Modulator({ at, moves }: { at: string; moves: Found }) {
     <header>{catalogue?.choices?.modulators && <Power found={found} />}<b>{found.name}</b><Wavelet modulator={item} at={at} /><span className="grow" />
       <button className="button quiet small" aria-label={`Remove ${found.name}`} title="Remove" onClick={() => { studio.edit(`Removed ${found.name} from ${wordsOf(moves)}`, [{ op: 'remove', at }]); studio.select({ setting: moves.at }) }}><Icon name="close" size={11} /></button>
     </header>
-    <Choices found={found} only={c => c.name !== 'every_note' || notes || item.every_note === true}>{item.type === 'lfo' && catalogue?.choices?.modulators && <Speed at={at} item={item} words={wordsOf(found)} />}</Choices>
+    <Choices found={found} only={c => c.name !== 'every_note' || (item.type === 'lfo' ? inGroup(found) : notes) || item.every_note === true}>{item.type === 'lfo' && catalogue?.choices?.modulators && <Speed at={at} item={item} words={wordsOf(found)} />}</Choices>
     <div className="knobs">{settings.filter(s => !every || s.name !== 'rate_hz').map(s => <Setting key={s.name} at={s.at} />)}</div>
   </div>
 }
@@ -137,7 +141,7 @@ function Speed({ at, item, words }: { at: string; item: Plain; words: string }) 
 function playsNotes(found: Found): boolean {
   const layer = resolve(project(), studio.state.catalogue!, found.layer)?.value as Plain | undefined, source = layer?.source as Plain | undefined
   if (layer?.key !== undefined) return found.trail.some(s => s.kind === 'layer') && !found.trail.some(s => s.kind === 'source')
-  const plays = ['synth', 'drums', 'plugin'].includes(String(source?.type)), inside = found.trail.some(s => s.kind === 'source')
+  const plays = ['synth', 'sampler', 'drums', 'plugin'].includes(String(source?.type)), inside = found.trail.some(s => s.kind === 'source')
   return plays && (inside || !Array.isArray(layer?.clips))
 }
 

@@ -922,6 +922,12 @@ static void samplers() {
   auto one = session.ask({ { "do", "files" }, { "project", many }, { "folder", folder + "/film" }, { "at", "s" }, { "pitch", 69 }, { "velocity", 0.9 } }, "", data)["files"];
   check(one == parse(R"(["b.wav"])"), "and one key needs its own (files)", double(one.size()));
 
+  auto files = [&](const char* at) { return session.ask({ { "do", "files" }, { "project", many }, { "folder", folder + "/film" }, { "at", at }, { "pitch", 40 }, { "velocity", 0.1 } }, "", data)["files"]; };
+  auto id = [&](size_t g) { return many["tracks"][0]["source"]["groups"][g]["id"].get<std::string>(); };
+  auto last = many["tracks"][0]["source"]["groups"].back()["zones"].back();
+  auto zone = files(("s/source/" + id(many["tracks"][0]["source"]["groups"].size() - 1) + "/" + last["id"].get<std::string>()).c_str());
+  check(zone.size() == 1 && zone[0] == last["file"], "one recording can be heard by itself, whatever its keys (files)", double(zone.size()));
+
   auto refused = [&](const char* source, const char* expected) {
     try { heard(piece(source), 0.1); } catch (const Error& e) { if (std::strstr(e.what(), expected)) return 1; std::printf("      gave: %s\n", e.what()); return 0; }
     return 0;
