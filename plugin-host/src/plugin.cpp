@@ -35,7 +35,8 @@ class Plugin::Handler : public U::ImplementsNonDestroyable<U::Directly<IComponen
   explicit Handler(Plugin& p) : plugin_(p) {}
   tresult PLUGIN_API beginEdit(ParamID) override { plugin_.holding = true; return kResultOk; }
   tresult PLUGIN_API performEdit(ParamID id, ParamValue value) override {
-    plugin_.moved[id] = plugin_.forSound_[id] = value;
+    plugin_.moved[id] = value;
+    { std::lock_guard guard(plugin_.turning_); plugin_.forSound_[id] = value; }
     return stir();
   }
   tresult PLUGIN_API endEdit(ParamID) override { plugin_.holding = false; if (plugin_.stirred) plugin_.stirred(); return kResultOk; }
@@ -122,11 +123,12 @@ void Plugin::prepare() {
     for (int32 i = 0, n = component_->getBusCount(kAudio, d); i < n; ++i) component_->activateBus(kAudio, d, i, i == 0);
   hearsNotes_ = component_->getBusCount(kEvent, kInput) > 0;
   if (hearsNotes_) component_->activateBus(kEvent, kInput, 0, true);
-  ProcessSetup setup { kOffline, kSample32, kBlock, double(kRate) };
+  int32 mode = live_ ? kRealtime : kOffline, block = live_ ? kLiveBlock : kBlock;  // offline, a sampler waits for its disk
+  ProcessSetup setup { mode, kSample32, block, double(kRate) };
   if (processor_->setupProcessing(setup) == kResultFalse) throw Error(name_ + " can't work at 48 kHz");
   data_.unprepare();
-  data_.prepare(*component_, kBlock, kSample32);
-  data_.processMode = kOffline;
+  data_.prepare(*component_, block, kSample32);
+  data_.processMode = mode;
 }
 
 void Plugin::start() {
@@ -146,6 +148,11 @@ void Plugin::restart() {
   stop();
   if (renewed) prepare(), renewed = false;
   start();
+}
+void Plugin::live(bool on) {
+  if (on == live_) return;
+  live_ = on, renewed = true;
+  restart();
 }
 
 std::optional<ParamID> Plugin::controller(int number, int channel) const {
@@ -200,7 +207,9 @@ void Plugin::state(const std::string& preset) {
     MemoryStream s(const_cast<char*>(from.data()), TSize(from.size()));
     if (!PresetFile::loadPreset(&s, FUID::fromTUID(id_.data()), component_, controller_)) throw Error(name_ + " did not accept its saved settings");
   }
-  moved.clear(), forSound_.clear(), touched = false;
+  moved.clear(), touched = false;
+  std::lock_guard guard(turning_);
+  forSound_.clear();
 }
 
 void Plugin::show(ParamID id, double value) { if (controller_) controller_->setParamNormalized(id, value); }
@@ -210,39 +219,45 @@ void Plugin::change(ParamID id, int offset, double value) {
   if (auto* queue = changes.addParameterData(id, index)) queue->addPoint(offset, std::clamp(value, 0.0, 1.0), index);
 }
 
-void Plugin::process(float* left, float* right, ProcessContext& context) {
-  data_.numSamples = kBlock;
+void Plugin::process(float* left, float* right, ProcessContext& context, int samples) {
+  data_.numSamples = samples;
   data_.processContext = &context;
   data_.inputEvents = &events, data_.inputParameterChanges = &changes;
   data_.outputParameterChanges = &answers_, data_.outputEvents = nullptr;
-  auto clear = [](AudioBusBuffers* buses, int32 count) {
+  auto clear = [samples](AudioBusBuffers* buses, int32 count) {
     for (int32 b = 0; b < count; ++b) {
       buses[b].silenceFlags = 0;
-      for (int32 c = 0; c < buses[b].numChannels; ++c) std::fill_n(buses[b].channelBuffers32[c], kBlock, 0.f);
+      for (int32 c = 0; c < buses[b].numChannels; ++c) std::fill_n(buses[b].channelBuffers32[c], samples, 0.f);
     }
   };
   clear(data_.inputs, data_.numInputs), clear(data_.outputs, data_.numOutputs);
   if (data_.numInputs > 0 && data_.inputs[0].numChannels > 0) {
     auto& in = data_.inputs[0];
-    if (in.numChannels == 1) for (int i = 0; i < kBlock; ++i) in.channelBuffers32[0][i] = (left[i] + right[i]) / 2;
-    else std::copy_n(left, kBlock, in.channelBuffers32[0]), std::copy_n(right, kBlock, in.channelBuffers32[1]);
+    if (in.numChannels == 1) for (int i = 0; i < samples; ++i) in.channelBuffers32[0][i] = (left[i] + right[i]) / 2;
+    else std::copy_n(left, samples, in.channelBuffers32[0]), std::copy_n(right, samples, in.channelBuffers32[1]);
   }
   processor_->process(data_);
   events.clear(), changes.clearQueue(), answers_.clearQueue();
   if (data_.numOutputs > 0 && data_.outputs[0].numChannels > 0) {
     auto& out = data_.outputs[0];
-    std::copy_n(out.channelBuffers32[0], kBlock, left), std::copy_n(out.channelBuffers32[out.numChannels > 1 ? 1 : 0], kBlock, right);
-    for (int i = 0; i < kBlock; ++i) {  // a broken number would spread to the whole mix
+    std::copy_n(out.channelBuffers32[0], samples, left), std::copy_n(out.channelBuffers32[out.numChannels > 1 ? 1 : 0], samples, right);
+    for (int i = 0; i < samples; ++i) {  // a broken number would spread to the whole mix
       if (!std::isfinite(left[i])) left[i] = 0;
       if (!std::isfinite(right[i])) right[i] = 0;
     }
   }
 }
 
-void Plugin::settle() {
-  if (forSound_.empty()) return;
+void Plugin::takeTurned() {
+  std::lock_guard guard(turning_);
   for (auto& [id, value] : forSound_) change(id, 0, value);
   forSound_.clear();
+}
+
+void Plugin::settle() {
+  if (live_) return;
+  takeTurned();
+  if (!changes.getParameterCount()) return;
   float l[kBlock] {}, r[kBlock] {};
   ProcessContext context {};
   context.sampleRate = kRate, context.tempo = 120, context.state = ProcessContext::kTempoValid;

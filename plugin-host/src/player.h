@@ -1,5 +1,6 @@
 // Plays a job of the engine (engine/README.md, "Plugins of another computer") through its plugins, from any moment.
 #pragma once
+#include "live.h"
 #include "plugin.h"
 
 namespace offscreen {
@@ -22,6 +23,7 @@ class Player {
   // The next samples, interleaved. Can run beside the main thread. Tells whether only silence follows.
   bool render(std::vector<float>& out, int samples);
   void turn(int plugin, Plugin::ParamID id, double value);  // of a knob that the job leaves still. Not while it renders
+  void still(Live::Setup& to) const;                   // what somebody who plays without the film needs to know
   const std::set<std::pair<int, Plugin::ParamID>>& moves() const { return moves_; }  // everything it changes by itself
 
  private:

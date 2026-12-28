@@ -41,6 +41,33 @@ endif()
 FetchContent_Declare(curl URL https://codeload.github.com/curl/curl/tar.gz/refs/tags/curl-8_19_0 DOWNLOAD_NAME curl.tar.gz)
 FetchContent_MakeAvailable(json base pluginterfaces public.sdk cmake curl)
 
+# The direct line to a page: WebRTC, without video. What libdatachannel is made of lies in its own folder "deps".
+set(RTC ${CMAKE_BINARY_DIR}/libdatachannel)
+function(rtc_part name repository at hash folder)
+  FetchContent_Declare(${name} URL https://codeload.github.com/${repository}/tar.gz/${at}
+    URL_HASH SHA256=${hash} DOWNLOAD_NAME ${name}.tar.gz SOURCE_DIR ${folder} SOURCE_SUBDIR none)
+endfunction()
+rtc_part(libdatachannel paullouisageneau/libdatachannel refs/tags/v0.24.9 8ac109b6b490942d9b4852885f6269fd4718332069acf8b5c0339d935fa7f0fe ${RTC})
+rtc_part(libjuice paullouisageneau/libjuice 9924b454794e00237192c799b7d07d9c7b00af2e fae77ffe265e7d0634d70b19fe4d1b19de7268a2f89b48691a49768095f00338 ${RTC}/deps/libjuice)
+rtc_part(plog SergiusTheBest/plog 94899e0b926ac1b0f4750bfbd495167b4a6ae9ef 92a08bce559b5f28aa88d3fd9071567414b9f43a83fe2a05a6dd14f1da536072 ${RTC}/deps/plog)
+rtc_part(usrsctp paullouisageneau/usrsctp 6a768c4618ca2442cfda21064075f84ff94c1863 ffa7076ee8b93d10a7048af9a45be38bf45f3b05cecfa4334c087120898be1ed ${RTC}/deps/usrsctp)
+FetchContent_Declare(mbedtls URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+  URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b)
+# Not in the cache, where curl would read USE_MBEDTLS too.
+set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+foreach(off ENABLE_PROGRAMS ENABLE_TESTING MBEDTLS_FATAL_WARNINGS)
+  set(${off} OFF)
+endforeach()
+foreach(on USE_MBEDTLS NO_MEDIA NO_WEBSOCKET NO_EXAMPLES NO_TESTS USE_SYSTEM_JSON MSVC_STATIC_RUNTIME)
+  set(${on} ON)
+endforeach()
+FetchContent_MakeAvailable(mbedtls libdatachannel)  # the folder first, and then what goes into it
+FetchContent_MakeAvailable(libjuice plog usrsctp)
+target_compile_definitions(mbedcrypto PUBLIC MBEDTLS_SSL_DTLS_SRTP)  # libdatachannel names it, even without video
+add_library(MbedTLS::MbedTLS INTERFACE IMPORTED GLOBAL)  # imported, because libdatachannel wants to install all others
+target_link_libraries(MbedTLS::MbedTLS INTERFACE mbedtls)
+add_subdirectory(${RTC} ${CMAKE_BINARY_DIR}/libdatachannel-build EXCLUDE_FROM_ALL)
+
 set(SDK ${CMAKE_BINARY_DIR}/vst3)
 file(GLOB PLUGINTERFACES ${SDK}/pluginterfaces/base/*.cpp)
 set(HOSTING ${SDK}/public.sdk/source/vst/hosting)
@@ -68,9 +95,9 @@ if(WIN32)
 else()
   set(PLATFORM src/platform_posix.cpp)
 endif()
-add_library(host STATIC src/plugin.cpp src/player.cpp src/remote.cpp src/worker.cpp src/scan.cpp src/net.cpp src/host.cpp src/awake.cpp src/log.cpp src/sha256.cpp src/update.cpp src/version.cpp ${PLATFORM})
+add_library(host STATIC src/plugin.cpp src/player.cpp src/remote.cpp src/live.cpp src/worker.cpp src/scan.cpp src/net.cpp src/host.cpp src/awake.cpp src/log.cpp src/sha256.cpp src/update.cpp src/version.cpp ${PLATFORM})
 target_include_directories(host PUBLIC src)
-target_link_libraries(host PUBLIC vst3_host nlohmann_json::nlohmann_json CURL::libcurl Threads::Threads)
+target_link_libraries(host PUBLIC vst3_host nlohmann_json::nlohmann_json CURL::libcurl LibDataChannel::LibDataChannelStatic Threads::Threads)
 if(MSVC)
   target_compile_options(host PRIVATE /W4 /utf-8 /wd4459)
   target_compile_definitions(host PRIVATE _CRT_SECURE_NO_WARNINGS)
