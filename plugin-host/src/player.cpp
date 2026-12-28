@@ -100,6 +100,10 @@ double Player::valueAt(const Curve& c, double seconds) {
   return a.second + (after->second - a.second) * (seconds - a.first) / (after->first - a.first);
 }
 
+void Player::turn(int plugin, ParamID id, double value) {
+  for (auto& c : curves_) if (c.plugin == plugin && c.id == id && c.points.size() == 1) c.points[0].second = value;
+}
+
 void Player::seek(int64_t to) {
   int64_t start = std::max<int64_t>(0, to - kRunUp) / kBlock * kBlock;
   for (auto* p : chain_) p->restart();

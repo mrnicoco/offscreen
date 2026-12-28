@@ -210,7 +210,10 @@ std::string unsealed(const std::string& hex) {
   return through([](DATA_BLOB* a, DATA_BLOB* b) { return CryptUnprotectData(a, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, b); }, s);
 }
 
-void openInBrowser(const std::string& url) { ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+void openInBrowser(const std::string& url) {
+  if (GetEnvironmentVariableW(L"OFFSCREEN_PLUGINS_BROWSER", nullptr, 0)) { std::printf("open %s\n", url.c_str()), std::fflush(stdout); return; }  // the tests log in by themselves
+  ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
 
 std::vector<std::string> arguments(int, char**) {
   int count = 0;

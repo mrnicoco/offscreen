@@ -18,6 +18,10 @@ struct Keys { std::string client, refresh; };     // to get a token without the 
 Keys logIn(const std::string& server, const std::string& computer, const std::atomic<bool>& stop, std::string& token);
 std::string renew(const std::string& server, Keys& keys);  // a new token. The keys change too, so keep them
 
+// Files of a project. `path` starts with a slash. A lost line is tried again a few times.
+void download(const std::string& server, const std::string& token, const std::string& path, const std::string& file);
+void upload(const std::string& server, const std::string& token, const std::string& path, const std::string& file, const std::atomic<bool>& stop);
+
 class Link {
  public:
   Link();

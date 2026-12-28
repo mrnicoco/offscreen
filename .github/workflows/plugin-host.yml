@@ -22,6 +22,10 @@ jobs:
         timeout-minutes: 3
         env:
           OFFSCREEN_PLUGINS_PATH: ${{ github.workspace }}/build/plugins
+      - run: npm ci
+        working-directory: server
+      - run: node plugin-host/tests/server_test.mjs build/Release/offscreen-plugins.exe "$pwd/build/plugins"
+        timeout-minutes: 3
       - name: Get free plugins
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,6 +41,13 @@ jobs:
       - name: Play every plugin and open its window
         timeout-minutes: 15
         run: ./build/tests/Release/tour.exe "$pwd/tour" "pwsh -File $pwd/plugin-host/tests/picture.ps1"
+      - name: Show the pictures
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Get-ChildItem tour/*.png | ForEach-Object {
+            $i = [System.Drawing.Image]::FromFile($_); $s = New-Object System.Drawing.Bitmap $i, 640, 480
+            $m = New-Object System.IO.MemoryStream; $s.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "PICTURE $($_.Name) $([Convert]::ToBase64String($m.ToArray()))" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -55,3 +66,6 @@ jobs:
       - run: timeout 60 build/tests/host_tests build/plugins
         env:
           OFFSCREEN_PLUGINS_PATH: build/plugins
+      - run: npm ci
+        working-directory: server
+      - run: timeout 120 node plugin-host/tests/server_test.mjs build/offscreen-plugins "$PWD/build/plugins"

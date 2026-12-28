@@ -15,8 +15,11 @@ constexpr int INVALID_SOCKET = -1;
 #include "net.h"
 #include <chrono>
 #include <curl/curl.h>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
+#include <thread>
 #include "platform.h"
 #include "sha256.h"
 
@@ -62,11 +65,13 @@ std::string form(const std::map<std::string, std::string>& fields) {
 }
 
 struct Reply { long status = 0; std::string body; };
-Reply ask(const std::string& url, const std::string* body = nullptr, const char* type = "application/json") {
+Reply ask(const std::string& url, const std::string* body = nullptr, const char* type = "application/json", const std::string& token = {}, const char* verb = nullptr) {
   Easy e;
   Reply r;
   common(e, url);
-  curl_easy_setopt(e.handle, CURLOPT_TIMEOUT, 30L);
+  curl_easy_setopt(e.handle, CURLOPT_LOW_SPEED_LIMIT, 1L), curl_easy_setopt(e.handle, CURLOPT_LOW_SPEED_TIME, 30L);
+  if (verb) curl_easy_setopt(e.handle, CURLOPT_CUSTOMREQUEST, verb);
+  if (!token.empty()) e.header("Authorization: Bearer " + token);
   curl_easy_setopt(e.handle, CURLOPT_WRITEFUNCTION, +[](char* p, size_t size, size_t n, void* to) -> size_t {
     auto& s = *static_cast<std::string*>(to);
     if (s.size() + size * n > 1 << 20) return 0;
@@ -175,6 +180,59 @@ std::string renew(const std::string& server, Keys& keys) {
   return take(server, keys, { { "grant_type", "refresh_token" }, { "refresh_token", keys.refresh } });
 }
 
+void download(const std::string& server, const std::string& token, const std::string& path, const std::string& file) {
+  std::filesystem::path to(reinterpret_cast<const char8_t*>(file.c_str())), draft = to;
+  draft += ".part";
+  std::string why;
+  for (int tries = 0; tries < 4; ++tries) {
+    if (tries) std::this_thread::sleep_for(std::chrono::seconds(tries * 2));
+    std::ofstream out(draft, std::ios::binary);
+    Easy e;
+    common(e, server + path);
+    if (!token.empty()) e.header("Authorization: Bearer " + token);
+    curl_easy_setopt(e.handle, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(e.handle, CURLOPT_LOW_SPEED_LIMIT, 1L), curl_easy_setopt(e.handle, CURLOPT_LOW_SPEED_TIME, 60L);
+    curl_easy_setopt(e.handle, CURLOPT_WRITEFUNCTION, +[](char* p, size_t size, size_t n, void* f) -> size_t { return static_cast<std::ofstream*>(f)->write(p, std::streamsize(size * n)) ? size * n : 0; });
+    curl_easy_setopt(e.handle, CURLOPT_WRITEDATA, &out);
+    auto code = curl_easy_perform(e.handle);
+    long status = 0;
+    curl_easy_getinfo(e.handle, CURLINFO_RESPONSE_CODE, &status);
+    out.close();
+    if (code == CURLE_OK && out) return std::filesystem::rename(draft, to);
+    why = e.why[0] ? e.why : "the disk of this computer may be full";
+    if (status >= 400 && status < 500) break;
+  }
+  std::error_code ignored;
+  std::filesystem::remove(draft, ignored);
+  throw Error("could not get " + path + " from the server: " + why);
+}
+
+void upload(const std::string& server, const std::string& token, const std::string& path, const std::string& file, const std::atomic<bool>& stop) {
+  constexpr int64_t kPart = 8 << 20;               // what Cloudflare takes in one piece, and all pieces must be equal
+  std::filesystem::path from(reinterpret_cast<const char8_t*>(file.c_str()));
+  auto size = int64_t(std::filesystem::file_size(from));
+  std::ifstream in(from, std::ios::binary);
+  std::string part;
+  for (int64_t at = 0; at < size; at += kPart) {
+    part.resize(size_t(std::min(kPart, size - at)));
+    if (!in.seekg(at).read(part.data(), std::streamsize(part.size()))) throw Error("could not read " + file);
+    auto url = server + path + (size > kPart ? "?from=" + std::to_string(at) + "&size=" + std::to_string(size) : "");
+    for (int tries = 0;; ++tries) {
+      if (stop) throw Error("the program is ending");
+      std::string why;
+      bool again = true;
+      try {
+        auto r = ask(url, &part, "application/octet-stream", token, "PUT");
+        if (r.status == 200 || r.status == 201 || r.status == 202) break;
+        again = r.status >= 500 || r.status == 429;
+        why = "it answered " + std::to_string(r.status) + " " + r.body.substr(0, 200);
+      } catch (const Error& e) { why = e.what(); }
+      if (!again || tries == 5) throw Error("could not send " + path + ": " + why);
+      for (int i = 0; i < (10 << tries) && !stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+}
+
 Link::Link() { begin(), multi_ = curl_multi_init(); }
 Link::~Link() { curl_multi_cleanup(multi_); }
 void Link::stop() { stop_ = true, curl_multi_wakeup(multi_); }
@@ -187,6 +245,7 @@ void Link::send(std::string data, bool isText) {
 }
 
 void Link::run(const std::string& server, const std::string& token, const std::function<void()>& opened, const std::function<void(std::string, bool)>& heard) {
+  stop_ = false;
   Easy e;
   common(e, "ws" + server.substr(4) + "/plugins");      // http becomes ws, and https wss
   curl_easy_setopt(e.handle, CURLOPT_PROTOCOLS_STR, "ws,wss");

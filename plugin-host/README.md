@@ -1,0 +1,32 @@
+# The plugin program
+
+It plays the VST 3 plugins of a Windows computer for Offscreen. The server sends it the notes, and it sends back the sound, which the project keeps. So the plugins only have to be reachable while you change them.
+
+## Install
+
+1. Download `offscreen-plugins.exe` from the [releases](https://github.com/mrnicoco/offscreen/releases) and start it. It needs 64-bit Windows 10 or 11. It is not signed, so Windows asks once: choose "More info", then "Run anyway".
+2. Type the address of your server, and the password in the page that opens.
+
+It then stays beside the clock and connects by itself. It only calls out to the server, and nothing on the home network is opened. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence.
+
+Only 64-bit VST 3 plugins are found, in the usual folder (`C:\Program Files\Common Files\VST3`). Its own files are in `%LOCALAPPDATA%\Offscreen Plugins`.
+
+## How it works
+
+- `host.cpp` keeps the connection, and one process for each layer. `PROTOCOL.md` describes the messages.
+- `worker.cpp` is that process. It plays beside the window of the plugin, and if the plugin crashes, only this process ends.
+- `player.cpp` turns a job into notes and movements, in blocks of 256 samples. From the start, the sound is always the same if the plugin allows it. From the middle, the plugins first play the two seconds before.
+- `scan.cpp` opens each file in a process of its own, for a minute at most without an answer.
+
+For a drum plugin with several outputs, only the first pair is used. Plugins play one at a time per layer, 32-bit and VST 2 plugins are left out, and the time signature is always 4/4.
+
+## Build and test
+
+```sh
+cmake -S plugin-host -B build -DOFFSCREEN_TEST_PLUGINS=ON && cmake --build build
+build/tests/host_tests build/plugins                                          # needs OFFSCREEN_PLUGINS_PATH=build/plugins
+node plugin-host/tests/server_test.mjs build/offscreen-plugins build/plugins  # after "npm ci" in server/
+build/tests/tour <folder>                                                     # plays every installed plugin
+```
+
+It also builds on Linux, for the tests, but without windows. It uses Steinberg's VST 3 SDK (MIT licence), curl and JSON for Modern C++. VST is a registered trademark of Steinberg Media Technologies GmbH.

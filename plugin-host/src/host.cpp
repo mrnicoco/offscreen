@@ -1,5 +1,6 @@
 #include "host.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include "sha256.h"
@@ -12,7 +13,7 @@ using Clock = std::chrono::steady_clock;
 namespace {
 
 constexpr int kProtocol = 1;
-constexpr size_t kPart = 512 << 10;               // of a file, in one message
+constexpr int64_t kHead = 44;                     // bytes before the sound in a WAV file
 constexpr size_t kAhead = 2 << 20;                // of sound that waits for the line, so that a new job is heard soon
 constexpr auto kLoading = std::chrono::minutes(5);
 constexpr auto kPlaying = std::chrono::seconds(60);
@@ -28,6 +29,13 @@ void write(const std::string& path, const std::string& content) {
   { std::ofstream out(draft, std::ios::binary); out << content; }
   fs::rename(draft, pathFrom(path));
 }
+std::string wavHead(int64_t frames) {
+  std::string h = "RIFF";
+  auto u16 = [&](unsigned x) { h += char(x & 255), h += char(x >> 8); };
+  putSize(h, size_t(kHead - 8 + frames * 8)), h += "WAVEfmt ", putSize(h, 16), u16(3), u16(2), putSize(h, kRate), putSize(h, kRate * 8), u16(8), u16(32);
+  return h += "data", putSize(h, size_t(frames * 8)), h;
+}
+bool isKey(const std::string& s) { return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }
 bool isHash(const std::string& s) { return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos; }
 
 }  // namespace
@@ -41,11 +49,17 @@ struct Host::Layer {
   int life = 0;                                   // tells the messages of this process from those of the one before
   int id = 0;                                     // of the job
   bool given = false, loaded = false;             // the job, to the process
-  bool stale = false;                             // a knob was turned since, so the server sends another job
+  bool stale = false;                             // a knob was turned since, so this job no longer tells its sound
   struct Wish { Json ref; int64_t from, to; };
   std::deque<Wish> wishes;
   bool busy = false;                              // the process works on a part of the first wish
   int64_t until = 0;
+  std::string bake;                               // the key to calculate, or empty
+  fs::path draft;                                 // where it goes
+  std::fstream file;
+  int64_t baked = 0;                              // how much is there, from the start
+  Clock::time_point told {};                      // when its progress was last sent
+  bool baking = false;                            // the process works for the bake, and not for a wish
   std::set<size_t> windows;
   Clock::time_point since = Clock::now();         // when the process last said something, or was asked
 };
@@ -66,16 +80,18 @@ Host::Host(std::string folder, std::function<void(const std::string&)> status)
   fs::create_directories(pathFrom(folder_ + "/cache"));
   std::error_code e;
   for (auto& f : fs::directory_iterator(pathFrom(folder_ + "/cache"), e))  // the server keeps the originals
-    if (f.path().extension() == ".part" || f.last_write_time(e) < fs::file_time_type::clock::now() - std::chrono::hours(24 * 60)) fs::remove(f.path(), e);
+    if (f.path().extension() == ".part" || f.path().extension() == ".new" || f.last_write_time(e) < fs::file_time_type::clock::now() - std::chrono::hours(24 * 60)) fs::remove(f.path(), e);
   wanted_ = settings_.server;
+  small_ = std::make_unique<Carrier>(), large_ = std::make_unique<Carrier>();
   thinker_ = std::thread([this] { think(); });
   looker_ = std::thread([this] { look(); });
   connector_ = std::thread([this] { stayConnected(); });
 }
 
 Host::~Host() {
-  stop_ = true, link_.stop(), news_.notify_all();
+  stop_ = abandon_ = true, link_.stop(), news_.notify_all();
   thinker_.join(), looker_.join(), connector_.join();
+  small_ = nullptr, large_ = nullptr;
   for (auto& [name, l] : layers_) drop(*l);
 }
 
@@ -85,7 +101,7 @@ void Host::tell(const std::string& s) {
 }
 
 void Host::connect(const std::string& server) {
-  { std::lock_guard guard(lock_); wanted_ = server, changedServer_ = true; }
+  { std::lock_guard guard(lock_); wanted_ = server, changedServer_ = abandon_ = true; }
   link_.stop(), news_.notify_all();
 }
 void Host::scan() { again_ = true, news_.notify_all(); }
@@ -96,7 +112,7 @@ void Host::look() {
   while (!stop_) {
     if (again_.exchange(false)) {
       library_.scan(stop_, [this](const std::string&) { sayPlugins("plugins"); });
-      sayPlugins("ready");
+      looked_ = true, sayPlugins("ready");
     }
     std::unique_lock guard(lock_);
     news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || again_; });
@@ -105,7 +121,6 @@ void Host::look() {
 void Host::sayPlugins(const char* type) { say({ { "type", type }, { "plugins", library_.list() } }); }
 
 void Host::stayConnected() {
-  std::string token;
   for (int tries = 0; !stop_;) {
     std::string server;
     {
@@ -113,30 +128,33 @@ void Host::stayConnected() {
       news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || !wanted_.empty(); });
       if (stop_) return;
       if (wanted_.empty()) continue;
-      if (changedServer_ && wanted_ != settings_.server) settings_ = { wanted_, {} };
-      changedServer_ = false, server = wanted_;
+      changedServer_ = abandon_ = false, server = wanted_;
     }
     bool wait = true;
     try {
       tell("Connecting to " + server);
-      bool first = settings_.keys.client.empty();
-      if (!first) token = renew(server, settings_.keys), settings_.save(folder_);
-      else {
-        tell("Waiting for the login in your browser");
-        settings_.keys = logIn(server, computerName(), stop_, token), settings_.save(folder_);
+      {
+        std::lock_guard guard(login_);
+        if (server != settings_.server) settings_ = { server, {} }, tokenUntil_ = {};
+        if (settings_.keys.client.empty()) {
+          tell("Waiting for the login in your browser");
+          settings_.keys = logIn(server, computerName(), abandon_, token_), settings_.save(folder_);
+          tokenUntil_ = Clock::now() + std::chrono::minutes(45);
+        }
       }
-      link_.run(server, token, [&] {
+      link_.run(server, token(), [&] {
+        if (stop_ || abandon_) throw Error("interrupted");
         tries = 0;
         tell("Connected to " + server);
         say({ { "type", "hello" }, { "protocol", kProtocol }, { "computer", computerName() }, { "plugins", library_.list() } });
+        if (looked_) sayPlugins("ready");
         post([this] {                             // the server sends again what it still wants
-          coming_.clear();
-          for (auto& [name, l] : layers_) l->wishes.clear(), l->stale = true;
+          for (auto& [name, l] : layers_) l->wishes.clear();
         });
       }, [&](std::string data, bool isText) { post([this, data = std::move(data), isText] { heard(data, isText); }); });
       wait = false;
     } catch (const Refused& e) {
-      settings_.keys = {};
+      { std::lock_guard guard(login_); settings_.keys = {}, tokenUntil_ = {}; }
       tell(e.what());
       wait = tries > 0;
     } catch (const std::exception& e) { tell(e.what()); }
@@ -144,6 +162,17 @@ void Host::stayConnected() {
     if (wait) news_.wait_for(guard, std::chrono::seconds(std::min(60, 1 << std::min(tries, 6))), [&] { return stop_ || changedServer_; });
     ++tries;
   }
+}
+
+std::string Host::server() { std::lock_guard guard(login_); return settings_.server; }
+std::string Host::token() {
+  std::lock_guard guard(login_);
+  if (settings_.keys.client.empty()) return {};    // a server without a password
+  if (Clock::now() > tokenUntil_) {
+    token_ = renew(settings_.server, settings_.keys), settings_.save(folder_);
+    tokenUntil_ = Clock::now() + std::chrono::minutes(45);
+  }
+  return token_;
 }
 
 void Host::think() {
@@ -166,13 +195,13 @@ void Host::think() {
       if (((loading && quiet > kLoading) || (l->busy && quiet > kPlaying)) && !l->child->showsWindow()) {
         drop(*l);
         problem(name, "a plugin stopped answering, so it was closed", true);
-      } else if (!loading && !l->busy && l->wishes.empty() && l->windows.empty() && quiet > kIdle) drop(*l);
+      } else if (!loading && !l->busy && l->wishes.empty() && l->bake.empty() && l->windows.empty() && quiet > kIdle) drop(*l);
     }
   }
 }
 
 void Host::heard(const std::string& data, bool isText) {
-  if (!isText) return fileCame(unbinary(data));
+  if (!isText) return;
   auto j = Json::parse(data);
   try { obey(j); }
   catch (const std::exception& e) {
@@ -204,12 +233,22 @@ void Host::obey(const Json& j) {
   auto& l = *slot;
   if (what == "job") {
     l.project = j.at("project"), l.job = j.at("job"), ++l.id;
-    l.wishes.clear(), l.given = l.loaded = l.stale = l.busy = false, l.files.clear();
+    l.wishes.clear(), l.given = l.loaded = l.stale = l.busy = false, l.files.clear(), l.bake.clear(), l.file.close(), l.baked = 0;
     for (auto& p : l.job.at("chain")) if (auto f = p.value("state", ""); !f.empty()) l.files.push_back(f);
     if (auto f = l.job.value("input", ""); !f.empty()) l.files.push_back(f);
   } else if (l.job.is_null()) throw Error("there is no job for this layer yet");
   else if (what == "render") {
-    if (!l.stale) l.wishes.push_back({ j.value("ref", Json()), j.at("from"), j.at("to") });
+    l.wishes.push_back({ j.value("ref", Json()), std::max<int64_t>(0, j.at("from")), j.at("to") });
+  } else if (what == "bake") {
+    auto key = j.at("key").get<std::string>();
+    if (!isKey(key)) throw Error("this is not the key of a bake");
+    if (l.stale) return;                          // the server hears of the change, and sends another job
+    if (fs::exists(pathFrom(bakePath(key)))) return deliver(name, l.project, key);
+    if (l.bake == key) return;
+    l.file.close(), l.baked = 0, l.bake = key;
+    l.draft = pathFrom(bakePath(key) + "." + std::to_string(++lives_) + ".part");
+    l.file.open(l.draft, std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
+    l.file << wavHead(0);
   } else if (what == "window") {
     auto index = j.at("index").get<size_t>();
     if (!l.child || !l.loaded) l.wishes.push_back({ {}, -1, int64_t(index) });  // opens once the plugin is there
@@ -225,34 +264,29 @@ std::string Host::cached(const std::string& project, const std::string& file) co
   return folder_ + "/cache/" + hex(sha256(project + "/" + file)) + (path.extension() == ".vstpreset" ? ".vstpreset" : ".wav");
 }
 
-void Host::need(const std::string& project, const std::string& file, int64_t from) { say({ { "type", "need" }, { "project", project }, { "file", file }, { "from", from } }); }
-
-// A part of a file: {"do": "file", "project", "file", "from", "size"} or a "problem".
-void Host::fileCame(const Message& m) {
-  auto project = m.json.at("project").get<std::string>(), file = m.json.at("file").get<std::string>(), path = cached(project, file);
-  auto it = coming_.find(path);
-  if (it == coming_.end() || m.json.value("from", int64_t(0)) != it->second) return;
-  std::string why = m.json.value("problem", "");
-  bool complete = false;
-  if (why.empty()) {
-    std::ofstream out(pathFrom(path + ".part"), std::ios::binary | (it->second ? std::ios::app : std::ios::trunc));
-    out.write(m.bytes.data(), std::streamsize(m.bytes.size()));
-    if (!out.flush()) why = "the disk of this computer is full";
-    it->second += int64_t(m.bytes.size());
-    complete = it->second >= m.json.at("size").get<int64_t>();
-    if (!complete && m.bytes.empty()) why = "the file is cut";
-  }
-  if (why.empty() && !complete) return need(project, file, it->second);
-  coming_.erase(it);
-  if (auto stem = pathFrom(path).stem().string(); why.empty() && pathFrom(file).stem().string() == stem && hex(sha256(contentOf(path + ".part"))) != stem) why = "it was damaged on the way";
-  std::error_code e;
-  if (why.empty()) fs::rename(pathFrom(path + ".part"), pathFrom(path), e);
-  else fs::remove(pathFrom(path + ".part"), e);
+void Host::fileCame(const std::string& project, const std::string& file, const std::string& why) {
+  coming_.erase(cached(project, file));
   for (auto& [name, l] : layers_) {
     if (l->project != project || std::find(l->files.begin(), l->files.end(), file) == l->files.end()) continue;
-    if (why.empty()) prepare(name, *l);
-    else problem(name, "could not get " + file + ": " + why);
+    try {
+      if (!why.empty()) throw Error(why);
+      prepare(name, *l);
+    } catch (const std::exception& e) { problem(name, e.what()); }
   }
+}
+
+void Host::deliver(const std::string& name, const std::string& project, const std::string& key) {
+  if (!going_.insert(project + "/" + key).second) return;
+  large_->add([this, name, project, key] {
+    std::string why;
+    try { upload(server(), token(), "/api/projects/" + project + "/baked/" + key + ".wav", bakePath(key), stop_); }
+    catch (const std::exception& e) { why = e.what(); }
+    post([this, name, project, key, why] {
+      going_.erase(project + "/" + key);
+      if (why.empty()) say({ { "type", "baked" }, { "layer", name }, { "project", project }, { "key", key } });
+      else problem(name, why);
+    });
+  });
 }
 
 // Gives the job to the process, once its files are here.
@@ -263,7 +297,20 @@ void Host::prepare(const std::string& name, Layer& l) {
     auto path = cached(l.project, f);
     if (fs::exists(pathFrom(path))) continue;
     here = false;
-    if (coming_.emplace(path, 0).second) need(l.project, f, 0);
+    if (!coming_.insert(path).second) continue;
+    small_->add([this, project = l.project, f, path] {
+      std::string why;
+      try {
+        std::string address = "/files/" + project + "/";
+        for (unsigned char c : f)                 // as a web address
+          if (std::isalnum(c) || std::strchr("-_.~/", c)) address += char(c);
+          else address += '%', address += "0123456789ABCDEF"[c >> 4], address += "0123456789ABCDEF"[c & 15];
+        download(server(), token(), address, path);
+        auto stem = pathFrom(path).stem().string();
+        if (pathFrom(f).stem().string() == stem && isHash(stem) && hex(sha256(contentOf(path))) != stem) fs::remove(pathFrom(path)), throw Error(f + " is damaged");
+      } catch (const std::exception& e) { why = e.what(); }
+      post([this, project, f, why] { fileCame(project, f, why); });
+    });
   }
   if (!here) return;
 
@@ -288,23 +335,36 @@ void Host::prepare(const std::string& name, Layer& l) {
   l.given = true, l.since = Clock::now();
 }
 
-// Asks for one second at a time, and only while the line keeps up.
+// Asks for one second at a time: first what somebody waits to hear, and only while the line keeps up, then the bake.
 void Host::pump(const std::string& name, Layer& l) {
-  if (!l.wishes.empty() && !l.given && !l.stale) {
-    try { prepare(name, l); } catch (const std::exception& e) { l.wishes.clear(), problem(name, e.what()); }
+  if ((!l.wishes.empty() || !l.bake.empty()) && !l.given) {
+    try { prepare(name, l); } catch (const std::exception& e) { l.bake.clear(), problem(name, e.what()); }
   }
-  while (l.loaded && l.child && !l.busy && !l.wishes.empty()) {
+  if (!l.loaded || !l.child || l.busy) return;
+  auto ask = [&](int64_t from, int64_t to, bool baking) {
+    l.child->write(packed({ { { "do", "render" }, { "id", l.id }, { "from", from }, { "to", l.until = to } }, {} }));
+    l.busy = true, l.baking = baking, l.since = Clock::now();
+  };
+  while (!l.wishes.empty()) {
     auto& w = l.wishes.front();
     if (w.from < 0) {
       l.child->write(packed({ { { "do", "window" }, { "id", l.id }, { "index", w.to }, { "open", true } }, {} }));
       l.wishes.pop_front();
       continue;
     }
-    if (link_.waiting() > kAhead) return;
-    l.until = std::min(w.to, w.from + kRate);
-    l.child->write(packed({ { { "do", "render" }, { "id", l.id }, { "from", w.from }, { "to", l.until } }, {} }));
-    l.busy = true, l.since = Clock::now();
+    if (link_.waiting() > kAhead) break;          // the bake can go on meanwhile
+    if (w.from >= w.to) { l.wishes.pop_front(); continue; }
+    if (l.bake.empty() || w.from >= l.baked) {
+      if (!l.bake.empty()) l.baked = 0;           // the plugins can't go on with the bake after a jump
+      return ask(w.from, std::min(w.to, w.from + kRate), false);
+    }
+    auto frames = std::min({ w.to - w.from, l.baked - w.from, int64_t(kRate / 5) });
+    std::string sound(size_t(frames * 8), 0);
+    l.file.seekg(kHead + w.from * 8).read(sound.data(), std::streamsize(sound.size())), l.file.clear();
+    link_.send(binary({ { { "type", "piece" }, { "layer", name }, { "ref", w.ref }, { "from", w.from }, { "frames", frames }, { "end", false } }, std::move(sound) }), false);
+    w.from += frames;
   }
+  if (!l.bake.empty()) ask(l.baked, l.baked + kRate, true);
 }
 
 void Host::answered(const std::string& name, int life, Message m) {
@@ -322,21 +382,47 @@ void Host::answered(const std::string& name, int life, Message m) {
   }
   if (!current) return;                           // about a job that was replaced
   if (type == "loaded") l.loaded = true;
-  else if (type == "problem") l.wishes.clear(), l.busy = false, problem(name, j.at("message"));
-  else if (type == "piece" && l.busy && !l.wishes.empty()) {
+  else if (type == "problem") l.busy = false, l.bake.clear(), problem(name, j.at("message"));
+  else if (type == "piece" && l.busy && l.baking) {
+    auto frames = j["frames"].get<int64_t>();
+    if (m.bytes.empty()) m.bytes.assign(size_t(frames * 8), 0);
+    l.file.seekp(kHead + l.baked * 8).write(m.bytes.data(), std::streamsize(m.bytes.size()));
+    l.baked += frames;
+    if (l.baked >= l.until || j["end"]) l.busy = false;
+    if (!j["end"]) {
+      if (auto now = Clock::now(); now - l.told > std::chrono::milliseconds(500)) {
+        l.told = now;
+        say({ { "type", "baking" }, { "layer", name }, { "project", l.project }, { "key", l.bake }, { "done", double(l.baked) / kRate / l.job.at("seconds").get<double>() } });
+      }
+      return;
+    }
+    auto key = std::exchange(l.bake, "");
+    l.file.seekp(0) << wavHead(l.baked);
+    bool good = bool(l.file.flush());
+    l.file.close();
+    if (!good) throw Error("the disk of this computer is full");
+    fs::resize_file(l.draft, uintmax_t(kHead + l.baked * 8));
+    fs::rename(l.draft, pathFrom(bakePath(key)));
+    deliver(name, l.project, key);
+  } else if (type == "piece" && l.busy && !l.wishes.empty()) {
     auto& w = l.wishes.front();
     link_.send(binary({ { { "type", "piece" }, { "layer", name }, { "ref", w.ref }, { "from", w.from }, { "frames", j["frames"] }, { "end", j["end"] } }, std::move(m.bytes) }), false);
     w.from += j["frames"].get<int64_t>();
     if (w.from >= l.until || j["end"]) l.busy = false;
     if (w.from >= w.to || j["end"]) l.wishes.pop_front();
   } else if (type == "changed") {
-    l.wishes.clear(), l.busy = false, l.stale = true;
-    auto state = std::move(m.bytes);
-    auto mark = hex(sha256(state));
-    write(folder_ + "/cache/" + mark + ".vstpreset", state);
-    for (size_t from = 0; from == 0 || from < state.size(); from += kPart)
-      link_.send(binary({ { { "type", "changed" }, { "layer", name }, { "index", j["index"] }, { "moved", j["moved"] }, { "holding", j["holding"] },
-        { "state", mark }, { "from", from }, { "size", state.size() } }, state.substr(from, kPart) }), false);
+    l.wishes.clear(), l.busy = false, l.stale = true, l.bake.clear();
+    Json news { { "type", "changed" }, { "layer", name }, { "project", l.project }, { "index", j["index"] }, { "moved", j["moved"] }, { "holding", j["holding"] } };
+    if (j["holding"]) return say(news);
+    auto mark = hex(sha256(m.bytes)), path = folder_ + "/cache/" + mark + ".vstpreset";
+    write(path, m.bytes);
+    news["state"] = "plugins/" + mark + ".vstpreset";
+    small_->add([this, name, news, path] {
+      std::string why;
+      try { upload(server(), token(), "/api/projects/" + news["project"].get<std::string>() + "/" + news["state"].get<std::string>(), path, stop_); }
+      catch (const std::exception& e) { why = e.what(); }
+      post([this, name, news, why] { if (why.empty()) say(news); else problem(name, why); });
+    });
   }
 }
 
@@ -350,13 +436,13 @@ void Host::ended(const std::string& name, int life) {
 void Host::drop(Layer& l) {
   if (l.child) l.child->kill();
   if (l.reader.joinable()) l.reader.join();
-  l.child = nullptr, l.life = 0, l.given = l.loaded = l.busy = false, l.wishes.clear();
+  l.child = nullptr, l.life = 0, l.given = l.loaded = l.busy = false, l.wishes.clear(), l.bake.clear(), l.file.close();
 }
 
 void Host::problem(const std::string& name, const std::string& message, bool crashed) {
   say({ { "type", "problem" }, { "layer", name }, { "message", message }, { "crashed", crashed } });
   if (auto it = layers_.find(name); it != layers_.end()) {
-    it->second->wishes.clear();
+    it->second->wishes.clear(), it->second->bake.clear();
     if (crashed) for (auto i : std::exchange(it->second->windows, {})) say({ { "type", "window" }, { "layer", name }, { "index", i }, { "open", false } });
   }
 }

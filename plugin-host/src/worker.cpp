@@ -8,7 +8,8 @@
 // It says:
 //   {"type": "loaded", "id"}
 //   {"type": "piece", "id", "from", "frames", "end"}    and the sound: 32-bit float stereo, or nothing if it is silent
-//   {"type": "changed", "id", "index", "moved": {"<parameter>": value}}    and the new settings, as a .vstpreset file
+//   {"type": "changed", "id", "index", "moved": {"<parameter>": value}, "holding"}
+//       and the new settings as a .vstpreset file, unless a knob is still held. What it renders from now on has the change
 //   {"type": "window", "index", "open"}
 //   {"type": "problem", "id", "message"}
 #include <algorithm>
@@ -253,18 +254,21 @@ class Worker {
       bool released = s.told && !p.holding;
       if (p.moved.empty() && p.touched && now < s.quietUntil) p.touched = false;
       if (p.touched || closing || released) {
-        if (!closing && !released && now - lastChange_ < std::chrono::milliseconds(200)) { loop_->wakeIn(60); continue; }
+        if (!closing && !released && now - lastChange_ < std::chrono::milliseconds(150)) { loop_->wakeIn(50); continue; }
         p.settle();
-        auto state = p.state();
-        if (p.holding && state.size() > 256 << 10) { lastChange_ = now, loop_->wakeIn(250); continue; }  // too much to send again and again
-        auto mark = sha256(state);
-        bool different = mark != s.mark || !p.moved.empty() || released;
+        std::string state;
+        if (!p.holding) state = p.state();
+        auto mark = p.holding ? std::string() : sha256(state);
+        bool different = p.holding ? !p.moved.empty() : mark != s.mark || !p.moved.empty() || released;
         auto moved = Json::object();
-        for (auto& [id, value] : p.moved) moved[std::to_string(id)] = value;
+        for (auto& [id, value] : p.moved) {
+          moved[std::to_string(id)] = value;
+          if (player_) player_->turn(int(i), id, value);
+        }
         p.moved.clear(), p.touched = false;
         if (different) {
           s.mark = mark, s.state = hex(mark), s.told = p.holding, lastChange_ = now, fresh_ = true;
-          wishes_.clear();                 // the job no longer tells what plays
+          wishes_.clear();                 // they were for the sound before
           say({ { "type", "changed" }, { "id", id_ }, { "index", i }, { "moved", moved }, { "holding", p.holding } }, std::move(state));
         }
       }

@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <thread>
 #include "net.h"
@@ -18,6 +19,29 @@ struct Settings {                                 // settings.json in the data f
   Keys keys;
   static Settings load(const std::string& folder);
   void save(const std::string& folder) const;
+};
+
+// Does one thing after the other, beside everything else.
+class Carrier {
+ public:
+  Carrier() : thread_([this] { run(); }) {}
+  ~Carrier() { { std::lock_guard guard(lock_); stop_ = true; } news_.notify_all(), thread_.join(); }
+  void add(std::function<void()> t) { { std::lock_guard guard(lock_); tasks_.push_back(std::move(t)); } news_.notify_all(); }
+
+ private:
+  void run() {
+    for (std::unique_lock guard(lock_);;) {
+      news_.wait(guard, [&] { return stop_ || !tasks_.empty(); });
+      if (stop_) return;
+      auto t = std::move(tasks_.front());
+      tasks_.pop_front(), guard.unlock(), t(), guard.lock();
+    }
+  }
+  std::mutex lock_;
+  std::condition_variable news_;
+  std::deque<std::function<void()>> tasks_;
+  bool stop_ = false;
+  std::thread thread_;
 };
 
 class Host {
@@ -38,8 +62,11 @@ class Host {
   void look();
   void heard(const std::string& data, bool isText);
   void obey(const Json& j);
-  void fileCame(const Message& m);
-  void need(const std::string& project, const std::string& file, int64_t from);
+  void fileCame(const std::string& project, const std::string& file, const std::string& why);
+  std::string server();
+  std::string token();                            // for a request. Renewed before it ends
+  void deliver(const std::string& name, const std::string& project, const std::string& key);  // a finished bake
+  std::string bakePath(const std::string& key) const { return folder_ + "/cache/" + key + ".wav"; }
   std::string cached(const std::string& project, const std::string& file) const;
   void prepare(const std::string& name, Layer& l);
   void pump(const std::string& name, Layer& l);
@@ -57,15 +84,21 @@ class Host {
   Settings settings_;
   Link link_;
   std::map<std::string, std::unique_ptr<Layer>> layers_;
-  std::map<std::string, int64_t> coming_;         // files on their way, and how much of them is here
+  std::set<std::string> coming_;                  // files on their way
+  std::set<std::string> going_;                   // bakes on their way
   int lives_ = 0;
+
+  std::mutex login_;                              // for the settings and the token
+  std::string token_;
+  std::chrono::steady_clock::time_point tokenUntil_ {};
 
   std::mutex lock_;
   std::condition_variable news_;
   std::deque<Task> tasks_;
-  std::atomic<bool> stop_ { false }, again_ { true };
+  std::atomic<bool> stop_ { false }, abandon_ { false }, again_ { true }, looked_ { false };
   std::string wanted_, said_;
   bool changedServer_ = false;
+  std::unique_ptr<Carrier> small_, large_;        // a long bake must not hold up the settings of a knob
   std::thread thinker_, connector_, looker_;
 };
 
