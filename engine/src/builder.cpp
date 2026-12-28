@@ -61,7 +61,7 @@ class Builder {
 
  private:
   static const Json& checked(const Json& project) {
-    only(project, "project", { "offscreen", "name", "fps", "length_seconds", "tempo", "signatures", "patterns", "master", "tracks", "about", "history", "film", "signals", "comments" });
+    only(project, "project", { "offscreen", "name", "fps", "length_seconds", "tempo", "signatures", "patterns", "master", "tracks", "about", "history", "film", "signals", "comments", "markers" });
     if (project.value("offscreen", 0) != 1) throw Error("project: \"offscreen\": 1 is missing, so the version of the file is unknown");
     return project;
   }

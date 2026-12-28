@@ -1,6 +1,5 @@
 // Finds and changes any part of a project by its address: the ids from the outside in, such as
 // "boom/body/compressor/threshold_db/wobble/rate_hz". A list has an address too: "boom/body/inserts".
-import { isDeepStrictEqual } from 'node:util'
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type Obj = { [key: string]: Json }
@@ -15,11 +14,18 @@ export class Mistake extends Error {}
 
 // The engine looks for an id in these lists before it looks at the names of the settings.
 const engineLists = ['tracks', 'children', 'inserts', 'sends', 'bands', 'oscillators', 'modulators', 'plugins']
-const otherLists = ['clips', 'placements', 'patterns', 'controls', 'notes', 'comments', 'signals']
+const otherLists = ['clips', 'placements', 'patterns', 'controls', 'notes', 'comments', 'markers', 'signals']
 const lists = new Set([...engineLists, ...otherLists])
 const settingParts = new Set(['value', 'curve', 'modulators'])
 
 export const isObj = (x: Json | undefined): x is Obj => typeof x === 'object' && x !== null && !Array.isArray(x)
+export function same(a: Json | undefined, b: Json | undefined): boolean {
+  if (a === b) return true
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]))
+  if (!isObj(a) || !isObj(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && same(a[k], b[k]))
+}
 export const idOf = (item: Json): string | undefined =>
   !isObj(item) ? undefined : typeof item.id === 'string' ? item.id : typeof item.to === 'string' ? `to-${item.to}` : typeof item.type === 'string' ? item.type : undefined
 
@@ -170,10 +176,10 @@ export function untouched(project: Obj, op: Op): boolean {
   switch (op.op) {
     case 'set': {
       const now = at(op.at)
-      return isDeepStrictEqual(typeof op.value === 'number' && isSetting(now) ? now.value : now, op.value)
+      return same(typeof op.value === 'number' && isSetting(now) ? now.value : now, op.value)
     }
     case 'unset': return at(op.at) === undefined
-    case 'add': return isDeepStrictEqual(at(`${op.to}/${idOf(op.item)}`), op.item)
+    case 'add': return same(at(`${op.to}/${idOf(op.item)}`), op.item)
     case 'remove': return at(op.at) === undefined
     case 'move': return at(`${op.to}/${op.at.split('/').at(-1)}`) !== undefined
   }

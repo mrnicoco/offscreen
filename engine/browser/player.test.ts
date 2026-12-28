@@ -1,0 +1,119 @@
+// Plays in a real browser and compares what comes out with the engine. Run after wasm/build.sh, with Playwright:
+// OFFSCREEN_ENGINE=../../build/offscreen node --test
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire, stripTypeScriptTypes } from 'node:module'
+import { join, normalize } from 'node:path'
+import { after, before, test } from 'node:test'
+import type { Player } from './player.ts'
+import { Engine } from '../wasm/engine.ts'
+
+const { chromium } = createRequire(import.meta.url)('playwright')
+const root = join(import.meta.dirname, '../..')
+const project = JSON.parse(await readFile(join(root, 'engine/examples/patterns.json'), 'utf8'))
+const page = `<!doctype html><script type="module">
+  import { Player } from '/engine/browser/player.ts'
+  // Everything that goes to the headphones is also written down.
+  const connect = AudioNode.prototype.connect
+  window.record = []
+  const recorder = 'registerProcessor("recorder", class extends AudioWorkletProcessor { process([i]) { this.port.postMessage([currentTime, i[0] ? Float32Array.from(i[0]) : new Float32Array(128)]); return true } })'
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (to === this.context.destination) {
+      const c = this.context
+      c.taps ??= c.audioWorklet.addModule('data:text/javascript,' + encodeURIComponent(recorder)).then(() => { const n = new AudioWorkletNode(c, 'recorder'); n.port.onmessage = e => record.push(e.data); connect.call(n, to); return n })
+      c.taps.then(n => connect.call(this, n))
+    }
+    return connect.call(this, to, ...rest)
+  }
+  window.log = []
+  window.player = new Player('/files/', { playing: on => log.push(on ? 'plays' : 'rests'), ended: () => log.push('ended'), mistake: m => log.push(m) })
+</script>`
+
+const types: Record<string, string> = { js: 'text/javascript', ts: 'text/javascript', wasm: 'application/wasm' }
+const server = createServer(async (req, res) => {
+  const path = normalize(new URL(req.url!, 'http://x').pathname)
+  if (path === '/') return res.setHeader('content-type', 'text/html').end(page)
+  try {
+    const file = await readFile(join(root, path)), type = path.split('.').at(-1)!
+    res.setHeader('content-type', types[type] ?? 'application/octet-stream').end(type === 'ts' ? stripTypeScriptTypes(String(file)) : file)
+  } catch { res.writeHead(404).end() }
+})
+let browser: any, tab: any
+type Page = { player: Player; log: string[]; record: [number, Float32Array][] }
+const run = (job: (w: Page, x: any) => unknown, x?: unknown) => tab.evaluate(`(${job})(window, ${JSON.stringify(x)})`)
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
+
+before(async () => {
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] })
+  tab = await browser.newPage()
+  tab.on('console', (m: any) => console.log(m.text())); tab.on('pageerror', (e: any) => console.log(e.message))
+  await tab.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`)
+  await tab.waitForFunction('window.player')
+  await run((w, p) => w.player.load(p), project)
+})
+after(async () => { await browser?.close(); server.close() })
+
+// The loudest that the meter of a layer shows in the next half second.
+async function loudest(at: string) {
+  let peak = -200
+  for (let i = 0; i < 20; ++i) { await wait(25); peak = Math.max(peak, (await run((w, at) => w.player.peak(at), at)) ?? -200) }
+  return peak
+}
+const recorded = async (): Promise<number[]> => run(w => w.record.flatMap(([, x]) => Array.from(x)))
+
+test('what is heard is what the engine calculates, without a gap', async () => {
+  await run(w => { w.player.seek(6); w.player.play() })
+  await wait(3500)
+  assert.ok((await loudest('drums')) > -40)
+  const now: number = await run(w => w.player.now())
+  assert.ok(now > 9 && now < 10.1, `${now}`)
+  await run(w => w.player.pause())
+  const sound = await recorded(), engine = await Engine.start()
+  engine.ask({ do: 'load', project, seconds: 6 })
+  const want = engine.sound({ do: 'render', frames: 3 * 48000 }).sound, left = want.filter((_, i) => i % 2 === 0)
+  // The first 10 ms fade in. The place where they fit is close to the first sound.
+  const first = sound.findIndex(x => x !== 0)
+  let best = Infinity
+  for (let shift = first - 300; shift < first + 300; ++shift) {
+    let worst = 0
+    for (let i = 500; i < left.length && worst < best; ++i) worst = Math.max(worst, Math.abs((sound[shift + i] ?? 0) - left[i]))
+    best = Math.min(best, worst)
+  }
+  assert.ok(best < 0.001, `${best}`)
+  assert.deepEqual(await run(w => w.log.splice(0)), ['plays', 'rests'])
+})
+
+test('loops, knobs, solo and mistakes', async () => {
+  await run(w => { w.player.loop({ from: 6, to: 6.5 }); w.player.seek(6); w.player.play() })
+  const seen: number[] = []
+  for (let i = 0; i < 15; ++i) { await wait(100); seen.push(await run(w => w.player.now())) }
+  assert.ok(seen.every(t => t >= 6 && t <= 6.5) && seen.filter((t, i) => t < seen[i - 1]).length >= 2, seen.join(' '))
+  const loud = await loudest('bass')
+  await run(w => w.player.try([{ op: 'set', at: 'bass/level_db', value: -40 }]))
+  await wait(900)
+  const quiet = await loudest('bass')
+  assert.ok(loud - quiet > 15, `${loud} then ${quiet}`)
+  await run(w => { w.player.try([]); w.player.listen({ solo: ['bass'] }) })
+  await wait(900)
+  assert.ok((await loudest('bass')) - quiet > 15)
+  assert.ok((await loudest('drums')) < -90)
+  await run((w, p) => { w.player.listen({}); w.player.load({ ...p, tracks: [...p.tracks, { id: 'x', source: { type: 'nothing' } }] }) }, project)
+  await wait(500)
+  assert.match((await run(w => w.log.splice(0))).join(), /nothing/)
+  assert.ok((await run(w => w.player.now())) <= 6.5)
+  await run((w, p) => { w.player.load(p); w.player.loop(null); w.player.seek(w.player.now()); w.player.seek(p.length_seconds - 0.3) }, project)
+  await wait(1200)
+  assert.deepEqual(await run(w => w.log.splice(0)), ['rests', 'ended'])
+})
+
+test('single keys and waveforms', async () => {
+  const wave = await run(w => w.player.waveform('bass'))
+  assert.equal(wave.rate, 100)
+  assert.ok(Math.max(...wave.peaks) > 0.05)
+  await run(w => { w.record.length = 0; w.player.strike('bass', 40) })
+  await wait(700)
+  assert.ok((await recorded()).some(x => Math.abs(x) > 0.05))
+  await assert.rejects(run(w => w.player.waveform('nobody')), /no layer/)
+})
