@@ -56,6 +56,7 @@ export type Catalogue = {
   parameters?: Record<string, Parameter[]>  // of the plugins that the studio PC described, by their class
 }
 // A plugin of the studio PC, and one of its settings, from 0 to 1. `reads` is how a few evenly spaced values are written.
+export type Update = { state: 'none' | 'loading' | 'ready' | 'installing' | 'failed'; version: string }
 export type Plugin = { plugin: string; name: string; maker?: string; version?: string; instrument?: boolean; problem?: string }
 export type Parameter = { id: string; name: string; initial: number; value?: number; unit?: string; group?: string; steps?: number; reads?: string[] }
 // What is chosen from a list instead of set to a number, by the name of the setting. The first one is the standard.

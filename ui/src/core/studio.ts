@@ -4,7 +4,7 @@ import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
 import { startOf } from '../sound/clock.ts'
 import { type Bake, connect, type Hand, type Link, type Picture, readCatalogue, type Scan } from './server.ts'
-import type { Catalogue, Edit, Obj, Op, Parameter, Plugin, Project } from './types.ts'
+import type { Catalogue, Edit, Obj, Op, Parameter, Plugin, Project, Update } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
 // and `items` are clips and placements, such as "boom/clips/first" or "drums/source/placements/verse".
@@ -29,6 +29,7 @@ export type State = {
   computer: boolean | null                  // whether the studio PC is there, once it is known
   computerName: string
   version: string | null                    // of the program there, once it is known. An old one says nothing
+  update: Update | null                     // how far the program there is with updating itself, if it can
   shows: boolean                            // whether it can show the windows of plugins here
   plugins: Plugin[]                         // what it has
   searching: boolean                        // and whether it still looks for more
@@ -46,7 +47,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', version: null, shows: false, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', version: null, update: null, shows: false, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
 }
 
 export class Studio {
@@ -124,9 +125,9 @@ export class Studio {
       mistake: (message: string, ref?: number) => { const at = this.#wishes.get(ref ?? 0); if (at) this.#set({ opening: this.state.opening.filter(w => w !== at) }); this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
-      computer: (computer, searching, scan, computerName = this.state.computerName, plugins = this.state.plugins, shows = this.state.shows, version) => {
+      computer: (computer, searching, scan, computerName = this.state.computerName, plugins = this.state.plugins, shows = this.state.shows, version, update) => {
         if (!computer) this.#described.clear()
-        this.#set({ computer, searching, scan, shows, version: version ?? this.state.version, computerName, plugins, ...(computer ? {} : { computerName: '', plugins: [], version: null, shows: false, windows: [], opening: [], baking: {} }) })
+        this.#set({ computer, searching, scan, shows, version: version ?? this.state.version, update: update ?? (version === undefined ? this.state.update : null), computerName, plugins, ...(computer ? {} : { computerName: '', plugins: [], version: null, update: null, shows: false, windows: [], opening: [], baking: {} }) })
       },
       scanning: scan => this.#set({ scan, searching: true }),
       described: (plugin, from, parameters) => {
@@ -264,6 +265,7 @@ export class Studio {
     this.#described.add(name)
     this.#link?.ask(++this.#ref, { do: 'describe', plugin: name })
   }
+  updateProgram() { this.#link?.ask(++this.#ref, { do: 'update' }) }
   searchPlugins() { this.#link?.ask(++this.#ref, { do: 'scan' }) }
   openWindow(at: string, open: boolean) {
     if (open && !this.state.opening.includes(at)) this.#set({ opening: [...this.state.opening, at] })

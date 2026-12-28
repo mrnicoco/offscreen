@@ -10,7 +10,7 @@
 //                                                        in samples from the start of the layer. Pieces come back
 //   {"do": "hand", "at": "strings/source/synth", "seen": 12, "whole": true, "over": true, "events": [...]}
 //                                                        while a page shows such a window: see plugin-host/PROTOCOL.md
-//   {"do": "describe", "plugin": "<class>"}, {"do": "scan"}, {"do": "plugins"}
+//   {"do": "describe", "plugin": "<class>"}, {"do": "scan"}, {"do": "update"}, {"do": "plugins"}
 // All pages receive "plugins" (on opening, too), "scanning" (how far a search for plugins is) and "described". The pages of a project receive "baking", "window",
 // "changed", "trouble" and pieces: the size of the JSON as a 32-bit little-endian integer,
 // {"type": "piece", "path", "ref", "from", "frames", "end"} and 32-bit float stereo. No sound means silence. The picture of a
@@ -42,14 +42,15 @@ export const wishes = [
   z.object({ do: z.literal('hand'), at: z.string(), seen: sample.optional(), whole: z.boolean().optional(), over: z.boolean().optional(), events: z.array(event).max(500).optional(), ref }),
   z.object({ do: z.literal('render'), path: z.string(), from: sample, to: sample, ref }),
   z.object({ do: z.literal('describe'), plugin: z.string().regex(/^[0-9A-Fa-f]{32}$/), ref }),
-  z.object({ do: z.literal('scan'), ref }), z.object({ do: z.literal('plugins'), ref }),
+  z.object({ do: z.literal('scan'), ref }), z.object({ do: z.literal('update'), ref }), z.object({ do: z.literal('plugins'), ref }),
 ] as const
 const wish = z.discriminatedUnion('do', [...wishes])
 export type Wish = z.infer<typeof wish>
 export const isWish = (w: { do: string }): w is Wish => wishes.some(x => x.shape.do.value === w.do)
 
 const layer = z.string(), project = z.string(), key = z.string().regex(/^[0-9a-f]{32}$/), list = z.array(z.record(z.string(), z.json()))
-const about = { computer: z.string(), shows: z.boolean().default(false), version: z.string().max(100).default(''), plugins: list }  // an older program can't show its windows elsewhere
+const about = { computer: z.string(), shows: z.boolean().default(false), version: z.string().max(100).default(''), plugins: list,
+  update: z.object({ state: z.enum(['none', 'loading', 'ready', 'installing', 'failed']), version: z.string().max(100) }).optional() }  // only from a program that can update itself. An older program can't show its windows elsewhere
 const news = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), protocol: z.number(), ...about }),
   z.object({ type: z.literal('plugins'), ...about }), z.object({ type: z.literal('ready'), ...about }),
@@ -94,7 +95,7 @@ export class Plugins {
   #projects: Projects
   #lines: Lines
   #scan: { done: number; of: number; name: string } | undefined  // how far the search for plugins is
-  #known: { computer: string; shows: boolean; version: string; searching: boolean; plugins: Obj[] } | undefined
+  #known: { computer: string; shows: boolean; version: string; searching: boolean; plugins: Obj[]; update?: z.infer<typeof about.update> } | undefined
   #missed = false  // whether the computer was silent for a while, and jobs did not reach it
   #writing: Promise<unknown> = Promise.resolve()
   #listeners = new Set<(m: Said) => void>()  // Claude, who waits for an answer
@@ -154,6 +155,7 @@ export class Plugins {
     }
     if (!this.#lines.computer()) throw new Mistake(offline)
     if (w.do === 'scan') { if (this.#known) this.#known.searching = true; this.#ask({ do: 'scan' }); return this.#tell(this.#lines.pages(), this.#state()) }
+    if (w.do === 'update') return void this.#ask({ do: 'update' })
     if (w.do === 'describe') return void this.#ask({ do: 'describe', plugin: w.plugin.toUpperCase() })
     if (w.do === 'render') {
       const layer = `${p.id}:${w.path}`
@@ -279,7 +281,7 @@ export class Plugins {
     for (const hear of [...this.#listeners]) hear(m)
     switch (m.type) {
       case 'hello': case 'plugins': case 'ready':
-        this.#known = { computer: m.computer, shows: m.shows, version: m.version, searching: m.type !== 'ready', plugins: m.plugins }
+        this.#known = { computer: m.computer, shows: m.shows, version: m.version, searching: m.type !== 'ready', plugins: m.plugins, ...(m.update ? { update: m.update } : {}) }
         if (m.type !== 'plugins') this.#scan = undefined
         this.#tell(this.#lines.pages(), this.#state())
         if (m.type === 'hello' || (m.type === 'ready' && this.#missed)) { this.#missed = false; await this.#all() }

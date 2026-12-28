@@ -16,6 +16,7 @@ A **layer** is any text that names one place where plugins play. The server choo
 | `{"do": "describe", plugin}` | List the parameters of a plugin |
 | `{"do": "list"}` | Send the list of plugins again |
 | `{"do": "scan"}` | Look for new plugins |
+| `{"do": "update"}` | Get the newest program, and install it once nothing plays and no window is open. Only for a program that says `update` |
 | `{"do": "close", layer}` | Unload the plugins. After 20 quiet minutes, this happens by itself |
 
 ## The program says
@@ -23,7 +24,7 @@ A **layer** is any text that names one place where plugins play. The server choo
 | | |
 | --- | --- |
 | `{"type": "hello", protocol, shows, version, computer, plugins}` | First, on each connection. Nothing asked before it is remembered, except jobs |
-| `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over. `shows` is true if the program knows `hand`, and `version` is the date and the commit it was built from |
+| `{"type": "plugins", computer, plugins}` | The list grew during a search. `"ready"` has the same form, and tells that the search is over. `shows` is true if the program knows `hand`, and `version` is the date and the commit it was built from. A program that can update itself adds `update`: `{state, version}`, where the state is `none`, `loading`, `ready` (it waits until nothing plays), `installing` or `failed` (that version did not start, so the one before is back) |
 | `{"type": "scanning", done, of, name}` | Before each file that a search opens: how many are done, of how many, and its name. The name is empty at the end |
 | `{"type": "described", plugin, from, of, parameters}` | Up to 500 at once: `id`, `name`, `initial`, `value`, and if known `unit`, `group`, `steps`, and `reads`, how evenly spaced values are written |
 | `{"type": "baking", layer, project, key, done}` | From 0 to 1, about twice a second |

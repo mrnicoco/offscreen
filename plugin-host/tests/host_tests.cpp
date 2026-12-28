@@ -9,6 +9,7 @@
 #include "player.h"
 #include "scan.h"
 #include "sha256.h"
+#include "update.h"
 
 using namespace offscreen;
 
@@ -142,6 +143,13 @@ void throughWorker() {
   CHECK(w.next("piece").json["type"] == "gone");  // it crashed, and this program goes on
 }
 
+void versions() {
+  std::string ours = "2026-12-28 f2128a5";
+  CHECK(isNewer("2026-12-28 0a9c4d1", ours) && isNewer("2027-01-02 0a9c4d1", ours));
+  CHECK(!isNewer(ours, ours) && !isNewer("2026-12-27 0a9c4d1", ours));
+  CHECK(!isNewer("2027-01-02 0a9c4d1", "own build") && !isNewer("2027-01-02 \"&calc", ours));
+}
+
 void digests() {
   CHECK(hex(sha256("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   CHECK(hex(sha256(std::string(1000, 'a'))) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
@@ -185,7 +193,7 @@ int main(int argc, char** argv) {
   if (args.size() == 1 && args[0] == "worker") return offscreen::worker();
   if (args.size() == 3 && args[0] == "scan") return scanFile(args[1], std::stoi(args[2]));
   folder = args.at(0);
-  digests(), awake(), timing(), automation(), settings(), chain(), throughWorker();
+  digests(), versions(), awake(), timing(), automation(), settings(), chain(), throughWorker();
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   std::fflush(stdout);
   std::_Exit(failures ? 1 : 0);

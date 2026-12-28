@@ -7,7 +7,9 @@ It plays the VST 3 plugins of a Windows computer for Offscreen. The server sends
 1. In the Studio, click "Studio PC" in the top bar, then "Download the program for Windows". [It is on GitHub too](https://github.com/mrnicoco/offscreen/releases/download/plugin-program/offscreen-plugins-setup.exe). Start it. It installs the program for you alone, without administrator rights. It needs 64-bit Windows 10 or 11. It is not signed, so Windows asks once: choose "More info", then "Run anyway".
 2. Type the address of your server, and the password in the page that opens.
 
-The Studio says "update ready" when it offers a newer one than the PC has. Download it and start it: it replaces the old one, and keeps the login and the list of plugins. To remove the program, use "Installed apps" in the settings of Windows.
+It keeps itself up to date. Every six hours it looks at [the release on GitHub](https://github.com/mrnicoco/offscreen/releases/tag/plugin-program), and installs a newer version once nothing has played for five minutes and no window of a plugin is open. If the new version does not start, the one before comes back. "Update the program now" in the Studio, under "Studio PC", does not wait for the five minutes. "Update automatically" in the window of the program turns it off.
+
+A program from before the installer can't do that: download the installer once and start it. It replaces the old one, and keeps the login and the list of plugins. To remove the program, use "Installed apps" in the settings of Windows.
 
 It then stays beside the clock and connects by itself. It only calls out to the server, and nothing on the home network is opened. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence. The window of the program and the icon beside the clock show how far it is, and which plugin is being checked.
 
@@ -34,6 +36,7 @@ Only 64-bit VST 3 plugins are found, in the usual folder (`C:\Program Files\Comm
 - `worker.cpp` is that process. It plays beside the window of the plugin, and if the plugin crashes, only this process ends.
 - `player.cpp` turns a job into notes and movements, in blocks of 256 samples. From the start, the sound is always the same if the plugin allows it. From the middle, the plugins first play the two seconds before.
 - `remote.cpp` shows a window to a page, and `screen_win.cpp` takes its pictures and moves the mouse.
+- `update.cpp` gets a newer version, and `update_win.cpp` has it installed and brings the old one back if needed.
 - `awake.cpp` decides whether the PC may sleep.
 - `scan.cpp` opens each file in a process of its own, for a minute at most without an answer.
 
@@ -48,6 +51,6 @@ node plugin-host/tests/server_test.mjs build/offscreen-plugins build/plugins  # 
 build/tests/tour <folder>                                                     # plays every installed plugin
 ```
 
-[Inno Setup](https://jrsoftware.org/isinfo.php) makes the installer from `installer/offscreen.iss`, and `tests/installer_test.ps1` tries it.
+[Inno Setup](https://jrsoftware.org/isinfo.php) makes the installer from `installer/offscreen.iss`, and `tests/installer_test.ps1` tries it. `tests/update_test.ps1` lets the program update itself.
 
 It also builds on Linux, for the tests, but without windows. It uses Steinberg's VST 3 SDK (MIT licence), curl and JSON for Modern C++. VST is a registered trademark of Steinberg Media Technologies GmbH.

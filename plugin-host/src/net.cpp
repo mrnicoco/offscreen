@@ -190,6 +190,7 @@ void download(const std::string& server, const std::string& token, const std::st
     Easy e;
     common(e, server + path);
     if (!token.empty()) e.header("Authorization: Bearer " + token);
+    else curl_easy_setopt(e.handle, CURLOPT_FOLLOWLOCATION, 1L), curl_easy_setopt(e.handle, CURLOPT_REDIR_PROTOCOLS_STR, server.rfind("https:", 0) == 0 ? "https" : "http,https");
     curl_easy_setopt(e.handle, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(e.handle, CURLOPT_LOW_SPEED_LIMIT, 1L), curl_easy_setopt(e.handle, CURLOPT_LOW_SPEED_TIME, 60L);
     curl_easy_setopt(e.handle, CURLOPT_WRITEFUNCTION, +[](char* p, size_t size, size_t n, void* f) -> size_t { return static_cast<std::ofstream*>(f)->write(p, std::streamsize(size * n)) ? size * n : 0; });
@@ -204,7 +205,7 @@ void download(const std::string& server, const std::string& token, const std::st
   }
   std::error_code ignored;
   std::filesystem::remove(draft, ignored);
-  throw Error("could not get " + path + " from the server: " + why);
+  throw Error("could not get " + path + ": " + why);
 }
 
 void upload(const std::string& server, const std::string& token, const std::string& path, const std::string& file, const std::atomic<bool>& stop) {

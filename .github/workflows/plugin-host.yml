@@ -75,6 +75,8 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$(Get-Content -Raw build/Release/version.txt)" "/DFrom=$pwd\build\Release" plugin-host/installer/offscreen.iss
           if ($LASTEXITCODE) { throw 'there is no installer' }
+          $about = @{ version = Get-Content -Raw build/Release/version.txt; sha256 = (Get-FileHash build/Release/offscreen-plugins-setup.exe).Hash.ToLower() }
+          [IO.File]::WriteAllText("$pwd/build/Release/latest.json", ($about | ConvertTo-Json -Compress))
       - name: Install the program, replace it and remove it
         timeout-minutes: 6
         run: |
@@ -83,6 +85,9 @@ jobs:
           Start-Sleep 5
           ./plugin-host/tests/picture.ps1 "$pwd/tour/installer.png"
           Get-Process offscreen-plugins-setup* | Stop-Process
+      - name: Let the program update itself
+        timeout-minutes: 12
+        run: ./plugin-host/tests/update_test.ps1 build "$pwd/build/plugins"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -94,18 +99,20 @@ jobs:
           path: |
             build/Release/offscreen-plugins-setup.exe
             build/Release/version.txt
+            build/Release/latest.json
   linux:  # only for the tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S plugin-host -B build -DOFFSCREEN_TEST_PLUGINS=ON && cmake --build build -j
+      - run: cmake -S plugin-host -B build -DOFFSCREEN_TEST_PLUGINS=ON "-DOFFSCREEN_VERSION=2026-12-28 aaaaaaa" && cmake --build build -j
       - run: timeout 60 build/tests/host_tests build/plugins
         env:
           OFFSCREEN_PLUGINS_PATH: build/plugins
       - run: npm ci
         working-directory: server
       - run: timeout 120 node plugin-host/tests/server_test.mjs build/offscreen-plugins "$PWD/build/plugins"
+      - run: timeout 120 node plugin-host/tests/update_test.mjs build/offscreen-plugins "$PWD/build/plugins"
   release:  # one release, which always holds the program of the main branch
     if: github.event_name == 'push'
     needs: [windows, linux]
@@ -123,4 +130,5 @@ jobs:
       - run: |
           gh release view plugin-program > /dev/null 2>&1 || gh release create plugin-program --target "$GITHUB_SHA" --title "Plugin program for Windows" --notes "See [how to install it](https://github.com/$GITHUB_REPOSITORY/tree/main/plugin-host#install)."
           gh release upload plugin-program offscreen-plugins-setup.exe version.txt --clobber
+          gh release upload plugin-program latest.json --clobber  # last, because the programs look at it
           gh workflow run cloudflare.yml --ref main  # the site offers it for download
