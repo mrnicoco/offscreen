@@ -14,7 +14,7 @@ namespace {
 constexpr const wchar_t* kName = L"Offscreen Plugins";
 constexpr const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr UINT kIcon = WM_APP + 1, kStatus = WM_APP + 2, kShow = WM_APP + 3, kSearch = WM_APP + 4, kLogged = WM_APP + 5, kAwake = WM_APP + 6;
-enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kLog, kQuit, kStay, kBattery, kSleep };
+enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kLog, kQuit = 108, kStay, kBattery, kSleep };  // the installer says kQuit too
 
 std::wstring self() { wchar_t s[32768]; GetModuleFileNameW(nullptr, s, 32768); return s; }
 
@@ -51,11 +51,12 @@ class Tray {
       return t ? t->heard(w, m, a, b) : DefWindowProcW(w, m, a, b);
     };
     c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"OffscreenPlugins", c.hbrBackground = HBRUSH(COLOR_WINDOW + 1);
-    c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.hIcon = icon_ = LoadIconW(nullptr, IDI_APPLICATION);
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.hIcon = LoadIconW(c.hInstance, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
     INITCOMMONCONTROLSEX bars { sizeof bars, ICC_PROGRESS_CLASS };
     InitCommonControlsEx(&bars);
     dpi_ = GetDpiForSystem();
+    icon_ = HICON(LoadImageW(c.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi_), GetSystemMetricsForDpi(SM_CYSMICON, dpi_), 0));
     RECT r { 0, 0, px(560), px(516) };
     AdjustWindowRectExForDpi(&r, WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi_);
     window_ = CreateWindowW(c.lpszClassName, kName, WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);

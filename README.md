@@ -118,4 +118,8 @@ Run the server as above, and the interface with `npm run dev` in `ui/`. It opens
 
 The guides of [`engine/`](engine/README.md#in-a-web-page), [`server/`](server/README.md#tests) and [`plugin-host/`](plugin-host/README.md#build-and-test) explain the tests of the WebAssembly engine, the Cloudflare version and the plugin program. GitHub runs all of them on pull requests, those of the plugin program only when it changes.
 
+## Licence
+
+Offscreen is free software under the [GNU Affero General Public License, version 3](LICENSE). Whoever changes it and passes it on, or lets others use it over a network, has to offer them the changed source under the same licence.
+
 VST is a registered trademark of Steinberg Media Technologies GmbH.

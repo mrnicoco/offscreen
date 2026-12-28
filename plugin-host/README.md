@@ -4,10 +4,10 @@ It plays the VST 3 plugins of a Windows computer for Offscreen. The server sends
 
 ## Install
 
-1. In the Studio, click "Studio PC" in the top bar, then "Download the program for Windows". [It is on GitHub too](https://github.com/mrnicoco/offscreen/releases/download/plugin-program/offscreen-plugins.exe). Start it. It needs 64-bit Windows 10 or 11. It is not signed, so Windows asks once: choose "More info", then "Run anyway".
+1. In the Studio, click "Studio PC" in the top bar, then "Download the program for Windows". [It is on GitHub too](https://github.com/mrnicoco/offscreen/releases/download/plugin-program/offscreen-plugins-setup.exe). Start it. It installs the program for you alone, without administrator rights. It needs 64-bit Windows 10 or 11. It is not signed, so Windows asks once: choose "More info", then "Run anyway".
 2. Type the address of your server, and the password in the page that opens.
 
-The Studio says "update ready" when it offers a newer one than the PC has. Quit the old one before you start it.
+The Studio says "update ready" when it offers a newer one than the PC has. Download it and start it: it replaces the old one, and keeps the login and the list of plugins. To remove the program, use "Installed apps" in the settings of Windows.
 
 It then stays beside the clock and connects by itself. It only calls out to the server, and nothing on the home network is opened. The first search opens every plugin once, so it can take some minutes, and some plugins may ask for their licence. The window of the program and the icon beside the clock show how far it is, and which plugin is being checked.
 
@@ -47,5 +47,7 @@ build/tests/host_tests build/plugins                                          # 
 node plugin-host/tests/server_test.mjs build/offscreen-plugins build/plugins  # after "npm ci" in server/
 build/tests/tour <folder>                                                     # plays every installed plugin
 ```
+
+[Inno Setup](https://jrsoftware.org/isinfo.php) makes the installer from `installer/offscreen.iss`, and `tests/installer_test.ps1` tries it.
 
 It also builds on Linux, for the tests, but without windows. It uses Steinberg's VST 3 SDK (MIT licence), curl and JSON for Modern C++. VST is a registered trademark of Steinberg Media Technologies GmbH.
