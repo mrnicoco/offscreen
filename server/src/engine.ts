@@ -3,7 +3,7 @@ import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child
 import { promisify } from 'node:util'
 import { Mistake, type Obj } from './address.ts'
 
-export type Answer = { reply: Obj; sound: Buffer }  // the sound is 32-bit float stereo at 48 kHz
+export type Answer = { reply: Obj; data: Buffer }  // sound is 32-bit float stereo at 48 kHz
 type Waiting = { done: (a: Answer) => void; fail: (e: Error) => void }
 
 export class Engine {
@@ -49,14 +49,14 @@ export class Engine {
       this.#parts = [all]
       const text = all.readUInt32LE(0)
       if (all.length < 8 + text) return
-      const sound = all.readUInt32LE(4 + text), end = 8 + text + sound
+      const end = 8 + text + all.readUInt32LE(4 + text)
       if (all.length < end) return
       this.#parts = [all.subarray(end)]
       this.#size -= end
       const reply = JSON.parse(all.toString('utf8', 4, 4 + text)) as Obj
       const waiting = this.#waiting.shift()
       if (reply.error !== undefined) waiting?.fail(new Mistake(String(reply.error)))
-      else waiting?.done({ reply, sound: all.subarray(8 + text, end) })
+      else waiting?.done({ reply, data: all.subarray(8 + text, end) })
     }
   }
 }
