@@ -53,7 +53,10 @@ export class Studio extends DurableObject<Env> {
         url, password: this.env.OFFSCREEN_PASSWORD ?? '', store: this.#keep, sound: new Wasm(this.#keep, this.env.RENDERER), readme,
         page: async path => {
           const found = await this.env.PAGES.fetch(new URL(path, url))
-          return found.ok ? new Response(found.body, found) : undefined
+          if (!found.ok) return
+          const headers = new Headers(found.headers)
+          for (const [name, value] of [['x-content-type-options', 'nosniff'], ['x-frame-options', 'DENY'], ['referrer-policy', 'same-origin']]) headers.set(name, value)
+          return new Response(found.body, { status: found.status, headers })
         },
       }).then(app => {
         this.#plugins = new Plugins(app.projects, { computer: () => this.#computer(), pages: id => this.ctx.getWebSockets(id).filter(s => !this.#isComputer(s)) })

@@ -22,18 +22,29 @@ case $bucket in
 esac
 
 set --
+[ ! -f ../ui/dist/index.html ] || set -- --assets ../ui/dist
 if [ -n "${OFFSCREEN_PASSWORD:-}" ]; then
   [ "${#OFFSCREEN_PASSWORD}" -ge 12 ] || { echo "OFFSCREEN_PASSWORD needs 12 characters or more"; exit 1; }
   jq -n '{ OFFSCREEN_PASSWORD: env.OFFSCREEN_PASSWORD }' > "$work/secrets.json"
-  set -- --secrets-file "$work/secrets.json"
+  set -- "$@" --secrets-file "$work/secrets.json"
 else echo "there is no OFFSCREEN_PASSWORD secret, so a studio without a password stays closed"; fi
 quiet npx wrangler deploy "$@"
 echo "deployed"
 
-for try in 1 2 3 4 5 6 7 8 9 10 11 12; do  # a new address takes a moment
-  code=$(curl -s -o "$work/page" -w '%{http_code}' "https://offscreen.$place.workers.dev/" || true)
-  [ "$code" = 200 ] && grep -q 'Log in to your studio' "$work/page" && { echo "online, and it asks for the password"; exit 0; }
-  [ "$code" = 503 ] && { echo "online, and waits for its password"; exit 0; }
+site=https://offscreen.$place.workers.dev
+for try in 1 2 3 4 5 6 7 8 9 10 11 12; do  # the new version takes a moment to arrive everywhere
+  code=$(curl -s -o "$work/page" -w '%{http_code}' "$site/" || true)
+  [ -z "${OFFSCREEN_PASSWORD:-}" ] && [ "$code" = 503 ] && { echo "online, and waits for its password"; exit 0; }
+  [ "$code" = 200 ] && grep -q 'Log in to your studio' "$work/page" && break
   sleep 5
 done
-echo "it does not answer as expected (HTTP $code)"; exit 1
+[ "$code" = 200 ] || { echo "it does not answer as expected (HTTP $code)"; exit 1; }
+[ -n "${OFFSCREEN_PASSWORD:-}" ] || { echo "online, with the password from before"; exit 0; }
+
+# Goes in, and lets the engine answer, which shows that the database and the WebAssembly work there.
+printf %s "$OFFSCREEN_PASSWORD" > "$work/password"
+code=$(curl -s -o /dev/null -w '%{http_code}' -c "$work/cookies" --data-urlencode "password@$work/password" "$site/login")
+[ "$code" = 303 ] || { echo "the login fails (HTTP $code)"; exit 1; }
+curl -s -b "$work/cookies" "$site/api/catalogue" | jq -e .effects > /dev/null || { echo "the engine does not answer"; exit 1; }
+curl -s -b "$work/cookies" "$site/api/projects" | jq -e 'type == "array"' > /dev/null || { echo "the projects can't be read"; exit 1; }
+echo "online: the login, the engine and the projects answer"

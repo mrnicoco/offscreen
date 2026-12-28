@@ -32,10 +32,17 @@ jobs:
           JSON_INCLUDE="$RUNNER_TEMP/include" sh engine/wasm/build.sh
       - run: npm ci && npm run check && npm run test:cloudflare
         working-directory: server
+      - name: Build the interface
+        run: |
+          [ -f ui/package.json ] || { echo "the interface is not in this branch yet"; exit 0; }
+          cd ui && npm ci && npm run build
       - uses: actions/upload-artifact@v4
         with:
-          name: engine
-          path: engine/wasm/dist
+          name: built
+          path: |
+            engine/wasm/dist
+            ui/dist
+            README.md
   deploy:
     needs: test
     if: github.event_name != 'pull_request'
@@ -51,8 +58,7 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - uses: actions/download-artifact@v4
         with:
-          name: engine
-          path: engine/wasm/dist
+          name: built
       - run: npm ci
         working-directory: server
       - name: Put it online
