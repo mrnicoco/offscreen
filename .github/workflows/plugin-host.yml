@@ -16,7 +16,14 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S plugin-host -B build -A x64 -DOFFSCREEN_TEST_PLUGINS=ON "-DOFFSCREEN_VERSION=$(git log -1 --format=%cs) $(git rev-parse --short HEAD)"
+        with:
+          fetch-depth: 0  # for the version
+      - name: Configure
+        run: |  # a version is the last change of the program itself, so that nobody is asked to install the same one again
+          $version = git log -1 --format='%cs %h' -- plugin-host/src plugin-host/CMakeLists.txt
+          cmake -S plugin-host -B build -A x64 -DOFFSCREEN_TEST_PLUGINS=ON "-DOFFSCREEN_VERSION=$version"
+          New-Item -ItemType Directory -Force build/Release | Out-Null
+          [IO.File]::WriteAllText("$pwd/build/Release/version.txt", $version)
       - run: cmake --build build --config Release --parallel
       - run: ./build/tests/Release/host_tests.exe "$pwd/build/plugins"
         timeout-minutes: 3
@@ -66,7 +73,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: offscreen-plugins-windows
-          path: build/Release/offscreen-plugins.exe
+          path: |
+            build/Release/offscreen-plugins.exe
+            build/Release/version.txt
   linux:  # only for the tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -85,6 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -94,4 +104,5 @@ jobs:
           name: offscreen-plugins-windows
       - run: |
           gh release view plugin-program > /dev/null 2>&1 || gh release create plugin-program --target "$GITHUB_SHA" --title "Plugin program for Windows" --notes "See [how to install it](https://github.com/$GITHUB_REPOSITORY/tree/main/plugin-host#install)."
-          gh release upload plugin-program offscreen-plugins.exe --clobber
+          gh release upload plugin-program offscreen-plugins.exe version.txt --clobber
+          gh workflow run cloudflare.yml --ref main  # the site offers it for download

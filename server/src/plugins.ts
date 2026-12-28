@@ -48,7 +48,7 @@ export type Wish = z.infer<typeof wish>
 export const isWish = (w: { do: string }): w is Wish => wishes.some(x => x.shape.do.value === w.do)
 
 const layer = z.string(), project = z.string(), key = z.string().regex(/^[0-9a-f]{32}$/), list = z.array(z.record(z.string(), z.json()))
-const about = { computer: z.string(), shows: z.boolean().default(false), plugins: list }  // an older program can't show its windows elsewhere
+const about = { computer: z.string(), shows: z.boolean().default(false), version: z.string().max(100).default(''), plugins: list }  // an older program can't show its windows elsewhere
 const news = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), protocol: z.number(), ...about }),
   z.object({ type: z.literal('plugins'), ...about }), z.object({ type: z.literal('ready'), ...about }),
@@ -90,7 +90,7 @@ export class Plugins {
   #projects: Projects
   #lines: Lines
   #scan: { done: number; of: number; name: string } | undefined  // how far the search for plugins is
-  #known: { computer: string; shows: boolean; searching: boolean; plugins: Obj[] } | undefined
+  #known: { computer: string; shows: boolean; version: string; searching: boolean; plugins: Obj[] } | undefined
   #missed = false  // whether the computer was silent for a while, and jobs did not reach it
   #writing: Promise<unknown> = Promise.resolve()
   #layers = new Map<string, Set<string>>()  // those that the computer was told about, for each project
@@ -169,7 +169,7 @@ export class Plugins {
     const m = news.parse(JSON.parse(data))
     switch (m.type) {
       case 'hello': case 'plugins': case 'ready':
-        this.#known = { computer: m.computer, shows: m.shows, searching: m.type !== 'ready', plugins: m.plugins }
+        this.#known = { computer: m.computer, shows: m.shows, version: m.version, searching: m.type !== 'ready', plugins: m.plugins }
         if (m.type !== 'plugins') this.#scan = undefined
         this.#tell(this.#lines.pages(), this.#state())
         if (m.type === 'hello' || (m.type === 'ready' && this.#missed)) { this.#missed = false; await this.#all() }

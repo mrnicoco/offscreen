@@ -136,7 +136,7 @@ void Host::look() {
     news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || again_; });
   }
 }
-void Host::sayPlugins(const char* type) { say({ { "type", type }, { "shows", true }, { "computer", computerName() }, { "plugins", library_.list() } }); }
+void Host::sayPlugins(const char* type) { say({ { "type", type }, { "shows", true }, { "version", OFFSCREEN_VERSION }, { "computer", computerName() }, { "plugins", library_.list() } }); }
 
 void Host::sayProgress() {
   Progress p;
@@ -176,7 +176,7 @@ void Host::stayConnected() {
         if (stop_ || abandon_) throw Error("interrupted");
         tries = 0;
         tell("Connected to " + server);
-        say({ { "type", "hello" }, { "protocol", kProtocol }, { "shows", true }, { "computer", computerName() }, { "plugins", library_.list() } });
+        say({ { "type", "hello" }, { "protocol", kProtocol }, { "shows", true }, { "version", OFFSCREEN_VERSION }, { "computer", computerName() }, { "plugins", library_.list() } });
         if (looked_) sayPlugins("ready"); else sayProgress();
         post([this] {                             // the server sends again what it still wants
           for (auto& [name, l] : layers_) l->wishes.clear();

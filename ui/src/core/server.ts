@@ -25,7 +25,7 @@ export type LinkEvents = PlayerEvents & {
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
   baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
-  computer(online: boolean, searching: boolean, scan: Scan | null, name?: string, plugins?: Plugin[], shows?: boolean): void  // whether the studio PC is there, and what it has, if the server knows it by now
+  computer(online: boolean, searching: boolean, scan: Scan | null, name?: string, plugins?: Plugin[], shows?: boolean, version?: string): void  // whether the studio PC is there, and what it has, if the server knows it by now
   scanning(scan: Scan): void
   described(plugin: string, from: number, parameters: Parameter[]): void
   window(at: string, open: boolean): void
@@ -79,7 +79,7 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
       case 'baking': return events.baking(m.key, m.done)
-      case 'plugins': return events.computer(m.online === true, m.searching === true, m.scan ?? null, m.computer, m.plugins, m.shows)
+      case 'plugins': return events.computer(m.online === true, m.searching === true, m.scan ?? null, m.computer, m.plugins, m.shows, m.version)
       case 'scanning': return events.scanning({ done: m.done, of: m.of, name: m.name })
       case 'described': return events.described(m.plugin, m.from, m.parameters)
       case 'window': return events.window(m.at, m.open)

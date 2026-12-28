@@ -47,4 +47,9 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -c "$work/cookies" --data-urlencod
 [ "$code" = 303 ] || { echo "the login fails (HTTP $code)"; exit 1; }
 curl -s -b "$work/cookies" "$site/api/catalogue" | jq -e .effects > /dev/null || { echo "the engine does not answer"; exit 1; }
 curl -s -b "$work/cookies" "$site/api/projects" | jq -e 'type == "array"' > /dev/null || { echo "the projects can't be read"; exit 1; }
+if [ -f ../ui/dist/program/version.txt ]; then
+  curl -s -b "$work/cookies" -o "$work/program" "$site/program/offscreen-plugins.exe"
+  cmp -s "$work/program" ../ui/dist/program/offscreen-plugins.exe || { echo "the plugin program can't be downloaded"; exit 1; }
+  echo "the plugin program is $(cat ../ui/dist/program/version.txt)"
+fi
 echo "online: the login, the engine and the projects answer"
