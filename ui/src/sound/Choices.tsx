@@ -1,9 +1,10 @@
 // The settings of a part that are a choice, a switch or a whole number.
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { type MenuItem, openMenu } from '../controls/menu.tsx'
 import { Typed } from '../controls/Setting.tsx'
 import { studio } from '../core/studio.ts'
-import { type Found, layerName, type LayerRow, resolve } from './address.ts'
+import { useStudio } from '../core/useStudio.ts'
+import { type Found, layerName, type LayerRow, resolve, title } from './address.ts'
 import { type Choice, choicesOf } from './choices.ts'
 import { flip, listenTargets } from './edits.ts'
 import { isObj, type Json, type Obj } from './types.ts'
@@ -14,10 +15,19 @@ export const layerItems = (rows: LayerRow[], run: (at: string) => void, chosen?:
   rows.map(r => ({ label: `${'\u2003'.repeat(r.depth)}${layerName(r.layer)}`, ...(chosen === undefined ? {} : { checked: r.at === chosen }), run: () => run(r.at) }))
 export const nameAt = (at: string) => resolve(project(), studio.state.catalogue!, at)?.name ?? at
 
-export function Choices({ found, only }: { found: Found; only?: (c: Choice) => boolean }) {
-  if (!isObj(found.value)) return null
-  const all = choicesOf(found.kind, found.value).filter(only ?? (() => true))
-  return all.length > 0 && <div className="choices">{all.map(c => <One key={c.name} found={found} item={found.value as Obj} choice={c} />)}</div>
+export const signalName = (s: { id: string; name?: string }) => s.name ?? title(s.id)
+
+// Turns an effect or a movement off without losing it.
+export function Power({ found }: { found: Found }) {
+  const off = isObj(found.value) && found.value.bypass === true, does = off ? 'Turn on' : 'Turn off'
+  return <button className="power" aria-pressed={!off} aria-label={`${does} ${found.name}`} title={does} onClick={() => studio.edit(`Turned ${off ? 'on' : 'off'} ${wordsOf(found)}`, [flip(found.at, 'bypass', !off)])}><span /></button>
+}
+
+export function Choices({ found, only, children }: { found: Found; only?: (c: Choice) => boolean; children?: ReactNode }) {
+  const catalogue = useStudio(s => s.catalogue)
+  if (!isObj(found.value) || !catalogue) return null
+  const all = choicesOf(catalogue, found.kind, found.value).filter(only ?? (() => true))
+  return (all.length > 0 || children) && <div className="choices">{all.map(c => <One key={c.name} found={found} item={found.value as Obj} choice={c} />)}{children}</div>
 }
 
 function One({ found, item, choice: c }: { found: Found; item: Obj; choice: Choice }) {
@@ -44,6 +54,12 @@ function One({ found, item, choice: c }: { found: Found; item: Obj; choice: Choi
       ...(c.none ? [{ label: c.none, checked: !chosen, run: () => { if (chosen) studio.edit(`${c.title} of ${wordsOf(found)}: ${c.none!.toLowerCase()}`, [{ op: 'unset', at }]) } }] : []),
       ...layerItems(listenTargets(project(), found.layer), to => set(to, nameAt(to)), chosen),
     ], c.title)}>{c.title} {chosen ? nameAt(chosen) : (c.none ?? '…').toLowerCase()}</button>
+  }
+  if (c.kind === 'signal') {
+    const all = studio.state.project?.signals ?? [], chosen = all.find(s => s.id === value)
+    return <button className="button small" aria-haspopup="menu" title={c.title} onClick={e => openMenu(e.currentTarget, [
+      { title: 'Follow in the film' }, ...all.map(s => ({ label: signalName(s), checked: s === chosen, run: () => set(s.id, signalName(s)) })),
+    ], c.title)}>{c.title} {chosen ? signalName(chosen) : '…'}</button>
   }
   const now = c.options.find(o => o.value === (value ?? c.initial))
   return <button className="button small" aria-haspopup="menu" title={c.title} aria-label={`${c.title}: ${now?.title}`}

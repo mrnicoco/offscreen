@@ -18,7 +18,7 @@ const titles: { [name: string]: string } = {
   level_db: 'Level', pan: 'Position', hz: 'Frequency', cutoff_hz: 'Cutoff', threshold_db: 'Threshold', knee_db: 'Knee', makeup_db: 'Make-up',
   input_db: 'Input', output_db: 'Output', ceiling_db: 'Ceiling', drive_db: 'Drive', gain_db: 'Gain', q: 'Sharpness', fm: 'FM', detune_cents: 'Detune',
   dark_hz: 'Darkness', thin_hz: 'Thinness', cross: 'Ping-pong', damping_hz: 'Damping', floor_db: 'Silent at', full_db: 'Full at',
-  offset_s: 'Start at', filter_octaves: 'Filter amount', eq: 'Equaliser', lfo: 'LFO', envelope: 'Envelope', follow: 'Follower', file: 'Recording',
+  offset_s: 'Start at', filter_octaves: 'Filter amount', fade_in_s: 'Fades in', smooth_ms: 'Smoothness', floor: 'Lowest at', full: 'Highest at', signal: 'Film', eq: 'Equaliser', lfo: 'LFO', envelope: 'Envelope', follow: 'Follower', file: 'Recording',
 }
 // "attack_ms" is "Attack". Ids written by hand, such as "room-for-drums", become "Room for drums".
 export function title(name: string): string {
@@ -45,7 +45,8 @@ const specsOf = (catalogue: Catalogue, kind: Kind, item: Obj, moves?: Spec): Spe
   if (kind === 'band') return catalogue.equaliser_band
   if (kind === 'send') return catalogue.send
   if (kind === 'plugin') return {}
-  const own = catalogue.modulators[type] ?? {}
+  let own = catalogue.modulators[type] ?? {}
+  if (type === 'signal') own = { ...own, floor: { ...own.floor, low: 0, high: 1 }, full: { ...own.full, low: 0, high: 1 } }  // what is measured goes from 0 to 1
   if (!moves || !own.depth) return own
   const span = moves.high - moves.low  // a depth is in the unit of what it moves
   return { ...own, depth: { initial: own.depth.initial, low: -span, high: span, unit: moves.unit, depth: true } }

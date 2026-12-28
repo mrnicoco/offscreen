@@ -17,6 +17,7 @@
 .card > header .button.quiet, .column > header .button.quiet, .mover > header .button.quiet, .part > header .button.quiet { height: 24px; padding: 0 6px; }
 .card > .body, .column > .body { flex: 1; min-height: 0; display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; overflow-y: auto; }
 .card.effect > header { padding-left: 6px; }
+.mover[data-off] > :not(header), .mover[data-off] .wavelet { opacity: .5; }
 .card[data-off] > .body { opacity: .5; }
 .card .grab { cursor: grab; line-height: 32px; touch-action: none; }
 .card .kind { display: flex; align-items: center; gap: 6px; height: 24px; margin-left: -6px; padding: 0 8px; font-size: 14px; font-weight: 600; }

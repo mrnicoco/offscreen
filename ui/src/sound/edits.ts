@@ -28,9 +28,9 @@ const layerAt = (project: Obj, catalogue: Catalogue, at: string): Obj => {
 
 // ---- What moves a setting
 
-export type Movement = 'lfo' | 'random' | 'envelope' | 'follow'
+export type Movement = 'lfo' | 'random' | 'envelope' | 'follow' | 'signal'
 export const movements: { type: Movement; name: string }[] = [
-  { type: 'lfo', name: 'LFO' }, { type: 'envelope', name: 'Envelope' }, { type: 'random', name: 'Random' }, { type: 'follow', name: 'A sound' },
+  { type: 'lfo', name: 'LFO' }, { type: 'envelope', name: 'Envelope' }, { type: 'random', name: 'Random' }, { type: 'follow', name: 'A sound' }, { type: 'signal', name: 'The film' },
 ]
 
 // A first depth that is clearly heard and not extreme, in the unit of the setting.
@@ -41,15 +41,22 @@ export function firstDepth(spec: Spec, base: number): number {
   return Number(Math.min(by, span / 4).toPrecision(2))
 }
 
-export function addMovement(found: Found, type: Movement, options: { depth?: number; track?: string } = {}): { ops: Op[]; at: string } {
+export function addMovement(found: Found, type: Movement, options: { depth?: number; track?: string; signal?: string } = {}): { ops: Op[]; at: string } {
   const value = isObj(found.value) ? found.value : {}, list = objects(value.modulators)
   const depth = options.depth ?? firstDepth(found.spec!, baseOf(found.value, found.spec!))
-  const id = fresh([...list.map(idOf), 'value', 'curve', 'modulators'], type === 'follow' ? 'follower' : type)
+  const id = fresh([...list.map(idOf), 'value', 'curve', 'modulators'], type === 'follow' ? 'follower' : type === 'signal' ? options.signal || 'film' : type)
   const item: Obj = type === 'lfo' ? { id, type: 'lfo', shape: 'sine', rate_hz: 1, depth }
     : type === 'random' ? { id, type: 'lfo', shape: 'drift', seed: list.length + 1, rate_hz: 2, depth }
     : type === 'envelope' ? { id, type: 'envelope', attack_s: 0.05, decay_s: 1, depth }
+    : type === 'signal' ? { id, type: 'signal', signal: options.signal ?? '', depth }
     : { id, type: 'follow', track: options.track ?? '', depth: -depth }
   return { ops: [{ op: 'add', to: `${found.at}/modulators`, item }], at: join(found.at, id) }
+}
+
+// Counts the turns of an LFO in seconds, beats or frames. The speed stays close to what it was.
+export function setSpeed(at: string, m: Obj, unit: 'seconds' | 'beats' | 'frames', count: number): Op[] {
+  const left = ['rate_hz', 'every_beats', 'every_frames'].filter(name => m[name] !== undefined).map((name): Op => ({ op: 'unset', at: `${at}/${name}` }))
+  return [...left, { op: 'set', at: `${at}/${unit === 'seconds' ? 'rate_hz' : `every_${unit}`}`, value: count }]
 }
 
 export const setCurve = (at: string, curve: Point[]): Op => (curve.length ? { op: 'set', at: `${at}/curve`, value: curve as Json } : { op: 'unset', at: `${at}/curve` })

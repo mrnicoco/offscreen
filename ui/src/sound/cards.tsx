@@ -9,7 +9,7 @@ import { studio } from '../core/studio.ts'
 import { useDrop } from '../core/useDrop.ts'
 import { useStudio } from '../core/useStudio.ts'
 import { type Found, layerName, settingsOf, title } from './address.ts'
-import { Choices, layerItems, nameAt, project } from './Choices.tsx'
+import { Choices, layerItems, nameAt, Power, project } from './Choices.tsx'
 import { EffectGraph, hasGraph } from './EffectGraph.tsx'
 import { addEffect, addSend, flip, fresh, moveEffect, newSources, sendTargets } from './edits.ts'
 import { partsOf, push } from './feel.ts'
@@ -168,7 +168,7 @@ export function EffectCard({ at }: { at: string }) {
   const effect = found.value as Obj, type = String(effect.type), off = effect.bypass === true
   return <section ref={card} className="card effect" data-card={at} data-off={off || undefined}>
     <header>
-      <button className="power" aria-pressed={!off} aria-label={`${off ? 'Turn on' : 'Turn off'} ${found.name}`} title={off ? 'Turn on' : 'Turn off'} onClick={() => studio.edit(`Turned ${off ? 'on' : 'off'} ${wordsOf(found)}`, [flip(at, 'bypass', !off)])}><span /></button>
+      <Power found={found} />
       <h3 className="grab grow" title="Drag to move it. Alt copies it." onPointerDown={e => { if (!e.button) startDrag(e, { kind: 'effect', at }, { label: found.name }) }}>{found.name}</h3>
       <button className="button quiet small" aria-label={`Remove ${found.name}`} title="Remove" onClick={() => { studio.select({ setting: null }); studio.edit(`Removed ${wordsOf(found)}`, [{ op: 'remove', at }]) }}><Icon name="close" size={11} /></button>
     </header>

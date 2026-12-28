@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test as check } from 'node:test'
 import { apply, type Obj as ServerObj } from '../../../server/src/address.ts'
+import { Tempo } from '../core/time.ts'
 import { chain, layers, resolve, settingsOf } from './address.ts'
 import { startOf } from './clock.ts'
 import * as curve from './curve.ts'
 import * as edits from './edits.ts'
-import { curveAt, isMoved, reach, valueAt, type Point } from './evaluate.ts'
+import { type Around, curveAt, isMoved, reach, valueAt, type Point } from './evaluate.ts'
 import type { Obj, Op } from './types.ts'
 
 const engine = process.env.OFFSCREEN_ENGINE ?? join(import.meta.dirname, '../../../build/offscreen')
@@ -80,24 +81,42 @@ test('a setting moves as it does in the engine', () => {
     envelope: { value: -30, modulators: [{ type: 'envelope', attack_s: 0.3, hold_s: 0.2, decay_s: 1.5, depth: 20 }] },
     clipped: { value: -110, modulators: [{ type: 'lfo', shape: 'square', rate_hz: 1, depth: 100 }] },
   }
-  const folder = mkdtempSync(join(tmpdir(), 'offscreen-'))
+  compare(settings, {}, around)
+})
+
+test('it moves with the beats, the frames and what was measured in the film', () => {
+  if (!catalogue.modulators.signal) return  // an engine from before these
+  const signals = [{ id: 'light', rate: 10, values: Array.from({ length: 21 }, (_, i) => (i * 7 % 11) / 10) }]
+  const music = { fps: 25, tempo: [{ beat: 0, bpm: 90 }, { beat: 2, bpm: 200 }], signals }, tempo = new Tempo(music), start = 0.4
+  const by = (m: Obj): Obj => ({ value: -20, modulators: [m] })
+  compare({
+    beats: by({ type: 'lfo', every_beats: 0.75, depth: 9 }),
+    frames: by({ type: 'lfo', shape: 'saw', every_frames: 8, phase: 0.2, depth: 9 }),
+    'fades in': by({ type: 'lfo', rate_hz: 4, fade_in_s: 1, depth: 9 }),
+    light: by({ type: 'signal', signal: 'light', smooth_ms: 250, floor: 0.1, full: 0.8, depth: 15 }),
+    'sharp light': by({ type: 'signal', signal: 'light', smooth_ms: 0, depth: { value: 5, curve: [[0, 0], [1, 8]] } }),
+    off: by({ type: 'signal', signal: 'light', bypass: true, depth: 15 }),
+  }, music, { ...around, start: () => start, beats: t => tempo.beats(t), fps: 25, signals: { light: signals[0] } }, start)
+})
+
+// Plays each setting as the level of a steady sound, and compares what is heard with what is drawn.
+function compare(settings: { [name: string]: Obj }, more: object, around: Around, start = 0) {
+  const folder = mkdtempSync(join(tmpdir(), 'offscreen-')), spec = catalogue.layer.level_db
   try {
     // A square wave of 0 Hz is a steady signal, so the sound that comes out is the level itself.
     for (const [name, level_db] of Object.entries(settings)) {
-      const project = { offscreen: 1, length_seconds: 2, tracks: [{ id: 'x', level_db, source: { type: 'tone', wave: 'square', hz: 0, attack_s: 0 } }] }
+      const project = { offscreen: 1, length_seconds: 2, ...more, tracks: [{ id: 'x', start, level_db, source: { type: 'tone', wave: 'square', hz: 0, attack_s: 0 } }] }
       writeFileSync(join(folder, 'p.json'), JSON.stringify(project))
       execFileSync(engine, ['render', join(folder, 'p.json'), join(folder, 'p.wav')], { stdio: 'pipe' })
-      const wav = readWav(join(folder, 'p.wav'))
-      for (let t = 0.0125; t < 1.99; t += 0.0131) {
-        const i = Math.round(t * 48000 / 16) * 16 + 15, heard = Math.abs(wav.at(i)), db = valueAt(level_db, catalogue.layer.level_db, (i + 1) / 48000, around)
-        const expected = db <= -120 ? 0 : 10 ** (db / 20)
-        const near = [-0.0007, 0.0007].map(d => { const x = valueAt(level_db, catalogue.layer.level_db, (i + 1) / 48000 + d, around); return 10 ** (x / 20) })
-        const slack = 1e-3 * Math.max(1, expected) + Math.max(...near.map(n => Math.abs(n - expected)))
-        assert.ok(Math.abs(heard / wav.unit - expected) <= slack, `${name} at ${t.toFixed(3)} s: ${heard / wav.unit} is heard, ${expected} is drawn`)
+      const wav = readWav(join(folder, 'p.wav')), drawn = (t: number) => { const db = valueAt(level_db, spec, t - start, around); return db <= -120 ? 0 : 10 ** (db / 20) }
+      for (let t = start + 0.0125; t < 1.99; t += 0.0131) {
+        const i = Math.round(t * 48000 / 16) * 16 + 15, heard = Math.abs(wav.at(i)) / wav.unit, at = (i + 1) / 48000, expected = drawn(at)
+        const slack = 1e-3 * Math.max(1, expected) + Math.max(...[-0.0007, 0.0007].map(d => Math.abs(drawn(at + d) - expected)))
+        assert.ok(Math.abs(heard - expected) <= slack, `${name} at ${t.toFixed(3)} s: ${heard} is heard, ${expected} is drawn`)
       }
     }
   } finally { rmSync(folder, { recursive: true }) }
-})
+}
 
 function readWav(path: string) {
   const b = readFileSync(path)
