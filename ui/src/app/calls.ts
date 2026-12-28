@@ -23,5 +23,6 @@ export const calls: (Call & { run: () => void })[] = [
   { name: 'Undo', hint: 'your last change', words: 'back', run: () => studio.undo() },
   { name: 'Redo', words: 'again', run: () => studio.redo() },
   { name: 'Show the history', words: 'changes versions restore', run: () => side.set({ tab: 'history' }) },
+  { name: 'Search for new plugins', hint: 'on the studio PC', words: 'vst scan instruments effects windows computer', run: () => studio.searchPlugins() },
   { name: 'Open the mixer', words: 'faders levels', run: () => studio.show('mixer') },
 ]

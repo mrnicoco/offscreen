@@ -27,6 +27,7 @@ export type State = {
   message: string | null
   baking: { [key: string]: number }         // how far a recording is, from 0 to 1
   computer: boolean | null                  // whether the studio PC is there, once it is known
+  computerName: string
   plugins: Plugin[]                         // what it has
   searching: boolean                        // and whether it still looks for more
   scan: Scan | null                         // how far that is
@@ -43,7 +44,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], bakes: [], connection: 'none', message: null, baking: {}, computer: null, computerName: '', plugins: [], searching: false, scan: null, windows: [], opening: [], moved: {},
 }
 
 export class Studio {
@@ -121,7 +122,10 @@ export class Studio {
       mistake: (message: string, ref?: number) => { const at = this.#wishes.get(ref ?? 0); if (at) this.#set({ opening: this.state.opening.filter(w => w !== at) }); this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
       baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
-      computer: (computer, plugins, searching, scan) => { if (!computer) this.#described.clear(); this.#set({ computer, plugins, searching, scan, ...(computer ? {} : { windows: [], opening: [], baking: {} }) }) },
+      computer: (computer, searching, scan, computerName = this.state.computerName, plugins = this.state.plugins) => {
+        if (!computer) this.#described.clear()
+        this.#set({ computer, searching, scan, computerName, plugins, ...(computer ? {} : { computerName: '', plugins: [], windows: [], opening: [], baking: {} }) })
+      },
       scanning: scan => this.#set({ scan, searching: true }),
       described: (plugin, from, parameters) => {
         this.#parameters = { ...this.#parameters, [plugin.toUpperCase()]: [...(this.#parameters[plugin.toUpperCase()] ?? []).slice(0, from), ...parameters] }
