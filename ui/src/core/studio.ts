@@ -3,7 +3,7 @@ import { apply, untouched } from '../../../server/src/address.ts'
 import { share } from './same.ts'
 import type { Listen, Player, Range, Waveform } from './player.ts'
 import { connect, type Link, readCatalogue } from './server.ts'
-import type { Catalogue, Edit, Obj, Op, Project } from './types.ts'
+import type { Bake, Catalogue, Edit, Obj, Op, Project } from './types.ts'
 
 // What the person has in hand. `layer` is the address of a layer or "master", `setting` of one setting,
 // and `items` are clips and placements, such as "boom/clips/first" or "drums/source/placements/verse".
@@ -23,6 +23,9 @@ export type State = {
   lanes: string[]   // the settings whose automation is open on the timeline
   connection: 'none' | 'opening' | 'open' | 'lost'
   message: string | null
+  bakes: Bake[]                             // of the layers with plugins
+  baking: { [key: string]: number }         // how far a recording is, from 0 to 1
+  computer: boolean | null                  // whether the studio PC is there, once it is known
 }
 
 // A drag of a knob, a clip or a note: any number of updates, then one edit. Each update replaces the one before.
@@ -33,7 +36,7 @@ type Pending = { ref: number; label: string; ops: Op[]; undoes?: number }
 
 const start: State = {
   id: null, project: null, edits: [], catalogue: null, selection: { layer: 'master', setting: null, items: [] }, playing: false,
-  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], connection: 'none', message: null,
+  loop: { from: 0, to: 0, on: false }, listen: {}, tab: 'sound', lanes: [], connection: 'none', message: null, bakes: [], baking: {}, computer: null,
 }
 
 export class Studio {
@@ -97,6 +100,9 @@ export class Studio {
       done: ref => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show() },
       mistake: (message: string, ref?: number) => { this.#pending = this.#pending.filter(p => p.ref !== ref); this.#show(); this.tell(message.charAt(0).toUpperCase() + message.slice(1)) },
       playing: playing => this.#set({ playing }),
+      bakes: bakes => { const waits = new Set(bakes.filter(b => b.state !== 'ready').map(b => b.key)); this.#set({ bakes, baking: Object.fromEntries(Object.entries(this.state.baking).filter(([key]) => waits.has(key))) }) },
+      baking: (key, done) => this.#set({ baking: { ...this.state.baking, [key]: done } }),
+      computer: computer => this.#set({ computer }),
       lost: () => {
         if (!mine()) return
         this.#set({ connection: 'lost' })

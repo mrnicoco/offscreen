@@ -62,6 +62,11 @@
 .switches > button[aria-pressed=true] { background: var(--ink); color: #fff; }
 .switches > [data-what=solo][aria-pressed=true] { background: #ffd34d; color: var(--ink); }
 
+.card.recording { width: 290px; }
+.card.recording > .body { gap: 8px; }
+.card.recording [data-waits] { color: var(--move-text); }
+.card.recording progress { width: 100%; height: 6px; accent-color: var(--move); }
+
 /* What moves a setting. */
 .column { background: var(--move-pale); }
 .column > header { background: none; height: 34px; }

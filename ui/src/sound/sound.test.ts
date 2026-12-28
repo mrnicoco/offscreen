@@ -58,6 +58,12 @@ test('an address is found at any depth, with its range and unit', () => {
   assert.deepEqual(settingsOf(catalogue, resolve(film(), catalogue, 'boom/to-hall')!).map(s => s.at), ['boom/to-hall/level_db'])
 })
 
+test('a project without a master has one that stays the same', () => {
+  const { master: _, ...project } = film()
+  assert.ok(resolve(project, catalogue, 'master')!.value)
+  assert.equal(resolve(project, catalogue, 'master')!.value, resolve(project, catalogue, 'master')!.value)
+})
+
 test('a synth without oscillators has its standard one', () => {
   const project: Obj = { offscreen: 1, tracks: [{ id: 'keys', source: { type: 'synth' } }] }
   assert.equal(resolve(project, catalogue, 'keys/source/main/level_db')!.kind, 'setting')

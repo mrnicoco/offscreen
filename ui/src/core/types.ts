@@ -46,6 +46,9 @@ export type Project = {
 // A step of the history. The server sends the operations of new steps only.
 export type Edit = { n: number; at: string; by: string; label: string; ops?: Op[]; undoes?: number[] }
 
+// The recording of a layer that plays plugins of the studio PC. "old" is from before the last change, and still plays.
+export type Bake = { path: string; key: string; state: 'ready' | 'old' | 'missing' }
+
 export type Spec = { initial: number; low: number; high: number; unit: string; depth?: true }  // a depth counts both ways from zero
 export type Specs = Record<string, Spec>
 export type Catalogue = {

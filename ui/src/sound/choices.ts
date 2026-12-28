@@ -19,6 +19,7 @@ const sources: { [type: string]: Choice[] } = {
   tone: [{ kind: 'choice', name: 'wave', title: 'Wave', initial: 'sine', options: waves }],
   noise: [{ kind: 'choice', name: 'colour', title: 'Colour', initial: 'white', options: from('white', 'pink') }, variation],
   synth: [{ kind: 'count', name: 'unison', title: 'Voices', initial: 1, low: 1, high: 9 }, variation],
+  plugin: [{ kind: 'count', name: 'tail_s', title: 'Seconds after the last note', initial: 4, low: 0, high: 60 }, { kind: 'count', name: 'bend_range', title: 'Bend range', initial: 2, low: 1, high: 96 }],
   file: [{ kind: 'switch', name: 'loop', title: 'Repeat' }],
 }
 const slope: Choice = { kind: 'choice', name: 'slope', title: 'Slope', initial: 12, options: [{ value: 12, title: '12 dB' }, { value: 24, title: '24 dB' }] }

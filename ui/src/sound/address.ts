@@ -34,6 +34,7 @@ const plain = (item: Obj, kind: Kind) => {
 
 export const standardOscillators: Obj[] = [{ id: 'main', wave: 'saw' }]
 
+const none: Obj = {}  // always the same object, so that nothing seems to change
 const pluginSpec: Spec = { initial: 0, low: 0, high: 1, unit: '' }
 
 const specsOf = (catalogue: Catalogue, kind: Kind, item: Obj, moves?: Spec): Specs => {
@@ -84,7 +85,7 @@ export function resolve(root: Project | Obj, catalogue: Catalogue, address: stri
       value = isObj(all) ? all[number] : undefined
     }
     if (!kind) {
-      if (here.kind === 'project' && part === 'master') kind = 'layer', value = here.value.master ?? {}, name = 'Master'
+      if (here.kind === 'project' && part === 'master') kind = 'layer', value = here.value.master ?? none, name = 'Master'
       else if (here.kind === 'layer' && part === 'source' && isObj(here.value.source)) kind = 'source', value = here.value.source, name = title(String(here.value.source.type))
       else if (Object.hasOwn(here.specs, part)) kind = 'setting', value = here.value[part], name = title(part), spec = here.specs[part]
       else return undefined

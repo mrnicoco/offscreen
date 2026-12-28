@@ -1,7 +1,7 @@
 // The Offscreen server: its projects, and the live link that keeps this page and everybody else's in step.
 import { streamed } from './streamed.ts'
 import type { Player, PlayerEvents } from './player.ts'
-import type { Catalogue, Edit, Op, Project } from './types.ts'
+import type { Bake, Catalogue, Edit, Op, Project } from './types.ts'
 
 export async function get<T>(path: string, options?: RequestInit): Promise<T> {
   const r = await fetch(path, options)
@@ -20,6 +20,9 @@ export type LinkEvents = {
   edit(edit: Edit): void
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
+  bakes(bakes: Bake[]): void
+  baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
+  computer(online: boolean): void         // whether the studio PC is there
   lost(): void
 }
 export type Link = {
@@ -45,6 +48,9 @@ export function connect(id: string, events: LinkEvents & PlayerEvents): { link: 
       case 'edit': return events.edit(m.edit)
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
+      case 'bakes': return events.bakes(m.bakes)
+      case 'baking': return events.baking(m.key, m.done)
+      case 'plugins': return events.computer(m.online === true)
       default: return hear(m)
     }
   }
