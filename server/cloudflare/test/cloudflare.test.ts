@@ -203,6 +203,7 @@ test('Claude reads the parameters of a plugin and sees its window, without a pag
   assert.match(text, /64 x 64/)
   const seen = jpeg.decode(Buffer.from(picture.data, 'base64')), grey = (y: number) => seen.data[(y * 64 + 32) * 4]
   assert.ok(picture.mimeType === 'image/jpeg' && Math.abs(grey(10) - 40) < 12 && Math.abs(grey(50) - 200) < 12)
+  for (let i = 0; i < 100 && !asked.some(m => m.do === 'window' && !m.open); ++i) await new Promise(done => setTimeout(done, 20))  // it can come after the answer
   assert.deepEqual(asked.filter(m => m.do === 'window').map(m => m.open), [true, false])  // it leaves the screen as it was
   assert.ok(asked.some(m => m.do === 'hand' && m.over) && asked.some(m => m.do === 'hand' && m.seen === 2))
   tell({ type: 'window', layer, index: 0, at, open: true })  // now the person opened it
