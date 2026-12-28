@@ -1,0 +1,24 @@
+.studio > aside > .tabs { padding: 8px 0 0; height: 46px; }
+.studio > aside > .tabs > button { flex: 1; padding: 0 8px; }
+.studio > aside > .tabs i { font-style: normal; font-size: 12px; font-weight: 500; margin-left: 7px; padding: 1px 6px; border-radius: 9px; background: var(--edge); }
+.studio > aside > .tabs i.new { background: var(--move); color: #fff; }
+.talk { flex: 1; min-height: 0; overflow: auto; background: var(--panel); user-select: text; -webkit-user-select: text; }
+.talk > div { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.talk > div > .group { align-self: flex-start; }
+.talk > div > p { padding: 2px 4px; line-height: 1.45; }
+.talk ol { list-style: none; margin: 0 -10px; padding: 0; }
+.talk li { display: flex; align-items: flex-start; gap: 6px; padding: 8px 10px; border-top: 1px solid #dcdfe3; line-height: 1.4; }
+.talk li:hover { background: #fff; }
+.talk li .grow { text-align: left; border-radius: 3px; }
+.talk li .grow > span { display: block; overflow-wrap: anywhere; }
+.talk li b { font-weight: 600; }
+.talk li .soft { font-size: 12px; }
+.talk li .quiet { padding: 0 6px; }
+.talk .undone .did { text-decoration: line-through; color: var(--soft); }
+.talk .link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; align-self: flex-start; }
+.comments form { display: flex; flex-direction: column; gap: 6px; }
+.comments textarea { width: 100%; min-height: 48px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; resize: vertical; line-height: 1.4; }
+.comments .place { display: flex; align-items: center; gap: 8px; color: var(--soft); }
+.comments li.chosen { background: #fff; box-shadow: inset 3px 0 0 var(--move); }
+.comments li.done .said { color: var(--soft); text-decoration: line-through; }
+.comments li input { width: 16px; height: 16px; margin: 1px 2px 0 0; accent-color: var(--ink); }

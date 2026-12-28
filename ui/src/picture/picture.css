@@ -1,0 +1,20 @@
+.picture { flex: none; }
+.picture .frame16 { position: relative; aspect-ratio: 16 / 9; background: #0b0c0d; border-radius: 8px; overflow: hidden; display: grid; place-items: center; }
+.picture .frame16.pointing { cursor: crosshair; outline: 3px solid var(--move-bright); }
+.picture .frame16.over { outline: 3px solid var(--ink); }
+.picture .frame16:fullscreen { border-radius: 0; }
+.picture .screen { position: relative; max-width: 100%; max-height: 100%; height: 100%; }
+.picture .screen :is(video, svg) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.picture .screen video { object-fit: contain; }
+.picture .screen svg { pointer-events: none; overflow: visible; }
+.picture circle { fill: none; stroke: var(--move-bright); stroke-width: 1.4; }
+.picture .empty { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #c3c8ce; }
+.picture .empty b { font-size: 16px; font-weight: 500; color: #fff; }
+.picture .empty:hover { background: #1a1c1e; }
+.picture .tip { position: absolute; left: 8px; bottom: 8px; padding: 4px 9px; border-radius: 5px; background: rgb(17 18 20 / .85); color: #fff; font-weight: 500; }
+.picture .signals { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px; }
+.picture .chip { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px 0 5px; background: var(--field); cursor: grab; }
+.picture .chip:hover { background: var(--move-pale); }
+.picture .chip canvas { width: 46px; height: 18px; }
+.picture .signals .button { background: var(--field); }
+.picture .signals .button[aria-pressed=true] { background: var(--ink); }
