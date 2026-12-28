@@ -45,11 +45,13 @@ jobs:
         timeout-minutes: 3
         env:
           OFFSCREEN_PLUGINS_DATA: ${{ github.workspace }}/fresh
+          OFFSCREEN_TEST_SLOW: 15  # seconds that the test plugin takes to open, as some real ones do
           OFFSCREEN_PLUGINS_PATH: ${{ github.workspace }}/build/plugins
         run: |
           $p = Start-Process build/Release/offscreen-plugins.exe -PassThru
-          foreach ($i in 1..4) { Start-Sleep -Milliseconds 700; ./plugin-host/tests/picture.ps1 "$pwd/tour/search-$i.png" }
-          Start-Sleep 15
+          Start-Sleep 8
+          ./plugin-host/tests/picture.ps1 "$pwd/tour/search-now.png"
+          Start-Sleep 20
           ./plugin-host/tests/picture.ps1 "$pwd/tour/search-over.png"
           if ($p.HasExited) { throw 'the program ended' }
           Stop-Process $p

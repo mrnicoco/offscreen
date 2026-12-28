@@ -38,6 +38,7 @@ class TestTone : public SingleComponentEffect, public IMidiMapping {
   static const FUID id;
 
   tresult PLUGIN_API initialize(FUnknown* context) override {
+    if (auto* slow = std::getenv("OFFSCREEN_TEST_SLOW")) std::this_thread::sleep_for(std::chrono::seconds(std::atoi(slow)));
     auto r = SingleComponentEffect::initialize(context);
     addAudioOutput(STR16("Out"), SpeakerArr::kStereo), addEventInput(STR16("Notes"));
     parameters.addParameter(STR16("Level"), STR16("dB"), 0, 1, ParameterInfo::kCanAutomate, kLevel);
