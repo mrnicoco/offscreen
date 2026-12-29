@@ -1,7 +1,7 @@
 // Keeps the projects in a folder. Each one is a folder with the project file, its other files and the history of its edits.
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, truncate, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { apply, Mistake, type Obj } from './address.ts'
@@ -89,6 +89,16 @@ export class Disk implements Store {
     if (!part) return 'outside'
     const body = info.size ? Readable.toWeb(createReadStream(path, { start: part.from, end: part.to })) as unknown as Bytes : new Blob([]).stream()
     return { size: info.size, ...part, body }
+  }
+
+  async files(id: string, folder: string) {
+    const path = join(this.folder(id), folder), names = ((await readdir(path).catch(missing)) ?? []).filter(n => !/\.(part|new)$/.test(n))
+    const found = await Promise.all(names.map(async name => ({ name, info: await stat(join(path, name)).catch(missing) })))
+    return found.flatMap(({ name, info }) => info?.isFile() ? [{ name, size: info.size }] : [])
+  }
+  async remove(id: string, names: string[]) {
+    for (const name of names) await rm(join(this.folder(id), name), { force: true })
+    for (const folder of new Set(names.map(dirname))) await rmdir(join(this.folder(id), folder)).catch(() => {})  // which only takes away an empty one
   }
 
   loadAccess() { return readFile(join(this.root, '.access.json'), 'utf8').catch(missing) }

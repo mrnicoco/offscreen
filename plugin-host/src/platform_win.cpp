@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <mutex>
 #include "wide.h"
+#include <avrt.h>
 #include <bcrypt.h>
 #include <dpapi.h>
 #include <io.h>
@@ -9,8 +10,11 @@
 #include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <timeapi.h>
+#pragma comment(lib, "avrt")
 #pragma comment(lib, "bcrypt")
 #pragma comment(lib, "crypt32")
+#pragma comment(lib, "winmm")
 
 namespace offscreen {
 namespace {
@@ -165,6 +169,28 @@ size_t pipeRead(char* to, size_t most) { return readSome(in, to, most); }
 
 std::unique_ptr<Loop> makeLoop() { return std::make_unique<WinLoop>(); }
 
+struct WinPace : Pace {
+  WinPace() {
+    DWORD task = 0;
+    AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+    timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!timer_) timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS), timeBeginPeriod(1);  // Windows before 2018
+  }
+  ~WinPace() override { CloseHandle(timer_); }
+  void until(std::chrono::steady_clock::time_point t) override {
+    LARGE_INTEGER wait;
+    wait.QuadPart = -std::chrono::duration_cast<std::chrono::nanoseconds>(t - std::chrono::steady_clock::now()).count() / 100;
+    if (wait.QuadPart < 0 && SetWaitableTimer(timer_, &wait, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer_, 100);
+  }
+  HANDLE timer_;
+};
+std::unique_ptr<Pace> makePace() { return std::make_unique<WinPace>(); }
+void hurry(bool yes) {
+  SetPriorityClass(GetCurrentProcess(), yes ? HIGH_PRIORITY_CLASS : BELOW_NORMAL_PRIORITY_CLASS);
+  PROCESS_POWER_THROTTLING_STATE s { PROCESS_POWER_THROTTLING_CURRENT_VERSION, yes ? PROCESS_POWER_THROTTLING_EXECUTION_SPEED : 0ul, 0 };  // no slow cores for a program without a window
+  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &s, sizeof s);
+}
+
 std::string dataFolder() {
   wchar_t set[32768];
   std::filesystem::path folder;
@@ -208,6 +234,23 @@ std::string unsealed(const std::string& hex) {
   std::string s;
   for (size_t i = 0; i + 1 < hex.size(); i += 2) s += char(std::strtol(hex.substr(i, 2).c_str(), nullptr, 16));
   return through([](DATA_BLOB* a, DATA_BLOB* b) { return CryptUnprotectData(a, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, b); }, s);
+}
+
+Power power() {
+  SYSTEM_POWER_STATUS s {};
+  if (!GetSystemPowerStatus(&s)) return {};
+  bool battery = s.BatteryFlag != 255 && !(s.BatteryFlag & 128);
+  return { s.ACLineStatus != 0, s.SystemStatusFlag == 1, battery, s.BatteryLifePercent <= 100 ? s.BatteryLifePercent : 0 };  // an unknown charge counts as low
+}
+bool keepAwake(bool yes) {
+  static HANDLE request = [] {
+    REASON_CONTEXT why {};
+    why.Version = POWER_REQUEST_CONTEXT_VERSION, why.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+    why.Reason.SimpleReasonString = const_cast<LPWSTR>(L"Plays plugins for the Offscreen Studio");  // "powercfg /requests" shows it
+    return PowerCreateRequest(&why);
+  }();
+  if (request == INVALID_HANDLE_VALUE) return false;
+  return yes ? PowerSetRequest(request, PowerRequestSystemRequired) : PowerClearRequest(request, PowerRequestSystemRequired);
 }
 
 void openInBrowser(const std::string& url) {

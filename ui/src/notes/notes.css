@@ -5,6 +5,7 @@
 .nt-tools .button{height:28px;font-weight:500}
 .nt-tools .rec::before{content:'';width:10px;height:10px;border-radius:6px;background:var(--alert)}
 .nt-tools .rec[aria-pressed=true]{background:var(--alert);color:#fff}.nt-tools .rec[aria-pressed=true]::before{background:#fff}
+.nt-tools .live{font-variant-numeric:tabular-nums}.nt-tools .live[aria-pressed=true]{background:var(--move);color:var(--on-move)}
 .nt-tools label{display:flex;align-items:center;gap:6px;padding:0 4px;white-space:nowrap}
 .nt-tools input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--ink)}
 .nt-tools input[type=range]{width:78px;accent-color:var(--ink);margin:0}

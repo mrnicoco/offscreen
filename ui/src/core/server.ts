@@ -1,7 +1,7 @@
 // The Offscreen server: its projects, and the live link that keeps this page and everybody else's in step.
 import type { Player, PlayerEvents } from './player.ts'
 import { streamed } from './streamed.ts'
-import type { Catalogue, Edit, Op, Parameter, Plugin, Project } from './types.ts'
+import type { Catalogue, Edit, Op, Parameter, Plugin, Project, Update } from './types.ts'
 
 export async function get<T>(path: string, options?: RequestInit): Promise<T> {
   const r = await fetch(path, options)
@@ -25,10 +25,11 @@ export type LinkEvents = PlayerEvents & {
   done(ref: number): void               // an edit, undo or restore with this ref is kept
   mistake(message: string, ref?: number): void
   baking(key: string, done: number): void  // from 0 to 1, while the studio PC records
-  computer(online: boolean, searching: boolean, scan: Scan | null, name?: string, plugins?: Plugin[], shows?: boolean, version?: string): void  // whether the studio PC is there, and what it has, if the server knows it by now
+  computer(online: boolean, searching: boolean, scan: Scan | null, name?: string, plugins?: Plugin[], shows?: boolean, version?: string, update?: Update, live?: boolean): void  // whether the studio PC is there, and what it has, if the server knows it by now
   scanning(scan: Scan): void
   described(plugin: string, from: number, parameters: Parameter[]): void
   window(at: string, open: boolean): void
+  line(news: LineNews): void
   changed(path: string, at: string, moved: Record<string, number>): void  // somebody turns a knob in the window of a plugin
   piece(head: Piece, sound: Float32Array | undefined): void
   picture(head: Picture, files: Uint8Array<ArrayBuffer>): void  // of the window of a plugin
@@ -45,7 +46,9 @@ export type HandEvent = { do: 'move'; x: number; y: number; keys: number } | { d
   | { do: 'wheel'; x: number; y: number; across: number; down: number; keys: number } | { do: 'key'; key: string; keys: number }
 export type Hand = { seen?: number; whole?: boolean; over?: boolean; events?: HandEvent[] }
 // What server/src/plugins.ts does for a page.
-export type Wish = { do: 'window'; at: string; open: boolean } | { do: 'render'; path: string; from: number; to: number } | { do: 'describe'; plugin: string } | { do: 'scan' }
+export type Wish = { do: 'window'; at: string; open: boolean } | { do: 'render'; path: string; from: number; to: number } | { do: 'live'; path: string; line: string; offer: string } | { do: 'live'; path: string; line: string; over: true } | { do: 'describe'; plugin: string } | { do: 'scan' } | { do: 'update' }
+/** Of a direct line between this page and the studio PC. */
+export type LineNews = { line: string; answer?: string; over?: boolean; why?: string }
 export type Link = {
   ask(ref: number, wish: Wish): void
   hand(at: string, hand: Hand): void
@@ -79,10 +82,11 @@ export function connect(id: string, events: LinkEvents): Link {
       case 'done': return m.ref === undefined ? undefined : events.done(m.ref)
       case 'mistake': return events.mistake(m.message, m.ref)
       case 'baking': return events.baking(m.key, m.done)
-      case 'plugins': return events.computer(m.online === true, m.searching === true, m.scan ?? null, m.computer, m.plugins, m.shows, m.version)
+      case 'plugins': return events.computer(m.online === true, m.searching === true, m.scan ?? null, m.computer, m.plugins, m.shows, m.version, m.update, m.live)
       case 'scanning': return events.scanning({ done: m.done, of: m.of, name: m.name })
       case 'described': return events.described(m.plugin, m.from, m.parameters)
       case 'window': return events.window(m.at, m.open)
+      case 'live': return events.line(m)
       case 'changed': return events.changed(m.path, m.at, m.moved)
       case 'trouble': return events.trouble(m.message, m.path)
       default: return stream?.hear(m)

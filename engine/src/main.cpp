@@ -22,6 +22,7 @@ constexpr const char* kHelp =
   "offscreen render <project.json> <out.wav>         calculate the sound\n"
   "    --from <seconds> --to <seconds>               only a part\n"
   "    --track <address>                             only one track, group, bus or layer, before the master\n"
+  "    --headphones                                  put every track at its place around the head\n"
   "    --stems <folder>                              also write each track, group and bus\n"
   "    --threads <number>                            1 for a single core, all cores by default\n"
   "    --float                                       32-bit float files instead of 24-bit\n"
@@ -47,7 +48,7 @@ int render(const std::vector<std::string>& args) {
   std::string project, output, stems, track;
   double from = 0, to = -1;
   int threads = 0;
-  bool asFloat = false;
+  bool asFloat = false, headphones = false;
   for (size_t i = 0; i < args.size(); ++i) {
     auto value = [&]() -> const std::string& { if (i + 1 >= args.size()) throw Error(args[i] + " needs a value"); return args[++i]; };
     if (args[i] == "--from") from = std::stod(value());
@@ -56,16 +57,18 @@ int render(const std::vector<std::string>& args) {
     else if (args[i] == "--stems") stems = value();
     else if (args[i] == "--track") track = value();
     else if (args[i] == "--float") asFloat = true;
+    else if (args[i] == "--headphones") headphones = true;
     else if (args[i].rfind("--", 0) == 0) throw Error("unknown option " + args[i]);
     else if (project.empty()) project = args[i];
     else if (output.empty()) output = args[i];
     else throw Error("unexpected " + args[i]);
   }
   if (output.empty()) throw Error("give a project and an output file");
+  if (headphones && !stems.empty()) throw Error("--stems are the tracks before they get their place, so leave out --headphones");
   auto began = std::chrono::steady_clock::now();
   from = std::round(from / kTickSeconds) * kTickSeconds;  // the engine works in steps of 16 samples
   Workers workers(threads);
-  Engine engine(load(project), folderOf(project), from, &workers, track);
+  Engine engine(load(project), folderOf(project), from, &workers, track, headphones);
   if (to < 0) to = engine.length();
   if (from < 0 || to <= from) throw Error("there is nothing to render between these times");
 

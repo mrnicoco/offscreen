@@ -10,6 +10,7 @@ import { addressOf, bringFilm, followPoint, work } from './film.ts'
 import './picture.css'
 
 const none: Signal[] = []
+export const shown: { video: HTMLVideoElement | null } = { video: null }  // for others who draw the same picture
 const nameOfSignal = (id: string) => {
   const point = /^point-(\d+)-(x|y|speed)$/.exec(id)
   if (point) return `Point ${point[1]} ${{ x: '↔', y: '↕', speed: 'speed' }[point[2] as 'x']}`
@@ -66,6 +67,10 @@ export function addMarker(kind: 'scene' | 'cue') {
 // The film runs beside the sound. The sound is the clock, and the picture catches up without being seen to.
 function Video({ address, offset, fps, ratio, signals }: { address: string; offset: number; fps: number; ratio: number; signals: Signal[] }) {
   const video = useRef<HTMLVideoElement>(null), dots = useRef<SVGSVGElement>(null), points = signals.filter(s => /^point-\d+-x$/.test(s.id))
+  useEffect(() => {
+    const mine = shown.video = video.current
+    return () => { if (shown.video === mine) shown.video = null }
+  }, [])
   useEffect(() => {
     let wanted = -1
     return onFrame(() => {

@@ -1,0 +1,26 @@
+#include <winver.h>
+
+1 ICON "offscreen.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Offscreen Plugins"
+      VALUE "ProductName", "Offscreen Plugins"
+      VALUE "OriginalFilename", "offscreen-plugins.exe"
+      VALUE "FileVersion", "@OFFSCREEN_VERSION@"
+      VALUE "ProductVersion", "@OFFSCREEN_VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

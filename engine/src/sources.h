@@ -168,6 +168,17 @@ struct Control {
   }
 };
 
+// A control jumps from value to value, so each jump becomes a glide of 10 ms, without clicks.
+template <class F> void follow(Setting& s, const Control& c, float value, F convert) {
+  for (size_t i = 0; i < c.points.size(); ++i) {
+    auto& [time, to] = c.points[i];
+    double room = i + 1 < c.points.size() ? c.points[i + 1].first - time : 1;
+    s.curve.push_back({ CurvePoint::line, time, convert(value) });
+    s.curve.push_back({ CurvePoint::hold, time + std::min(0.01, room), convert(to) });
+    value = to;
+  }
+}
+
 // What a track plays, whatever makes the sound.
 struct Score {
   virtual ~Score() = default;
@@ -180,6 +191,30 @@ struct Score {
   const Control* control(const std::string& id) const {
     for (auto& c : controls) if (c.id == id) return &c;
     return nullptr;
+  }
+};
+
+// The controls that a synth and a sampler react to. The others are kept for modulators, for plugins and for MIDI files.
+struct Performance {
+  Setting bend, volume, expression, pan;
+
+  void prepare(const std::vector<Control>& controls) {
+    bend.start({ 0, -72, 72, "" }, 0), volume.start({ 0, -120, 0, "dB", true }, 0), expression.start({ 0, -120, 0, "dB", true }, 0), pan.start({ 0, -1, 1, "" }, 0);
+    auto loudness = [](float x) { return 2 * gainToDb(x); };  // the usual response of a MIDI volume
+    for (auto& c : controls) {
+      if (c.id == "bend") follow(bend, c, 0, [](float x) { return x; });
+      if (c.id == "cc7") follow(volume, c, c.points[0].second, loudness);
+      if (c.id == "cc11") follow(expression, c, 1, loudness);
+      if (c.id == "cc10") follow(pan, c, c.points[0].second, [](float x) { return std::clamp((x * 127 - 64) / 63, -1.f, 1.f); });
+    }
+  }
+  template <class F> void each(F f) { for (auto* s : { &bend, &volume, &expression, &pan }) f(*s); }
+  bool plain() const { return volume.fixed() && expression.fixed() && pan.fixed(); }
+  void mix(const float* a, const float* b, float* l, float* r) const {
+    for (int i = 0; i < kTick; ++i) {
+      float g = volume.at(i) * expression.at(i), p = pan.at(i);
+      l[i] += a[i] * g * std::min(1.f, 1 - p), r[i] += b[i] * g * std::min(1.f, 1 + p);
+    }
   }
 };
 
@@ -268,6 +303,7 @@ struct Synth : Source, Score {
   uint64_t seed = 1;
   Setting pitch, detune, spread, attack, decay, sustain, release, glide;
   Setting cutoff, resonance, filterEnv, filterAttack, filterDecay;
+  Performance performance;
 
   void visit(const Visit& f) override {
     f("pitch", pitch, { 0, -72, 72, "semitones" });
@@ -284,17 +320,6 @@ struct Synth : Source, Score {
     f("filter_attack_s", filterAttack, { 0.005f, 0, 60, "s" });
     f("filter_decay_s", filterDecay, { 0.5f, 0, 60, "s" });
   }
-  // Prepares the controls that this synth reacts to. The others are kept for plugins and for MIDI files.
-  void perform() {
-    bend_.start({ 0, -72, 72, "" }, 0), volume_.start({ 0, -120, 0, "dB", true }, 0), expression_.start({ 0, -120, 0, "dB", true }, 0), pan_.start({ 0, -1, 1, "" }, 0);
-    auto loudness = [](float x) { return 2 * gainToDb(x); };  // the usual response of a MIDI volume
-    for (auto& c : controls) {
-      if (c.id == "bend") follow(bend_, c, 0, [](float x) { return x; });
-      if (c.id == "cc7") follow(volume_, c, c.points[0].second, loudness);
-      if (c.id == "cc11") follow(expression_, c, 1, loudness);
-      if (c.id == "cc10") follow(pan_, c, c.points[0].second, [](float x) { return std::clamp((x * 127 - 64) / 63, -1.f, 1.f); });
-    }
-  }
   void restart() override {
     visitAll([](Setting& s) { s.restart(); });
     voices_.clear(), next_ = 0;
@@ -304,14 +329,11 @@ struct Synth : Source, Score {
     tickSettings(t);
     begin(t);
     if (voices_.empty()) return false;
-    if (volume_.fixed() && expression_.fixed() && pan_.fixed()) for (auto& v : voices_) play(v, t, l, r);
+    if (performance.plain()) for (auto& v : voices_) play(v, t, l, r);
     else {
       float a[kTick] {}, b[kTick] {};
       for (auto& v : voices_) play(v, t, a, b);
-      for (int i = 0; i < kTick; ++i) {
-        float g = volume_.at(i) * expression_.at(i), p = pan_.at(i);
-        l[i] += a[i] * g * std::min(1.f, 1 - p), r[i] += b[i] * g * std::min(1.f, 1 + p);
-      }
+      performance.mix(a, b, l, r);
     }
     forget();
     return true;
@@ -322,7 +344,7 @@ struct Synth : Source, Score {
     for (size_t i = next_; i < notes.size() && startTick(notes[i]) < end; ++i)
       if (lasts(notes[i], target)) { first = std::max(tick, startTick(notes[i])); break; }
     bool direct = glide.fixed() && glide.base() == 0;
-    for (auto* s : { &pitch, &bend_, &detune, &attack, &decay, &sustain, &release }) direct &= s->fixed();
+    for (auto* s : { &pitch, &performance.bend, &detune, &attack, &decay, &sustain, &release }) direct &= s->fixed();
     for (auto& o : oscillators) direct &= o->semitones.fixed();
     if (direct) {
       visitAll([&](Setting& s) { s.skip(tick, count); });
@@ -351,23 +373,14 @@ struct Synth : Source, Score {
     Svf filter[2];
   };
 
-  // A control jumps from value to value, so each jump becomes a glide of 10 ms, without clicks.
-  template <class F> static void follow(Setting& s, const Control& c, float value, F convert) {
-    for (size_t i = 0; i < c.points.size(); ++i) {
-      auto& [time, to] = c.points[i];
-      double room = i + 1 < c.points.size() ? c.points[i + 1].first - time : 1;
-      s.curve.push_back({ CurvePoint::line, time, convert(value) });
-      s.curve.push_back({ CurvePoint::hold, time + std::min(0.01, room), convert(to) });
-      value = to;
-    }
-  }
   void tickSettings(double t) {
     visitAll([&](Setting& s) { s.tick(t); });
   }
   template <class F> void visitAll(F f) {
     for (auto& o : oscillators) f(o->level), f(o->semitones), f(o->fm);
     for (auto* s : { &pitch, &detune, &spread, &attack, &decay, &sustain, &release, &glide, &cutoff, &resonance,
-                     &filterEnv, &filterAttack, &filterDecay, &bend_, &volume_, &expression_, &pan_ }) f(*s);
+                     &filterEnv, &filterAttack, &filterDecay }) f(*s);
+    performance.each(f);
   }
   static int64_t startTick(const Note& n) { return int64_t(std::floor(n.start / kTickSeconds - 0.5)) + 1; }
   bool lasts(const Note& n, double target) const { return n.start + n.length + 2 * std::max(release.now(), release.base()) >= target; }
@@ -414,7 +427,7 @@ struct Synth : Source, Score {
   }
   float place(int u) const { return unison > 1 ? 2.f * u / (unison - 1) - 1 : 0; }
   double stepOf(const Voice& v, const Oscillator& osc, int u) const {
-    double hz = 440 * std::exp2((v.pitch + pitch.now() + bend_.now() + osc.semitones.now() + place(u) * detune.now() / 100 - 69) / 12);
+    double hz = 440 * std::exp2((v.pitch + pitch.now() + performance.bend.now() + osc.semitones.now() + place(u) * detune.now() / 100 - 69) / 12);
     return std::min(0.45, hz / kRate);
   }
   float filterAt(const Voice& v, double t) const {
@@ -496,35 +509,42 @@ struct Synth : Source, Score {
 
   std::vector<Voice> voices_;
   size_t next_ = 0;
-  Setting bend_, volume_, expression_, pan_;
 };
 
 struct Recording {
   int rate = kRate;
-  std::vector<float> samples[2];
+  std::vector<float> samples[2];  // the second is empty if both sides are the same
   size_t frames = 0;  // if only its length is known
+  const std::vector<float>& side(int i) const { return samples[i && !samples[1].empty()]; }
   size_t length() const { return std::max(frames, samples[0].size()); }
 };
 
 // Reads between samples, with a filter that also narrows when a recording is sped up.
 class Resampler {
  public:
+  static constexpr int kTaps = 32;
+  static const float* tableFor(double speed) { return tables()[size_t(std::clamp(int(std::ceil(std::log2(std::max(speed, 1.0)) * 3)), 0, kTables - 1))].data(); }
+  // The weights of the samples from `floor(position) - kTaps / 2 + 1` on.
+  static void weigh(double part, const float* table, float* w) {
+    double place = part * kSteps;
+    int row = int(place);
+    float mix = float(place - row);
+    const float *a = &table[size_t(row) * kTaps], *b = a + kTaps;
+    for (int i = 0; i < kTaps; ++i) w[i] = a[i] + (b[i] - a[i]) * mix;
+  }
   static float read(const std::vector<float>& x, double position, double speed, bool loop) {
     auto whole = int64_t(std::floor(position));
     double part = position - double(whole);
     auto size = int64_t(x.size());
     if (part == 0 && speed == 1) return at(x, whole, size, loop);
-    const auto& table = tables()[std::clamp(int(std::ceil(std::log2(std::max(speed, 1.0)) * 3)), 0, kTables - 1)];
-    double place = part * kSteps;
-    int row = int(place);
-    float mix = float(place - row), sum = 0;
-    const float *a = &table[size_t(row) * kTaps], *b = a + kTaps;
-    for (int i = 0; i < kTaps; ++i) sum += at(x, whole + i - kTaps / 2 + 1, size, loop) * (a[i] + (b[i] - a[i]) * mix);
+    float w[kTaps], sum = 0;
+    weigh(part, tableFor(speed), w);
+    for (int i = 0; i < kTaps; ++i) sum += at(x, whole + i - kTaps / 2 + 1, size, loop) * w[i];
     return sum;
   }
 
  private:
-  static constexpr int kTaps = 32, kSteps = 256, kTables = 10;
+  static constexpr int kSteps = 256, kTables = 10;
   static float at(const std::vector<float>& x, int64_t i, int64_t size, bool loop) {
     if (loop) i = ((i % size) + size) % size;
     return i >= 0 && i < size ? x[size_t(i)] : 0;
@@ -576,8 +596,8 @@ struct Player : Source {
       double step = speed.at(i) * ratio;
       if (on) {
         float g = from + (to - from) * (float(i + 1) / kTick);
-        l[i] += Resampler::read(recording->samples[0], position_, step, loop) * g;
-        r[i] += Resampler::read(recording->samples[1], position_, step, loop) * g;
+        l[i] += Resampler::read(recording->side(0), position_, step, loop) * g;
+        r[i] += Resampler::read(recording->side(1), position_, step, loop) * g;
       }
       position_ += step;
     }

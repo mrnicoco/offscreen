@@ -74,6 +74,37 @@ A beat is a quarter note. `examples/patterns.json` shows all of this together.
 - **Drum pads** are ordinary layers with a `key`, the pitch that hits them. A pad plays its sound to the end. A hit cuts the other pads of the same `choke` group, and a `gated` pad stops with its note. Up to 16 hits of a pad overlap. `offscreen catalogue` includes a kit to start from.
 - **Controls** are what a player moves: `bend` in semitones, `pressure` and `cc0` to `cc119` from 0 to 1. The synth reacts to the bend, volume (7), pan (10), expression (11) and the pedal (64). The others are kept for plugins and MIDI files.
 
+## Samplers
+
+A `sampler` source plays recordings over the keys, with notes and patterns like a synth. Its `groups` hold `zones`, one for each recording.
+
+```json
+{ "id": "violin", "source": { "type": "sampler", "voicing": "legato", "switch": "C2",
+    "placements": [{ "pattern": "theme", "beat": 0 }],
+    "groups": [
+      { "id": "long", "switch": "C2", "release_s": 0.4, "dynamics": "cc1",
+        "cutoff_hz": { "value": 4000, "modulators": [{ "type": "velocity", "depth": 2 }] }, "filter": "lowpass",
+        "zones": [
+          { "id": "g3-soft", "file": "library/my-violin/g3-p.wav", "root": "G3", "keys": ["F#3", "A3"], "velocities": [0, 0.5],
+            "loop": { "from": 44100, "to": 132300, "crossfade": 4410 } },
+          { "id": "g3-loud", "file": "library/my-violin/g3-f.wav", "root": "G3", "keys": ["F#3", "A3"], "velocities": [0.5, 1] }
+        ] },
+      { "id": "plucked", "switch": "D2", "one_shot": true, "zones": [{ "id": "g3-1", "file": "recordings/pluck.wav", "root": "G3", "round": 1 }] },
+      { "id": "lift", "play_on": "release", "zones": [{ "id": "noise", "file": "recordings/lift.wav" }] }
+    ] } }
+```
+
+- **Zones** have a `file`, the `root` that it was played at, and the `keys` and `velocities` that they answer to. `key_fades` and `velocity_fades` say how many keys, or how much velocity, a zone fades over at both ends, so that neighbours can blend. `tune`, `level_db`, `pan` and `reverse` change one recording. `start`, `end` and the `loop` count its samples. A loop can also `alternate` between forwards and backwards, or play `until_release`. `beats` is the length of a recording that has to follow the tempo.
+- **Takes** of the same note have a `round` from 1 on. They play in turn, or with `"rounds": "random"` in any order that does not repeat one. The order is the same in each render.
+- **Groups** have the envelope, the filter and the level of their zones, and all of it moves like any setting. `play_on` says when they sound: `press`, `first` and `legato` for the notes that begin a phrase or are tied, `release`, `pedal_down` and `pedal_up`. `one_shot` plays to the end, `choke` cuts the other groups of the same name, and `voices` limits how many sound together.
+- **Keys that switch:** groups with a `switch` only play after that key, which itself is silent. The `switch` of the source is the one to begin with.
+- **`dynamics`** names a control, such as `cc1`: the wheel then chooses between the layers of velocity and blends them, also while a note is held.
+- **`mode`** is `resample`, in which higher notes are shorter as on a tape, `tone`, which keeps the length, for a single voice, or `texture`, which plays grains of `grain_ms`. In the last two, `speed` changes the time without the pitch.
+- **Modulators inside a group** can go by the note: `velocity`, `key` (its distance from the `centre`), `random`, and an `lfo` or `envelope` with `every_note`. `control` follows the wheel, and works in every layer that has notes.
+- **`voicing`** is `poly`, `mono` or `legato`. With `glide_s` the pitch slides from note to note. In `legato`, a tied note takes over in `legato_fade_s` and skips `legato_skip_s` of its recording, unless a group plays the ties.
+
+The choice of recordings is made before anything sounds, so a render is always the same, and only the recordings that some note plays are loaded. `library/<pack>/<sound>.wav` is looked for in the folder of the project, and then beside it, where all projects share it. `offscreen catalogue` lists the settings of a group under `sampler_group`.
+
 ## Plugins of another computer
 
 A `plugin` source plays VST 3 plugins that run on another computer. That computer plays the notes ahead of time and sends back a recording, a bake, so the project also plays when it is off.
@@ -124,7 +155,7 @@ An export writes the notes that are not muted, with the repeats written out. MID
 | | |
 | --- | --- |
 | `wasm/engine.ts` | The commands of `src/live.h` as one object, for a page, a worker, Node or Cloudflare |
-| `browser/player.ts` | Plays a project in a page: play, seek, loop, hear a part alone, turn knobs, strike single keys, draw waveforms, meters. The engine runs in the background, so the page stays smooth |
+| `browser/player.ts` | Plays a project in a page: play, seek, loop, hear a part alone, hear the places on headphones, turn knobs, strike single keys, draw waveforms, meters. The engine runs in the background, so the page stays smooth |
 
 ```sh
 cd engine/wasm && OFFSCREEN_ENGINE=../../build/offscreen node --test     # compares it with the program
@@ -134,6 +165,23 @@ cd engine/browser && node --test                                         # compa
 ## Order inside a layer
 
 Source and children, then inserts from top to bottom, then level and pan, then the sends and the parent. A send with `before_fader` leaves before the level. Paths with different delays are lined up automatically, and so are side chains and `follow`. Tracks that listen to each other in a circle are refused.
+
+### Around the head, on headphones
+
+A track, a group and a bus also have a place, which is heard in a render for headphones (`render --headphones`, or `"headphones": true` for Claude). The stereo mix leaves it out, so one project gives both.
+
+| | |
+| --- | --- |
+| `azimuth_deg` | -180 to 180. 0 is in front, 90 on the left, -90 on the right and 180 behind |
+| `elevation_deg` | -90 to 90. 0 is at the height of the ears, 90 above |
+| `distance_m` | 0.5 to 50. At 2, where the loudspeakers would stand, a sound is as loud as in the mix, and twice as far is 6 dB softer. It doesn't change the reverb: send more to a bus for that |
+| `width_deg` | 0 to 360, the angle between the left and the right of the sound. 0 is one point |
+
+They are settings like any other, so curves, LFOs, `follow` and signals of the film move them. A curve that goes from 0 to 720 turns twice. Without a place, a track comes from 0° with a width of 60, which is the stereo mix on two loudspeakers. To surround someone with a hall, give its bus a width of 220 or so.
+
+- **Groups** turn their tracks with them: the angles of a group are added to those of its tracks, and its distance counts as a multiple of 2 m. If no track inside has a place, the group is one sound with a width of its own. This is also so if the group has effects or receives sends, because its tracks are mixed by then, and their places don't count.
+- **Layers inside a track** have no place. Make them tracks of a group for that.
+- **The master** comes after: its effects and its limiter work on what the two ears hear. A widening effect there spoils the places.
 
 ## What it guarantees
 
@@ -147,4 +195,4 @@ An LFO whose own speed moves can't jump, and neither can a note whose pitch it b
 
 ## Not there yet
 
-Reading formats other than WAV and surround sound. Drum tracks ignore controls.
+Reading formats other than WAV, and files for surround loudspeakers or Dolby Atmos. Drum tracks ignore controls.

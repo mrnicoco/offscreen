@@ -41,10 +41,33 @@ Json with(const Json& project, Json track, double seconds) {
   return out;
 }
 
+// Leaves one group of a sampler, or one of its zones, which then plays for every key.
+void pickOf(Json& source, const std::string& inside, const std::string& address) {
+  auto slash = inside.find('/');
+  auto keep = [&](Json& holder, const char* list, const std::string& id) -> Json& {
+    Json found;
+    for (auto& x : holder.value(list, Json::array())) if (x.value("id", "") == id) found = x;
+    if (found.is_null() || source.value("type", "") != "sampler") throw Error("there is no group or recording at \"" + address + "\"");
+    holder[list] = Json::array({ found });
+    return holder[list][0];
+  };
+  auto& group = keep(source, "groups", inside.substr(0, slash));
+  source.erase("switch");
+  for (auto* key : { "switch", "mute", "play_on" }) group.erase(key);
+  if (slash == std::string::npos) return;
+  auto& zone = keep(group, "zones", inside.substr(slash + 1));
+  group.erase("dynamics");
+  if (!zone.contains("root")) zone["root"] = zone.contains("keys") ? zone["keys"][0] : Json(60);
+  for (auto* key : { "keys", "velocities", "key_fades", "velocity_fades", "round" }) zone.erase(key);
+}
+
 }  // namespace
 
-Json oneSound(const Json& project, const std::string& address, const Json& pitch, double velocity, double seconds) {
+Json oneSound(const Json& project, const std::string& whole, const Json& pitch, double velocity, double seconds) {
+  auto cut = whole.find("/source/");
+  auto address = whole.substr(0, cut);
   auto way = wayTo(project, address);
+  if (cut != std::string::npos) pickOf(way.back()["source"], whole.substr(cut + 8), whole);
   Json inner;
   for (size_t i = way.size(); i-- > 0;) {
     auto& layer = way[i];
@@ -53,7 +76,7 @@ Json oneSound(const Json& project, const std::string& address, const Json& pitch
       auto& source = layer["source"];
       auto type = source.value("type", "");
       if (type == "plugin") throw Error(address + " plays plugins of another computer, so it can't be played at once");
-      if (type == "synth" || type == "drums") {
+      if (type == "synth" || type == "sampler" || type == "drums") {
         for (auto* key : { "placements", "controls" }) source.erase(key);
         Json key = type == "drums" && !inner.is_null() ? inner.value("key", pitch) : pitch;
         if (key.is_null()) throw Error("choose a \"pitch\" for " + address);

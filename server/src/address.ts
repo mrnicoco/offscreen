@@ -13,7 +13,7 @@ export type Op =
 export class Mistake extends Error {}
 
 // The engine looks for an id in these lists before it looks at the names of the settings.
-const engineLists = ['tracks', 'children', 'inserts', 'sends', 'bands', 'oscillators', 'modulators', 'plugins']
+const engineLists = ['tracks', 'children', 'inserts', 'sends', 'bands', 'oscillators', 'modulators', 'plugins', 'groups', 'zones']
 const otherLists = ['clips', 'placements', 'patterns', 'controls', 'notes', 'comments', 'markers', 'signals']
 const lists = new Set([...engineLists, ...otherLists])
 const settingParts = new Set(['value', 'curve', 'modulators'])
@@ -69,6 +69,7 @@ export function locate(project: Obj, address: string, create = false): Place {
         if (settingParts.has(next) && create && (place.value === undefined || typeof place.value === 'number'))
           place.value = parent[part] = place.value === undefined ? {} : { value: place.value }
         else if (create && part === 'parameters' && 'plugin' in parent && place.value === undefined) place.value = parent[part] = {}
+        else if (create && i === 0 && part === 'master' && place.value === undefined) place.value = parent[part] = {}  // every project has a master, even when it doesn't write one
         else if (next === 'value' && typeof place.value === 'number' && i + 2 === parts.length) return place  // a number is its own value
       }
     } else nothing(address)

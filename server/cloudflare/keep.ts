@@ -85,7 +85,7 @@ export class Keep implements Store {
         if (!kept.has(`${old.project}/${old.name}`)) await drop(old)
       }
     }
-    if (full()) throw new Mistake(`the storage is full (${this.#limit / 1e9} GB). Delete old recordings or films first`)
+    if (full()) throw new Mistake(`the storage is full (${this.#limit / 1e9} GB). Delete instruments that you don't use, old recordings or films first`)
   }
 
   async write(id: string, name: string, body: Bytes, { from, length, size }: { from: number; length?: number; size?: number }) {
@@ -128,6 +128,15 @@ export class Keep implements Store {
     const found = f.size ? await this.#files.get(`${id}/${name}`, { range: { offset: part.from, length: part.to - part.from + 1 } }) : undefined
     if (found === null) return 'nothing'
     return { size: f.size, ...part, body: (found?.body ?? new Blob([]).stream()) as Bytes }
+  }
+
+  async files(id: string, folder: string) {
+    return this.#sql.exec<{ name: string; size: number }>('SELECT name, size FROM file WHERE project = ? AND name >= ? AND name < ? AND upload IS NULL', id, `${folder}/`, `${folder}0`).toArray()  // "0" comes right after "/"
+      .map(f => ({ name: f.name.slice(folder.length + 1), size: f.size }))
+  }
+  async remove(id: string, names: string[]) {
+    for (const name of names) { this.#sql.exec('DELETE FROM file WHERE project = ? AND name = ?', id, name); this.gone(id, name) }
+    for (let i = 0; i < names.length; i += 1000) await this.#files.delete(names.slice(i, i + 1000).map(name => `${id}/${name}`))
   }
 
   async loadAccess() { return this.#note('access') }

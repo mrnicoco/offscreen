@@ -9,7 +9,6 @@
 namespace offscreen {
 
 namespace fs = std::filesystem;
-using Clock = std::chrono::steady_clock;
 
 namespace {
 
@@ -18,7 +17,7 @@ constexpr int64_t kHead = 44;                     // bytes before the sound in a
 constexpr size_t kAhead = 2 << 20;                // of sound that waits for the line, so that a new job is heard soon
 constexpr auto kLoading = std::chrono::minutes(5);
 constexpr auto kPlaying = std::chrono::seconds(60);
-constexpr int64_t kOpen = -1, kClose = -2;         // in place of a time, for a wish about a window
+constexpr int64_t kOpen = -1, kClose = -2, kLive = -3;  // in place of a time, for a wish about a window or a direct line
 constexpr auto kIdle = std::chrono::minutes(20);
 
 fs::path pathFrom(const std::string& s) { return reinterpret_cast<const char8_t*>(s.c_str()); }
@@ -43,6 +42,7 @@ bool isHash(const std::string& s) { return s.size() == 64 && s.find_first_not_of
 }  // namespace
 
 struct Host::Layer {
+  std::string name;
   std::string project;
   Json job;
   std::string key;                                // of the job, and of the bake that comes out of it
@@ -69,6 +69,8 @@ struct Host::Layer {
   Clock::time_point told {};                      // when its progress was last sent
   bool baking = false;                            // the process works for the bake, and not for a wish
   std::set<size_t> windows;
+  std::string line;                               // of a page that plays it directly, or empty
+  bool plays = false;                             // somebody does right now, so everything else waits
   Clock::time_point since = Clock::now();         // when the process last said something, or was asked
 };
 
@@ -76,28 +78,34 @@ Settings Settings::load(const std::string& folder) {
   Settings s;
   auto j = Json::parse(contentOf(folder + "/settings.json"), nullptr, false);
   if (!j.is_object()) return s;
-  s.server = j.value("server", ""), s.keys.client = j.value("client", ""), s.keys.refresh = unsealed(j.value("key", ""));
+  s.server = j.value("server", ""), s.updates = j.value("updates", true), s.keys.client = j.value("client", ""), s.keys.refresh = unsealed(j.value("key", ""));
   return s;
 }
 void Settings::save(const std::string& folder) const {
-  write(folder + "/settings.json", text({ { "server", server }, { "client", keys.client }, { "key", sealed(keys.refresh) } }));
+  write(folder + "/settings.json", text({ { "server", server }, { "client", keys.client }, { "key", sealed(keys.refresh) }, { "updates", updates } }));
 }
 
-Host::Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching)
-    : folder_(std::move(folder)), status_(std::move(status)), searching_(std::move(searching)), library_(folder_), settings_(Settings::load(folder_)) {
+Host::Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching,
+    std::function<void(const std::string&, bool)> awake)
+    : folder_(std::move(folder)), status_(std::move(status)), searching_(std::move(searching)), library_(folder_), settings_(Settings::load(folder_)), awake_(folder_, std::move(awake)) {
   fs::create_directories(pathFrom(folder_ + "/cache"));
   std::error_code e;
   for (auto& f : fs::directory_iterator(pathFrom(folder_ + "/cache"), e))  // the server keeps the originals
     if (f.path().extension() == ".part" || f.path().extension() == ".new" || f.last_write_time(e) < fs::file_time_type::clock::now() - std::chrono::hours(24 * 60)) fs::remove(f.path(), e);
-  log("Offscreen Plugins starts, version " OFFSCREEN_VERSION);
+  log("Offscreen Plugins starts, version " + std::string(kVersion));
   wanted_ = settings_.server;
   small_ = std::make_unique<Carrier>(), large_ = std::make_unique<Carrier>();
+  played_ = Clock::now().time_since_epoch().count();
+  updater_ = std::make_unique<Updater>(folder_ + "/update", settings_.updates,
+    [this] { return std::chrono::duration<double>(Clock::now().time_since_epoch() - Clock::duration(played_)).count(); },
+    [this] { sayPlugins(looked_ ? "ready" : "plugins"); }, [this](const std::string& s) { say({ { "type", "problem" }, { "message", s } }); });
   thinker_ = std::thread([this] { think(); });
   looker_ = std::thread([this] { look(); });
   connector_ = std::thread([this] { stayConnected(); });
 }
 
 Host::~Host() {
+  updater_ = nullptr;
   stop_ = abandon_ = true, link_.stop(), news_.notify_all();
   thinker_.join(), looker_.join(), connector_.join();
   small_ = nullptr, large_ = nullptr;
@@ -123,7 +131,7 @@ void Host::look() {
       looked_ = false, searching_("Looking for plugins", 0);
       library_.scan(stop_, [this](const Progress& p) {
         { std::lock_guard guard(lock_); progress_ = p; }
-        sayProgress();
+        sayProgress(), awake_.used();
         if (!p.name.empty()) log("Checking plugin " + std::to_string(p.done + 1) + " of " + std::to_string(p.of) + ": " + p.name);
         if (!p.name.empty()) searching_("Checking plugin " + std::to_string(p.done + 1) + " of " + std::to_string(p.of) + ": " + p.name, double(p.done) / double(p.of));
       }, [this] { sayPlugins("plugins"); });
@@ -136,11 +144,19 @@ void Host::look() {
     news_.wait_for(guard, std::chrono::seconds(1), [&] { return stop_ || again_; });
   }
 }
-void Host::sayPlugins(const char* type) { say({ { "type", type }, { "shows", true }, { "version", OFFSCREEN_VERSION }, { "computer", computerName() }, { "plugins", library_.list() } }); }
+void Host::update(bool alone) {
+  updater_->alone(alone);
+  small_->add([this, alone] { std::lock_guard guard(login_); settings_.updates = alone, settings_.save(folder_); });  // a login may hold them for long
+}
+Json Host::hello(const char* type) {
+  Json j { { "type", type }, { "protocol", kProtocol }, { "shows", true }, { "live", true }, { "version", kVersion }, { "computer", computerName() }, { "plugins", library_.list() } };
+  if (auto u = updater_ ? updater_->state() : Json(); !u.is_null()) j["update"] = u;
+  return j;
+}
 
 void Host::sayProgress() {
-  Progress p;
-  { std::lock_guard guard(lock_); p = progress_; }
+  std::lock_guard guard(lock_);                   // also while it is said, or an older one could arrive after the last
+  auto& p = progress_;
   if (p.of) say({ { "type", "scanning" }, { "done", p.done }, { "of", p.of }, { "name", p.name } });
 }
 
@@ -165,7 +181,7 @@ void Host::stayConnected() {
       tell("Connecting to " + server);
       {
         std::lock_guard guard(login_);
-        if (server != settings_.server) settings_ = { server, {} }, tokenUntil_ = {};
+        if (server != settings_.server) settings_ = { server, {}, settings_.updates }, tokenUntil_ = {};
         if (settings_.keys.client.empty()) {
           tell("Waiting for the login in your browser");
           settings_.keys = logIn(server, computerName(), abandon_, token_), settings_.save(folder_);
@@ -176,7 +192,7 @@ void Host::stayConnected() {
         if (stop_ || abandon_) throw Error("interrupted");
         tries = 0;
         tell("Connected to " + server);
-        say({ { "type", "hello" }, { "protocol", kProtocol }, { "shows", true }, { "version", OFFSCREEN_VERSION }, { "computer", computerName() }, { "plugins", library_.list() } });
+        sayPlugins("hello");
         if (looked_) sayPlugins("ready"); else sayProgress();
         post([this] {                             // the server sends again what it still wants
           for (auto& [name, l] : layers_) l->wishes.clear();
@@ -216,21 +232,27 @@ void Host::think() {
     }
     try { if (task) task(); }
     catch (const std::exception& e) { log(std::string("Problem: ") + e.what()), say({ { "type", "problem" }, { "message", e.what() } }); }
+    if (!going_.empty() || std::any_of(layers_.begin(), layers_.end(), [](auto& l) { return l.second->plays; })) awake_.used();
+    awake_.check();
     auto now = Clock::now();
+    bool rests = looked_ && !again_ && leaving_ == 0 && coming_.empty() && going_.empty();
     for (auto& [name, l] : layers_) {
       pump(name, *l);
+      rests = rests && !l->busy && l->wishes.empty() && l->bake.empty() && l->windows.empty() && l->line.empty() && !(l->given && !l->loaded);
       if (!l->child) continue;
       auto quiet = now - l->since;
       bool loading = l->given && !l->loaded;
       if (((loading && quiet > kLoading) || (l->busy && quiet > kPlaying)) && !l->child->showsWindow()) {
         drop(*l);
         problem(name, "a plugin stopped answering, so it was closed", true);
-      } else if (!loading && !l->busy && l->wishes.empty() && l->bake.empty() && l->windows.empty() && quiet > kIdle) drop(*l);
+      } else if (!loading && !l->busy && l->wishes.empty() && l->bake.empty() && l->windows.empty() && l->line.empty() && quiet > kIdle) drop(*l);
     }
+    if (!rests) played_ = now.time_since_epoch().count();
   }
 }
 
 void Host::heard(const std::string& data, bool isText) {
+  awake_.reached();
   if (!isText || data == "pong") return;
   auto j = Json::parse(data);
   try { obey(j); }
@@ -242,7 +264,10 @@ void Host::heard(const std::string& data, bool isText) {
 
 void Host::obey(const Json& j) {
   auto what = j.at("do").get<std::string>();
+  // A page that only shows a window, and what the server repeats on each connection, must not keep the PC awake for ever.
+  if (what == "render" || what == "live" || what == "window" || what == "describe" || (what == "hand" && !j.value("events", Json::array()).empty())) awake_.used();
   if (what == "scan") return scan();
+  if (what == "update") return updater_->now();
   if (what == "list") return sayPlugins(looked_ ? "ready" : "plugins"), sayProgress();
   if (what == "describe") {
     auto uid = j.at("plugin").get<std::string>();
@@ -259,6 +284,13 @@ void Host::obey(const Json& j) {
     if (auto it = layers_.find(name); it != layers_.end()) drop(*it->second), layers_.erase(it);
     return;
   }
+  if (what == "live" && j.value("over", false)) {
+    if (auto it = layers_.find(name); it != layers_.end()) {
+      std::erase_if(it->second->wishes, [&](auto& w) { return w.from == kLive && w.ref["line"] == j["line"]; });
+      if (it->second->child) it->second->child->write(packed({ { { "do", "live" }, { "line", j.at("line") } }, {} }));
+    }
+    return;
+  }
   if (what == "hand") {
     auto it = layers_.find(name);
     auto at = j.at("at").get<std::string>();
@@ -272,7 +304,7 @@ void Host::obey(const Json& j) {
     return;
   }
   auto& slot = layers_[name];
-  if (!slot) slot = std::make_unique<Layer>();
+  if (!slot) slot = std::make_unique<Layer>(), slot->name = name;
   auto& l = *slot;
   if (what == "job") {
     auto key = j.at("key").get<std::string>();
@@ -289,6 +321,9 @@ void Host::obey(const Json& j) {
   } else if (l.job.is_null()) throw Error("there is no job for this layer yet");
   else if (what == "render") {
     l.wishes.push_back({ j.value("ref", Json()), std::max<int64_t>(0, j.at("from")), j.at("to") });
+  } else if (what == "live") {
+    log("Somebody plays " + called(name) + " from a page");
+    l.wishes.push_front({ { { "do", "live" }, { "line", j.at("line") }, { "offer", j.at("offer") } }, kLive, 0 });
   } else if (what == "bake") {
     if (l.stale) return;                          // the server hears of the change, and sends another job
     if (l.bake != l.key) log("Asked to record " + called(name));
@@ -399,11 +434,16 @@ void Host::pump(const std::string& name, Layer& l) {
   };
   while (!l.wishes.empty()) {
     auto& w = l.wishes.front();
+    if (w.from == kLive) {
+      l.child->write(packed({ w.ref, {} })), l.wishes.pop_front();
+      continue;
+    }
     if (w.from < 0) {
       l.child->write(packed({ { { "do", "window" }, { "id", l.id }, { "index", w.to }, { "open", w.from == kOpen } }, {} }));
       l.wishes.pop_front();
       continue;
     }
+    if (l.plays) return;
     if (link_.waiting() > kAhead) break;          // the bake can go on meanwhile
     if (w.from >= w.to) { l.wishes.pop_front(); continue; }
     if (l.bake.empty() || w.from >= l.baked) {
@@ -416,7 +456,7 @@ void Host::pump(const std::string& name, Layer& l) {
     link_.send(binary({ { { "type", "piece" }, { "layer", name }, { "ref", w.ref }, { "from", w.from }, { "frames", frames }, { "end", false } }, std::move(sound) }), false);
     w.from += frames;
   }
-  if (!l.bake.empty() && Clock::now() >= l.bakeAt) ask(l.baked, l.baked + kRate, true);
+  if (!l.plays && !l.bake.empty() && Clock::now() >= l.bakeAt) ask(l.baked, l.baked + kRate, true);
 }
 
 void Host::answered(const std::string& name, int life, Message m) {
@@ -427,11 +467,23 @@ void Host::answered(const std::string& name, int life, Message m) {
   auto type = j.at("type").get<std::string>();
   bool current = j.value("id", l.id) == l.id;
   l.since = Clock::now();
+  if (type != "picture") awake_.used();
   if (type == "window") {
     auto index = j.at("index").get<size_t>();
     if (j.at("open")) l.windows.insert(index); else l.windows.erase(index);
     log(std::string(j["open"] ? "Opened" : "Closed") + " the window of plugin " + std::to_string(index + 1) + " in " + called(name));
     return say({ { "type", "window" }, { "layer", name }, { "index", index }, { "at", l.place(index) }, { "open", j["open"] } });
+  }
+  if (type == "live") {
+    if (j.contains("plays")) {
+      l.plays = j["plays"];
+      if (l.plays) l.busy = false, l.baked = 0;   // the plugins start afresh afterwards
+      return;
+    }
+    if (!j.value("over", false)) l.line = j.at("line");
+    else if (log("Nobody plays " + called(name) + " any more: " + j.value("why", "")); l.line == j.at("line").get<std::string>()) l.line.clear();
+    j["layer"] = name;
+    return say(j);
   }
   if (type == "picture") {
     j["layer"] = name, j["at"] = l.place(j["index"].get<size_t>()), j.erase("index");
@@ -478,11 +530,12 @@ void Host::answered(const std::string& name, int life, Message m) {
     auto mark = hex(sha256(m.bytes)), path = folder_ + "/cache/" + mark + ".vstpreset";
     write(path, m.bytes);
     news["state"] = "plugins/" + mark + ".vstpreset";
+    ++leaving_;
     small_->add([this, name, news, path] {
       std::string why;
       try { upload(server(), token(), "/api/projects/" + news["project"].get<std::string>() + "/" + news["state"].get<std::string>(), path, stop_); }
       catch (const std::exception& e) { why = e.what(); }
-      post([this, name, news, why] { if (why.empty()) say(news); else problem(name, why); });
+      post([this, name, news, why] { --leaving_; if (why.empty()) say(news); else problem(name, why); });
     });
   }
 }
@@ -500,6 +553,8 @@ void Host::ended(const std::string& name, int life) {
 void Host::drop(Layer& l) {
   if (l.child) l.child->kill();
   if (l.reader.joinable()) l.reader.join();
+  if (!l.line.empty()) say({ { "type", "live" }, { "layer", l.name }, { "line", l.line }, { "over", true }, { "why", "the plugins were closed" } });
+  l.line.clear(), l.plays = false;
   l.child = nullptr, l.life = 0, l.given = l.loaded = l.busy = l.stale = false, l.wishes.clear(), l.bake.clear(), l.file.close();
 }
 

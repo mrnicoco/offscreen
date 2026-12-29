@@ -5,9 +5,12 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <pthread.h>
+#include <sched.h>
 #include <spawn.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #include "platform.h"
 #include "window.h"
@@ -106,6 +109,13 @@ size_t pipeRead(char* to, size_t most) { auto n = read(in, to, most); return n >
 
 std::unique_ptr<Loop> makeLoop() { return std::make_unique<PosixLoop>(); }
 
+struct PosixPace : Pace {
+  PosixPace() { sched_param p {}; p.sched_priority = 20, pthread_setschedparam(pthread_self(), SCHED_FIFO, &p); }  // where that is allowed
+  void until(std::chrono::steady_clock::time_point t) override { std::this_thread::sleep_until(t); }
+};
+std::unique_ptr<Pace> makePace() { return std::make_unique<PosixPace>(); }
+void hurry(bool) {}
+
 // A window that nobody sees: a grey area, a white square where the mouse is, and a menu as long as the right button is held.
 struct NoScreen : Screen {
   void begin() override {}
@@ -169,6 +179,8 @@ std::string randomBytes(size_t count) {
 }
 std::string sealed(const std::string& s) { return s; }
 std::string unsealed(const std::string& s) { return s; }
+Power power() { return {}; }
+bool keepAwake(bool) { return true; }
 void openInBrowser(const std::string& url) { std::printf("open %s\n", url.c_str()), std::fflush(stdout); }
 std::vector<std::string> arguments(int argc, char** argv) { return { argv + 1, argv + argc }; }
 

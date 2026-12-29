@@ -136,11 +136,11 @@ function lastBefore(times: number[], t: number): number | undefined {
 export function mover(value: Json | undefined, spec: Spec, around: Around): Mover {
   const base = baseOf(value, spec), curve = curveOf(value)
   const parts = modulatorsOf(value).filter(m => m.bypass !== true).map(m => modulatorMover(m, around))
-  if (!curve.length && !parts.length) { const still = clamp(base, spec.low, spec.high); return () => still }
+  if (!curve.length && !parts.length) { const still = spec.round ? base : clamp(base, spec.low, spec.high); return () => still }
   return t => {
     let x = base + curveAt(curve, t)
     for (const part of parts) x += part(t)
-    return clamp(x, spec.low, spec.high)
+    return spec.round ? x : clamp(x, spec.low, spec.high)
   }
 }
 export const valueAt = (value: Json | undefined, spec: Spec, t: number, around: Around) => mover(value, spec, around)(t)
@@ -154,7 +154,7 @@ export function reach(value: Json | undefined, spec: Spec, catalogue: Catalogue)
     const depth = catalogue.modulators[String(m.type)]?.depth
     if (!depth || m.bypass === true) continue
     const [a, b] = reach(m.depth, depth, catalogue)
-    if (m.type === 'lfo') { const w = Math.max(Math.abs(a), Math.abs(b)); low -= w, high += w }
+    if (['lfo', 'key', 'random'].includes(String(m.type))) { const w = Math.max(Math.abs(a), Math.abs(b)); low -= w, high += w }
     else low += Math.min(0, a), high += Math.max(0, b)
   }
   return [clamp(low, spec.low, spec.high), clamp(high, spec.low, spec.high)]

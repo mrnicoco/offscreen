@@ -14,7 +14,8 @@ import { addMarker } from '../picture/Picture.tsx'
 import { layers, resolve } from '../sound/address.ts'
 import { flip } from '../sound/edits.ts'
 import type { Obj } from '../sound/types.ts'
-import { writeComment } from '../talk/side.ts'
+import { MixScreen } from '../mix/MixScreen.tsx'
+import { turnTo, writeComment } from '../talk/side.ts'
 import { SidePanel } from '../talk/SidePanel.tsx'
 import { PluginWindow } from '../window/PluginWindow.tsx'
 import { Timeline } from '../timeline/Timeline.tsx'
@@ -22,8 +23,10 @@ import { lower } from './panels.tsx'
 import { calls } from './calls.ts'
 import { Keys } from './Keys.tsx'
 import { ExportWindow, ProjectWindow } from './ProjectWindow.tsx'
+import { InstrumentsWindow } from '../sampler/InstrumentsWindow.tsx'
 import { Projects } from './Projects.tsx'
 import { openProject, TopBar } from './TopBar.tsx'
+import { Tutorial } from './Tutorial.tsx'
 
 const fromAddress = () => studio.open(new URLSearchParams(location.search).get('project'))
 
@@ -45,7 +48,7 @@ function Opening() {
 }
 
 function Studio() {
-  const [height, setHeight] = useState(() => kept('lower', Math.min(340, Math.round(innerHeight * 0.42)))), tab = useStudio(s => s.tab)
+  const [height, setHeight] = useState(() => kept('lower', Math.min(340, Math.round(innerHeight * 0.42)))), tab = useStudio(s => s.tab), screen = useStudio(s => s.screen)
   const limit = (h: number) => Math.min(Math.max(h, 120), innerHeight - 52 - 180)
   const { Panel } = lower.find(p => p.id === tab)!
   const toggleLayer = (what: 'mute' | 'solo') => {
@@ -69,6 +72,9 @@ function Studio() {
     1: { does: 'Sound', run: () => studio.show('sound') },
     2: { does: 'Notes', run: () => studio.show('notes') },
     3: { does: 'Mixer', run: () => studio.show('mixer') },
+    4: { does: 'Movement', run: () => studio.show('movement') },
+    x: { does: 'Edit or mix', run: () => turnTo(studio.state.screen === 'mix' ? 'edit' : 'mix') },
+    h: { does: 'Headphones or stereo', run: () => studio.wear(!studio.state.headphones) },
     'mod+z': { does: 'Undo your last change', run: () => studio.undo() },
     'mod+shift+z': { does: 'Redo', run: () => studio.redo() },
     'mod+k': { does: 'Find, set or do anything', run: () => openWindow('find') },
@@ -80,7 +86,7 @@ function Studio() {
     <div className="studio">
       <TopBar />
       <main>
-        <section className="upper" aria-label="Timeline"><Timeline /></section>
+        {screen === 'mix' ? <MixScreen /> : <section className="upper" aria-label="Timeline"><Timeline /></section>}
         <div className="divider" role="separator" aria-label="Drag to resize the lower panel" title="Drag to resize. Double-click for the first size."
           onDoubleClick={() => { setHeight(340); keep('lower', 340) }}
           onPointerDown={e => {
@@ -104,7 +110,7 @@ function Studio() {
 function Windows() {
   const open = useStore(windows, s => s.open), close = () => openWindow(null)
   useEffect(() => close, [])
-  return open === 'find' ? <Find calls={calls} close={close} /> : open === 'keys' ? <Keys close={close} /> : open === 'project' ? <ProjectWindow close={close} /> : open === 'export' && <ExportWindow close={close} />
+  return open === 'find' ? <Find calls={calls} close={close} /> : open === 'keys' ? <Keys close={close} /> : open === 'tutorial' ? <Tutorial close={close} /> : open === 'project' ? <ProjectWindow close={close} /> : open === 'export' ? <ExportWindow close={close} /> : open === 'instruments' && <InstrumentsWindow close={close} />
 }
 
 function step(by: number) {

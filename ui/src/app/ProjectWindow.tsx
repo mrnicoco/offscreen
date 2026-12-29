@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Measure } from '../../../server/src/loudness.ts'
 import { get } from '../core/server.ts'
 import { studio } from '../core/studio.ts'
@@ -42,24 +42,34 @@ export function ProjectWindow({ close }: { close: () => void }) {
   )
 }
 
-type Made = { file: string; stems: string[]; measured: Measure }
+type Made = { file: string; stems: string[]; measured: Measure; here?: boolean }  // `here` if this page has calculated it
 const download = (address: string, name: string) => { const a = Object.assign(document.createElement('a'), { href: address, download: name }); document.body.append(a); a.click(); a.remove() }
 
 // The finished sound and everything else that leaves Offscreen.
 export function ExportWindow({ close }: { close: () => void }) {
-  const id = useStudio(s => s.id)!, loop = useStudio(s => s.loop), name = useStudio(s => s.project!.name || s.id!), [part, setPart] = useState(false), [stems, setStems] = useState(false), [busy, setBusy] = useState(false), [made, setMade] = useState<Made>()
+  const id = useStudio(s => s.id)!, loop = useStudio(s => s.loop), name = useStudio(s => s.project!.name || s.id!), [part, setPart] = useState(false), [stems, setStems] = useState(false), [around, setAround] = useState(() => studio.state.headphones), [busy, setBusy] = useState(false), [made, setMade] = useState<Made>(), [done, setDone] = useState<number>()
+  useEffect(() => () => { if (made?.here) URL.revokeObjectURL(made.file) }, [made])
   const render = async () => {
     setBusy(true); setMade(undefined)
     try {
-      setMade(await get<Made>(`/api/projects/${id}/render`, { method: 'POST', body: JSON.stringify({ ...(part ? { from: loop.from, to: loop.to } : {}), ...(stems ? { stems: true } : {}) }) }))
-    } catch (e) { studio.tell((e as Error).message) } finally { setBusy(false) }
+      const range = part ? { from: loop.from, to: loop.to } : {}, write = studio.writer
+      try {
+        setMade(await get<Made>(`/api/projects/${id}/render`, { method: 'POST', body: JSON.stringify({ ...range, ...(around ? { headphones: true } : stems ? { stems: true } : {}) }) }))
+      } catch (e) {
+        // A small server has no room for many recorded instruments. This computer has.
+        if (!write || (stems && !around)) throw e
+        const { file, measured } = await write({ ...range, headphones: around }, setDone)
+        setMade({ file: URL.createObjectURL(file), stems: [], measured, here: true })
+      }
+    } catch (e) { studio.tell((e as Error).message) } finally { setBusy(false); setDone(undefined) }
   }
   return (
     <Dialog name="Export" className="settings" close={close}>
       <h2>Export</h2>
       {loop.to > loop.from && <label className="tick"><input type="checkbox" checked={part} onChange={e => setPart(e.target.checked)} />Only the loop</label>}
-      <label className="tick"><input type="checkbox" checked={stems} onChange={e => setStems(e.target.checked)} />Also one file for each track</label>
-      <button className="button primary" style={{ height: 36 }} disabled={busy} onClick={() => void render()}>{busy ? 'Writing the sound…' : 'Write the sound as WAV'}</button>
+      <label className="tick"><input type="checkbox" checked={around} onChange={e => setAround(e.target.checked)} />For headphones, with every track at its place around the head</label>
+      <label className="tick"><input type="checkbox" checked={stems && !around} disabled={around} onChange={e => setStems(e.target.checked)} />Also one file for each track</label>
+      <button className="button primary" style={{ height: 36 }} disabled={busy} onClick={() => void render()}>{busy ? (done === undefined ? 'Writing the sound…' : `Writing the sound on this computer, ${Math.round(100 * done)} %`) : 'Write the sound as WAV'}</button>
       {made && <Result made={made} name={name} />}
       <h3>Other files</h3>
       <div style={{ display: 'flex', gap: 6 }}>

@@ -25,7 +25,7 @@ set --
 [ ! -f ../ui/dist/index.html ] || set -- --assets ../ui/dist
 if [ -n "${OFFSCREEN_PASSWORD:-}" ]; then
   [ "${#OFFSCREEN_PASSWORD}" -ge 12 ] || { echo "OFFSCREEN_PASSWORD needs 12 characters or more"; exit 1; }
-  jq -n '{ OFFSCREEN_PASSWORD: env.OFFSCREEN_PASSWORD }' > "$work/secrets.json"
+  jq -n '{ OFFSCREEN_PASSWORD: env.OFFSCREEN_PASSWORD } + (if (env.ANTHROPIC_API_KEY // "") != "" then { ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY } else {} end)' > "$work/secrets.json"
   set -- "$@" --secrets-file "$work/secrets.json"
 else echo "there is no OFFSCREEN_PASSWORD secret, so a studio without a password stays closed"; fi
 quiet npx wrangler deploy "$@"
@@ -48,8 +48,13 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -c "$work/cookies" --data-urlencod
 curl -s -b "$work/cookies" "$site/api/catalogue" | jq -e .effects > /dev/null || { echo "the engine does not answer"; exit 1; }
 curl -s -b "$work/cookies" "$site/api/projects" | jq -e 'type == "array"' > /dev/null || { echo "the projects can't be read"; exit 1; }
 if [ -f ../ui/dist/program/version.txt ]; then
-  curl -s -b "$work/cookies" -o "$work/program" "$site/program/offscreen-plugins.exe"
-  cmp -s "$work/program" ../ui/dist/program/offscreen-plugins.exe || { echo "the plugin program can't be downloaded"; exit 1; }
+  setup=offscreen-plugins-setup.exe same=
+  for try in 1 2 3 4 5 6 7 8 9 10 11 12; do  # the version from before may still answer, with an older program or none
+    curl -s -b "$work/cookies" -o "$work/program" "$site/program/$setup" || true
+    cmp -s "$work/program" "../ui/dist/program/$setup" && same=yes && break
+    sleep 5
+  done
+  [ -n "$same" ] || { echo "the plugin program can't be downloaded"; exit 1; }
   echo "the plugin program is $(cat ../ui/dist/program/version.txt)"
 fi
 echo "online: the login, the engine and the projects answer"

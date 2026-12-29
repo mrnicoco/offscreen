@@ -2,6 +2,7 @@
 #pragma once
 #include <map>
 #include "effects.h"
+#include "headphones.h"
 #include "reading.h"
 #include "sources.h"
 #include "workers.h"
@@ -17,6 +18,7 @@ struct Send : Part {
   bool beforeFader = false;
   std::vector<std::array<float, 2 * kTick>> held;  // lines up paths that have different delays
   size_t slot = 0;
+  std::vector<const Place*> around;  // for headphones: where its sound comes from, and the groups that turn with it
   int active = 0;                   // ticks for which held sound still has to come out
   void visit(const Visit& f) override { f("level_db", level, { 0, -120, 24, "dB", true }); }
 };
@@ -28,6 +30,9 @@ struct Node : Part {
   int order = 0;                    // its place in the project file
   int64_t start = 0;                // in ticks from the start of the project
   Setting level, pan;
+  Place place;                      // only used for headphones, by the node that holds them
+  std::unique_ptr<Headphones> headphones;  // its inputs come from around the head, instead of being added up
+  std::vector<Node*> placed;        // everything whose place counts for them
   bool muted = false;
   Shape shape;                      // of a clip
   std::unique_ptr<Source> source;
@@ -89,7 +94,8 @@ class Engine {
   // `folder` is where the recordings named in the project are found.
   // `workers` shares the calculation between cores, and must outlive the engine.
   // `alone` is the address of a track, group, bus or layer to hear instead of the master.
-  Engine(const Json& project, const std::string& folder, double startSeconds = 0, Workers* workers = nullptr, const std::string& alone = "");
+  // `headphones` puts every track at its place around the head, before the effects of the master.
+  Engine(const Json& project, const std::string& folder, double startSeconds = 0, Workers* workers = nullptr, const std::string& alone = "", bool headphones = false);
   ~Engine();
 
   void render(float* left, float* right, size_t frames);
@@ -110,6 +116,7 @@ class Engine {
 
   std::vector<Melody> melodies() const;        // of what is heard and not muted, in the order of the project
 
+  const std::set<std::string>& files() const { return files_; }  // the recordings that are heard, as the project calls them
   std::vector<Bake> bakes() const;             // of every layer with plugins, each key once
 
   static Json catalogue();  // every source, effect and modulator with its settings and their ranges
@@ -123,6 +130,7 @@ class Engine {
   std::vector<std::unique_ptr<Send>> sends_;
   std::vector<std::unique_ptr<Effect>> spare_; // bypassed, but still editable
   std::map<std::string, std::vector<Setting*>> settings_;
+  std::set<std::string> files_;
   Node* master_ = nullptr;
   double length_ = 0;
   int64_t now_ = 0, position_ = 0;             // they go on counting in a loop
@@ -139,10 +147,11 @@ Json& settingAt(Json& project, const std::string& path);
 // A project that keeps playing while it is edited.
 class Studio {
  public:
-  Studio(const Json& project, std::string folder, int threads = 0, std::string alone = "", double seconds = 0);  // 0 threads takes all cores
+  Studio(const Json& project, std::string folder, int threads = 0, std::string alone = "", double seconds = 0, bool headphones = false);  // 0 threads takes all cores
   void render(float* left, float* right, size_t frames);
   void set(const std::string& path, float value);
-  void replace(const Json& project);           // any edit at all, joined with a 10 ms crossfade
+  void replace(const Json& project) { replace(project, headphones_); }  // any edit at all, joined with a 10 ms crossfade
+  void replace(const Json& project, bool headphones);
   void seek(double seconds);
   void loop(double from, double to);
   double position() const { return current_->position(); }
@@ -153,6 +162,7 @@ class Studio {
   void change(std::unique_ptr<Engine> next);
   Json project_;
   std::string folder_, alone_;
+  bool headphones_;
   Workers workers_;
   std::unique_ptr<Engine> current_, leaving_;
   size_t faded_ = 0;

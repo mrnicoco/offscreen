@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <set>
 #include <sstream>
 #include "engine.h"
 #include "kit.h"
@@ -664,6 +665,286 @@ static void plugins() {
   fs::remove_all(folder);
 }
 
+static Sound wear(const Json& p, double seconds, size_t block = 512, double from = 0, Workers* workers = nullptr, const std::string& alone = "") {
+  Engine e(p, ".", from, workers, alone, true);
+  return take(e, seconds, block);
+}
+
+static void headphones() {
+  auto placed = [](Json place, double hz = 700) { auto t = tone(hz); for (auto& [name, value] : place.items()) t[name] = value; return t; };
+  auto only = [](Json track) { return project(Json::array({ track }), 2); };
+  auto ears = [](const Sound& s) { return std::pair(rmsDb({ s[0], s[0] }, 0.2, 1), rmsDb({ s[1], s[1] }, 0.2, 1)); };
+
+  auto left = wear(only(placed({ { "azimuth_deg", 90 }, { "width_deg", 0 } }, 3000)), 1), right = wear(only(placed({ { "azimuth_deg", -90 }, { "width_deg", 0 } }, 3000)), 1);
+  check(ears(left).first - ears(left).second > 8, "a sound on the left is louder in the left ear (dB)", ears(left).first - ears(left).second);
+  double mirrored = difference(left, { right[1], right[0] });
+  check(mirrored < 1e-6, "a sound on the right is its mirror image (difference)", mirrored);
+
+  // A short noise reaches the far ear later: the moment when both ears agree best.
+  auto noise = only({ { "id", "hiss" }, { "source", { { "type", "noise" }, { "colour", "pink" } } }, { "inserts", parse(R"([{"type": "width", "width": 0}, {"type": "lowpass", "cutoff_hz": 1200}])") }, { "azimuth_deg", 90 }, { "width_deg", 0 } });
+  auto hiss = wear(noise, 1);
+  int late = 0;
+  double best = 0;
+  for (int d = -60; d <= 60; ++d) {
+    double sum = 0;
+    for (size_t i = 10000; i < 40000; ++i) sum += double(hiss[0][i]) * hiss[1][size_t(int(i) + d)];
+    if (sum > best) best = sum, late = d;
+  }
+  check(late > 25 && late < 45, "and reaches the right ear later (samples)", late);
+
+  auto front = wear(only(placed({})), 1);
+  double level = ears(front).first - rmsDb(play(only(placed({})), 1), 0.2, 1);
+  check(std::abs(level) < 5 && std::abs(ears(front).first - ears(front).second) < 0.01, "without a place it comes from the front, about as loud as in stereo (dB)", level);
+  double far = ears(front).first - ears(wear(only(placed({ { "distance_m", 4 } })), 1)).first;
+  check(std::abs(far - 6.02) < 0.01, "twice the distance is 6 dB softer (dB)", far);
+  double behind = difference(front, wear(only(placed({ { "azimuth_deg", 180 } })), 1)), above = difference(front, wear(only(placed({ { "elevation_deg", 90 } })), 1));
+  check(std::min(behind, above) > 0.01, "behind and above sound different (difference)", std::min(behind, above));
+
+  double jump = biggestStep(wear(only(placed({ { "azimuth_deg", parse(R"({"value": 0, "curve": [[0, 0], [1, 1080]]})") } }, 200)), 1)), still = biggestStep(wear(only(placed({ { "azimuth_deg", 90 } }, 200)), 1));
+  check(jump < 2 * still, "three turns in a second make no click (against a still sound)", jump / still);
+  Studio turning(only(placed({ { "azimuth_deg", 179 }, { "width_deg", 0 } })), ".", 1, "", 0, true);
+  auto play1 = [&](double s) { Sound out; for (auto& c : out) c.resize(size_t(s * kRate)); turning.render(out[0].data(), out[1].data(), out[0].size()); return out; };
+  auto before = play1(0.5);
+  turning.set("tone/azimuth_deg", -179);
+  auto across = play1(0.05);
+  double loudest = peak(across) / peak(before, 0.2);
+  check(loudest < 1.02, "a knob that passes the back takes the short way (loudest against before)", loudest);
+
+  // Groups
+  auto grouped = [&](Json group, Json track) { group["id"] = "all", group["kind"] = "group", group["children"] = Json::array({ track, tone(300, -12, Json::array(), "low") }); return only(group); };
+  auto one = [&](Json group, Json track) { auto p = grouped(group, track); p["tracks"][0]["children"][1]["mute"] = true; return wear(p, 1); };
+  double turned = difference(one({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 }, { "elevation_deg", 10 } })), wear(only(placed({ { "azimuth_deg", 90 }, { "elevation_deg", 10 } })), 1));
+  check(turned < 1e-6, "a group turns its tracks with it (difference)", turned);
+  double softer = difference(one({ { "distance_m", 4 }, { "level_db", -6 } }, placed({ { "distance_m", 3 } })), wear(only(placed({ { "distance_m", 6 }, { "level_db", -18 } })), 1));
+  check(softer < 1e-6, "and its distance and level count for each of them (difference)", softer);
+  auto whole = grouped({ { "azimuth_deg", 60 } }, tone(700));
+  double together = difference(wear(whole, 1), wear(project(Json::array({ placed({ { "azimuth_deg", 60 } }), placed({ { "azimuth_deg", 60 }, { "id", "low" } }, 300) }), 2), 1));
+  check(together < 1e-6, "a group without places inside is one sound (difference)", together);
+  auto both = grouped({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 } }));
+  double alone = difference(wear(both, 1, 512, 0, nullptr, "all/tone"), wear(only(placed({ { "azimuth_deg", 90 } })), 1));
+  check(alone < 1e-6, "one track of a group is heard from its place (difference)", alone);
+  both["tracks"][0]["children"][0]["solo"] = true;
+  double solo = difference(wear(both, 1), wear(only(placed({ { "azimuth_deg", 90 } })), 1));
+  check(solo < 1e-6, "a solo inside a group works (difference)", solo);
+  double groupAlone = difference(wear(grouped({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 } })), 1, 512, 0, nullptr, "all"), wear(grouped({ { "azimuth_deg", 60 } }, placed({ { "azimuth_deg", 30 } })), 1));
+  check(groupAlone < 1e-6, "a whole group is heard with its places (difference)", groupAlone);
+
+  // The full piece, with everything that can move a place
+  auto p = fullPiece();
+  auto plain = play(p, 12);
+  p["tracks"][0]["azimuth_deg"] = -40;
+  p["tracks"][1]["azimuth_deg"] = parse(R"({"value": 100, "curve": [[0, 0], [6, 400, "smooth"], [12, 0]]})");
+  p["tracks"][2]["azimuth_deg"] = parse(R"({"value": 0, "modulators": [{"type": "lfo", "rate_hz": 0.2, "depth": 180}]})");
+  p["tracks"][2]["children"][0]["elevation_deg"] = parse(R"({"value": 20, "modulators": [{"type": "follow", "track": "boom", "depth": 40}]})");
+  p["tracks"][2]["children"][1]["distance_m"] = parse(R"({"value": 1, "modulators": [{"type": "lfo", "shape": "drift", "rate_hz": 1, "depth": 0.5}]})");
+  p["tracks"][4]["width_deg"] = 220;
+  check(difference(plain, play(p, 12)) == 0, "the stereo mix does not change (biggest difference)", difference(plain, play(p, 12)));
+  auto a = wear(p, 12);
+  Workers four(4);
+  double odd = std::max({ difference(a, wear(p, 12, 37)), difference(a, wear(p, 12, 4096, 0, &four)) });
+  check(odd == 0 && peak(a) > 0.05, "blocks and cores do not matter on headphones (biggest difference)", odd);
+  double worst = 0;
+  for (double from : { 0.4, 3.123, 7.5, 9.9 }) worst = std::max(worst, difference(wear(p, 1.5, 512, from), a, size_t(std::llround(from * kRate))));
+  check(worst < 0.001, "starting in the middle gives the same places (biggest difference)", worst);
+  auto moving = only(placed({ { "azimuth_deg", parse(R"({"value": 0, "curve": [[0, 0], [2, 700]], "modulators": [{"type": "lfo", "rate_hz": 3, "depth": 20}]})") } }));
+  moving["tracks"][0]["inserts"] = parse(R"([{"type": "limiter"}])");
+  Studio looping(moving, ".", 1, "", 0, true);
+  looping.loop(0.5, 1.25);
+  Sound round;
+  for (auto& c : round) c.resize(3 * kRate);
+  looping.render(round[0].data(), round[1].data(), round[0].size());
+  double again = 0;
+  auto straight = wear(moving, 2);
+  for (size_t i = size_t(0.6 * kRate); i < size_t(1.2 * kRate); ++i) for (size_t ch : { 0u, 1u }) again = std::max(again, double(std::abs(straight[ch][i] - round[ch][i + size_t(1.5 * kRate)])));
+  check(again < 0.001, "a loop brings the sounds back to their places (biggest difference)", again);
+
+  Session session(1);
+  std::string none, bytes, more;
+  auto song = only(tone(200));
+  session.ask({ { "do", "load" }, { "project", song } }, "", none);
+  session.ask({ { "do", "render" }, { "frames", kRate / 2 } }, "", bytes);
+  session.ask({ { "do", "load" }, { "project", song }, { "listen", "headphones" } }, "", none);
+  auto reply = session.ask({ { "do", "render" }, { "frames", kRate / 2 } }, "", more);
+  bytes += more;
+  Sound joined;
+  for (size_t c = 0; c < 2; ++c) for (size_t i = 0; i < size_t(kRate); ++i) { float x; std::memcpy(&x, &bytes[8 * i + 4 * c], 4); joined[c].push_back(x); }
+  double click = biggestStep(joined) / biggestStep(play(song, 1));
+  check(click < 3 && std::abs(reply["position"].get<double>() - 1) < 1e-6, "headphones can be put on while it plays (against a steady sound)", click);
+
+  Json many = Json::array();
+  for (int i = 0; i < 40; ++i) { auto t = placed({ { "azimuth_deg", parse(R"({"value": 0, "modulators": [{"type": "lfo", "rate_hz": 0.3, "depth": 90}]})") } }, 100 + 20 * i); t["id"] = "t" + std::to_string(i), t["level_db"] = -40; many.push_back(t); }
+  auto crowd = project(many, 10);
+  auto time = [&](auto job) { auto start = std::chrono::steady_clock::now(); job(); return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+  double more40 = time([&] { wear(crowd, 10); }) - time([&] { play(crowd, 10); });
+  check(more40 < 5, "40 sounds that move around the head, 10 s on one core (seconds more than stereo)", more40);
+}
+
+// Recordings for a sampler: a sine wave of `hz`, falling by `fall` dB a second.
+static void writeSine(const std::string& path, double hz, double seconds, float level = 0.5f, double fall = 0) {
+  std::vector<float> x(size_t(seconds * kRate));
+  for (size_t i = 0; i < x.size(); ++i) x[i] = level * float(std::sin(2 * kPi * hz * double(i) / kRate) * std::pow(10, -fall * double(i) / kRate / 20));
+  WavWriter w(path, true);
+  w.write(x.data(), x.data(), x.size()), w.close();
+}
+static double pitchIn(const Sound& s, double from, double to) {  // from the times where the wave crosses zero on its way up
+  double first = 0, last = 0;
+  int count = -1;
+  for (auto i = size_t(from * kRate) + 1; i < size_t(to * kRate); ++i)
+    if (s[0][i - 1] < 0 && s[0][i] >= 0) {
+      last = double(i - 1) + s[0][i - 1] / double(s[0][i - 1] - s[0][i]);
+      if (++count == 0) first = last;
+    }
+  return count > 0 ? count * kRate / (last - first) : 0;
+}
+
+static void samplers() {
+  namespace fs = std::filesystem;
+  auto folder = (fs::temp_directory_path() / "offscreen-sampler-test").string();
+  fs::remove_all(folder), fs::create_directories(folder + "/film"), fs::create_directories(folder + "/library/test");
+  writeSine(folder + "/film/a.wav", 440, 2), writeSine(folder + "/film/b.wav", 550, 2), writeSine(folder + "/film/c.wav", 660, 2), writeSine(folder + "/library/test/d.wav", 220, 2, 0.5f, 20);
+  auto piece = [&](const char* source, double seconds = 4) {
+    auto p = project(Json::array({ { { "id", "s" }, { "source", parse(source) } } }), seconds);
+    p["tracks"][0]["source"]["type"] = "sampler";
+    return p;
+  };
+  auto heard = [&](const Json& p, double seconds, double from = 0) { Engine e(p, folder + "/film", from); return take(e, seconds); };
+  auto hz = [&](const Sound& s, double at) { return pitchIn(s, at, at + 0.1); };
+
+  auto s = heard(piece(R"({"groups": [{"id": "g", "zones": [{"id": "a", "file": "a.wav", "root": "A4"}]}], "notes": [{"start": 0, "length": 0.5, "pitch": "A4", "velocity": 1}, {"start": 1, "length": 0.5, "pitch": "E5", "velocity": 0.5}]})"), 2);
+  check(std::abs(hz(s, 0.2) - 440) < 0.01 && std::abs(hz(s, 1.2) - 659.255) < 0.02, "a sampler plays a recording at the pitch of the note (Hz, 659.255 expected)", hz(s, 1.2));
+  check(std::abs(peak(s, 0.1, 0.4) - 0.5) < 0.001 && std::abs(peak(s, 1.1, 1.4) - 0.125) < 0.001 && peak(s, 0.9, 1) < 0.001, "and as loud as it was played (peak, 0.125 expected)", peak(s, 1.1, 1.4));
+
+  auto many = piece(R"({"groups": [{"id": "g", "zones": [
+    {"id": "low", "file": "a.wav", "root": "A4", "keys": ["A4", "A4"], "velocities": [0, 0.5]}, {"id": "loud", "file": "b.wav", "root": "A4", "keys": ["A4", "A4"], "velocities": [0.5, 1]},
+    {"id": "r1", "file": "a.wav", "root": 72, "keys": [72, 72], "round": 1}, {"id": "r2", "file": "b.wav", "root": 72, "keys": [72, 72], "round": 2}, {"id": "r3", "file": "c.wav", "root": 72, "keys": [72, 72], "round": 3}]}],
+    "notes": [{"start": 0, "length": 0.3, "pitch": 69, "velocity": 0.49}, {"start": 0.5, "length": 0.3, "pitch": 69, "velocity": 0.5}, {"start": 1, "length": 0.3, "pitch": 72}, {"start": 1.5, "length": 0.3, "pitch": 72}, {"start": 2, "length": 0.3, "pitch": 72}, {"start": 2.5, "length": 0.3, "pitch": 72}]})");
+  s = heard(many, 3);
+  check(std::abs(hz(s, 0.1) - 440) < 1 && std::abs(hz(s, 0.6) - 550) < 1, "the velocity chooses the recording (Hz, 550 expected)", hz(s, 0.6));
+  check(std::abs(hz(s, 1.1) - 440) < 1 && std::abs(hz(s, 1.6) - 550) < 1 && std::abs(hz(s, 2.1) - 660) < 1 && std::abs(hz(s, 2.6) - 440) < 1, "takes play in turn (Hz of the third, 660 expected)", hz(s, 2.1));
+  many["tracks"][0]["source"]["groups"][0]["rounds"] = "random";
+  auto& more = many["tracks"][0]["source"]["notes"] = Json::array();
+  for (int i = 0; i < 30; ++i) more.push_back({ { "start", 0.1 * i }, { "length", 0.08 }, { "pitch", 72 } });
+  many["tracks"][0]["source"]["groups"][0]["release_s"] = 0.005;
+  s = heard(many, 3);
+  int repeats = 0;
+  std::set<int> takes;
+  for (int i = 0, last = 0; i < 30; ++i) { int now = int(std::lround(pitchIn(s, 0.1 * i + 0.01, 0.1 * i + 0.07) / 110)); repeats += now == last, takes.insert(now), last = now; }
+  check(repeats == 0 && takes.size() == 3, "random takes never repeat (repeats in 30)", repeats);
+
+  s = heard(piece(R"({"switch": "C0", "groups": [{"id": "long", "switch": "C0", "zones": [{"id": "a", "file": "a.wav", "root": 69}]}, {"id": "short", "switch": "D0", "zones": [{"id": "b", "file": "b.wav", "root": 69}]},
+      {"id": "off", "play_on": "release", "held_decay_db": 12, "zones": [{"id": "c", "file": "c.wav", "root": 69, "end": 9600}]}],
+    "notes": [{"start": 0, "length": 0.5, "pitch": 69, "velocity": 1}, {"start": 0.9, "length": 0.05, "pitch": "D0"}, {"start": 1.5, "length": 1, "pitch": 69, "velocity": 1}]})"), 4);
+  check(std::abs(hz(s, 0.2) - 440) < 1 && std::abs(hz(s, 1.7) - 550) < 1, "a key switches to another articulation (Hz, 550 expected)", hz(s, 1.7));
+  check(std::abs(peak(s, 2.65, 2.68) / 0.5 - 0.2512) < 0.02 && peak(s, 2.75, 3) < 1e-4, "letting go plays a sound of its own, softer after a long note (against 1, 0.251 expected)", peak(s, 2.65, 2.68) / 0.5);
+
+  auto layers = piece(R"({"groups": [{"id": "g", "dynamics": "cc1", "velocity_amount": 0, "zones": [{"id": "p", "file": "a.wav", "root": 69, "velocities": [0, 0.6], "velocity_fades": [0, 0.2]}, {"id": "f", "file": "b.wav", "root": 69, "velocities": [0.4, 1], "velocity_fades": [0.2, 0]}]}],
+    "controls": [{"id": "cc1", "points": [[0, 0], [1, 0.5], [2, 1]]}], "notes": [{"start": 0, "length": 1.8, "pitch": 69}]})");
+  s = heard(layers, 2);
+  check(std::abs(hz(s, 0.2) - 440) < 1 && std::abs(hz(s, 1.2) - 550) < 1 && std::abs(rmsDb(s, 0.2, 0.4) - rmsDb(s, 0.6, 0.8)) < 0.3, "a controller fades from soft to loud recordings (change in the middle in dB)", rmsDb(s, 0.6, 0.8) - rmsDb(s, 0.2, 0.4));
+
+  // 440 Hz has a whole number of waves in 4800 samples, and the last case only fits because its loop fades over.
+  for (auto& [loop, what] : std::vector<std::pair<const char*, const char*>> { { R"({"from": 24000, "to": 28800})", "a loop goes on without a click (sharpest bend against the plain wave)" },
+         { R"({"from": 24000, "to": 28850, "crossfade": 4000})", "and a crossfade hides a loop that does not fit" }, { R"({"from": 24027, "to": 28828, "alternate": true})", "a loop can go back and forth, here from crest to crest" } }) {
+    auto p = piece(R"({"groups": [{"id": "g", "zones": [{"id": "a", "file": "a.wav", "root": 68.3}]}], "notes": [{"start": 0, "length": 5, "pitch": 69}]})", 6);
+    double plain = biggestStep([&] { auto x = heard(p, 1); for (auto& c : x) c.erase(c.begin(), c.begin() + 2000); return x; }());
+    p["tracks"][0]["source"]["groups"][0]["zones"][0]["loop"] = parse(loop);
+    auto x = heard(p, 4.9);
+    for (auto& c : x) c.erase(c.begin(), c.begin() + 2000);
+    check(biggestStep(x) < plain * 1.3 && peak(x, 4.5, 4.8) > 0.15, what, biggestStep(x) / plain);
+  }
+  auto tail = piece(R"({"groups": [{"id": "g", "release_s": 60, "zones": [{"id": "a", "file": "a.wav", "root": 69, "end": 48000, "loop": {"from": 24000, "to": 28800, "until_release": true}}]}], "notes": [{"start": 0, "length": 2, "pitch": 69}]})");
+  s = heard(tail, 4);
+  check(peak(s, 1.9, 2.3) > 0.2 && peak(s, 2.55, 4) < 1e-5, "a loop that ends with its note plays the rest of the file (peak after it)", peak(s, 2.55, 4));
+
+  auto tied = piece(R"({"voicing": "legato", "glide_s": 0.05, "groups": [{"id": "first", "play_on": "first", "zones": [{"id": "a", "file": "a.wav", "root": 69}]}, {"id": "next", "play_on": "legato", "zones": [{"id": "b", "file": "b.wav", "root": 69}]}],
+    "notes": [{"start": 0, "length": 0.5, "pitch": 69}, {"start": 0.5, "length": 0.5, "pitch": 71}, {"start": 1.5, "length": 0.4, "pitch": 69}]})");
+  s = heard(tied, 2);
+  check(std::abs(hz(s, 0.2) - 440) < 1 && std::abs(hz(s, 0.8) - 617.4) < 1 && std::abs(hz(s, 1.7) - 440) < 1, "tied notes play the legato recordings (Hz, 617.4 expected)", hz(s, 0.8));
+  s = heard(piece(R"({"voices": 2, "groups": [{"id": "g", "one_shot": true, "choke": "x", "zones": [{"id": "a", "file": "a.wav", "root": 69, "keys": [69, 69]}]}, {"id": "h", "one_shot": true, "choke": "x", "zones": [{"id": "b", "file": "b.wav", "root": 70, "keys": [70, 70]}]}],
+    "notes": [{"start": 0, "length": 0.1, "pitch": 69}, {"start": 0.5, "length": 0.1, "pitch": 70}]})"), 1);
+  check(std::abs(hz(s, 0.3) - 440) < 1 && std::abs(hz(s, 0.6) - 550) < 0.5, "a one-shot plays on, until its choke group cuts it (Hz, 550 expected)", hz(s, 0.6));
+
+  for (auto* mode : { "tone", "texture" }) {
+    auto p = piece(R"({"groups": [{"id": "g", "speed": 0.5, "zones": [{"id": "a", "file": "a.wav", "root": 69}]}], "notes": [{"start": 0, "length": 3.5, "pitch": 76}]})");
+    p["tracks"][0]["source"]["groups"][0]["mode"] = mode;
+    s = heard(p, 4);
+    double low = 1e9;
+    for (double t = 0.2; t < 3.3; t += 0.02) low = std::min(low, rmsDb(s, t, t + 0.02));
+    check(std::abs(hz(s, 3.2) - 659.3) < (mode[1] == 'o' ? 0.5 : 15) && (*mode == 't' && mode[1] == 'e' ? true : low > rmsDb(s, 0.2, 3.3) - 0.5), (std::string("at half the speed the pitch stays: ") + mode + " (Hz, 659.3 expected)").c_str(), hz(s, 3.2));
+  }
+  auto timed = piece(R"({"groups": [{"id": "g", "one_shot": true, "mode": "texture", "zones": [{"id": "a", "file": "a.wav", "root": 69, "beats": 6}]}], "notes": [{"start": 0, "length": 1, "pitch": 69}]})");
+  s = heard(timed, 4);
+  check(peak(s, 2.7, 2.9) > 0.1 && peak(s, 3.2, 4) < 1e-5, "a recording of 6 beats lasts 6 beats (peak after them)", peak(s, 3.2, 4));
+
+  auto moving = piece(R"({"groups": [{"id": "g", "cutoff_hz": {"value": 50, "modulators": [{"type": "velocity", "depth": 1000}]}, "filter": "lowpass", "slope": 24, "pan": {"value": 0, "modulators": [{"type": "key", "depth": 1, "centre": 69}]},
+      "pitch": {"value": 0, "modulators": [{"id": "vibrato", "type": "lfo", "every_note": true, "rate_hz": 5, "depth": {"value": 0, "modulators": [{"type": "control", "control": "cc1", "depth": 1}]}}]}, "zones": [{"id": "a", "file": "a.wav", "root": 69}]}],
+    "controls": [{"id": "cc1", "points": [[0, 0], [4, 1]]}], "notes": [{"start": 0, "length": 0.5, "pitch": 69, "velocity": 0.1}, {"start": 1, "length": 0.5, "pitch": 69, "velocity": 1}, {"start": 2, "length": 1.5, "pitch": 57, "velocity": 1}]})");
+  s = heard(moving, 4);
+  double soft = rmsDb(s, 0.2, 0.4) + 40, loud = rmsDb(s, 1.2, 1.4);
+  check(loud - soft > 10 && rmsDb(s, 2.2, 2.4) > -30 && *std::max_element(s[1].begin() + 110000, s[1].begin() + 120000) < 1e-6, "each note has its own filter and place (dB that the soft one loses)", loud - soft);
+  double low = 1e9, high = 0;
+  for (double t = 2.2; t < 3.3; t += 0.02) low = std::min(low, pitchIn(s, t, t + 0.02)), high = std::max(high, pitchIn(s, t, t + 0.02));
+  check(std::abs(12 * std::log2(high / low) - 2) < 0.2, "the wheel brings a vibrato (semitones from low to high, 2 expected)", 12 * std::log2(high / low));
+
+  // Everything together, from any moment on. The second one has a pitch that moves, which is calculated in another way.
+  double worst = 0;
+  for (int kind = 0; kind < 4; ++kind) {
+    auto p = piece(R"({"voicing": "poly", "voices": 12, "groups": [
+        {"id": "g", "rounds": "random", "release_s": 0.6, "filter": "lowpass", "cutoff_hz": 3000, "filter_octaves": 2, "pan": {"value": 0, "modulators": [{"type": "random", "depth": 0.5}]}, "zones": [
+          {"id": "a", "file": "a.wav", "root": 69, "round": 1, "loop": {"from": 20000, "to": 31000, "crossfade": 3000, "until_release": true}}, {"id": "b", "file": "b.wav", "root": 69, "round": 2, "reverse": true, "loop": {"from": 20000, "to": 31000, "alternate": true}}]},
+        {"id": "off", "play_on": "release", "level_db": -9, "zones": [{"id": "d", "file": "library/test/d.wav", "root": 57, "start": 2000, "end": 20000}]}, {"id": "pedal", "play_on": "pedal_down", "zones": [{"id": "c", "file": "c.wav", "end": 5000}]}]})", 12);
+    auto& source = p["tracks"][0]["source"];
+    source["controls"] = parse(R"([{"id": "cc64", "points": [[0, 0], [3, 1], [7, 0]]}, {"id": "cc7", "points": [[0, 0.8], [5, 0.6]]}])");
+    for (int i = 0; i < 40; ++i) source["notes"].push_back({ { "start", 0.23 * i }, { "length", 0.2 + 0.1 * (i % 5) }, { "pitch", 50 + (i * 7) % 24 }, { "velocity", 0.3 + 0.02 * i } });
+    if (kind == 1) source["groups"][0]["pitch"] = parse(R"({"value": 0, "modulators": [{"type": "lfo", "rate_hz": 3, "depth": 0.3}]})"), source["glide_s"] = 0.05;
+    if (kind == 2) source["groups"][0]["mode"] = "texture", source["groups"][0]["scatter_ms"] = 30, source["groups"][1]["mode"] = "tone", source["groups"][1]["speed"] = 0.7;
+    if (kind == 3) source["voicing"] = "legato", source["groups"][0]["mode"] = "tone", source["groups"][0]["speed"] = parse(R"({"value": 0.8, "modulators": [{"type": "lfo", "rate_hz": 1.3, "depth": 0.5}]})");
+    auto whole = heard(p, 12);
+    double off = 0;
+    for (double from : { 1.7, 4.25, 6.9, 9.0 }) {
+      auto part = heard(p, 1, from);
+      for (int c = 0; c < 2; ++c) for (size_t i = 0; i < part[c].size(); ++i) off = std::max(off, double(std::abs(part[c][i] - whole[c][i + size_t(std::llround(from * kRate))])));
+    }
+    if (off > 2e-4) std::printf("      kind %d is off by %g\n", kind, off);
+    worst = std::max(worst, off);
+    if (peak(whole) < 0.1) worst = 1;
+  }
+  check(worst < 2e-4, "a sampler sounds the same from any moment on (biggest difference)", worst);
+
+  Engine few(many, folder + "/film");
+  check(few.files().size() == 3, "only the recordings that notes play are needed (3 of 5 zones)", double(few.files().size()));
+  auto two = many;
+  two["tracks"].push_back(two["tracks"][0]), two["tracks"][1]["id"] = "other", two["tracks"][1]["source"]["notes"] = parse(R"([{"start": 0, "length": 1, "pitch": 69, "velocity": 0.9}])");
+  auto alone = Engine(two, folder + "/film", 0, nullptr, "other").files();
+  check(alone == std::set<std::string> { "b.wav" } && Engine(two, folder + "/film").files().size() == 3, "a track that is heard alone needs none for the others (files)", double(alone.size()));
+  Session session(1);
+  std::string data;
+  auto one = session.ask({ { "do", "files" }, { "project", many }, { "folder", folder + "/film" }, { "at", "s" }, { "pitch", 69 }, { "velocity", 0.9 } }, "", data)["files"];
+  check(one == parse(R"(["b.wav"])"), "and one key needs its own (files)", double(one.size()));
+
+  auto files = [&](const char* at) { return session.ask({ { "do", "files" }, { "project", many }, { "folder", folder + "/film" }, { "at", at }, { "pitch", 40 }, { "velocity", 0.1 } }, "", data)["files"]; };
+  auto id = [&](size_t g) { return many["tracks"][0]["source"]["groups"][g]["id"].get<std::string>(); };
+  auto last = many["tracks"][0]["source"]["groups"].back()["zones"].back();
+  auto zone = files(("s/source/" + id(many["tracks"][0]["source"]["groups"].size() - 1) + "/" + last["id"].get<std::string>()).c_str());
+  check(zone.size() == 1 && zone[0] == last["file"], "one recording can be heard by itself, whatever its keys (files)", double(zone.size()));
+
+  auto refused = [&](const char* source, const char* expected) {
+    try { heard(piece(source), 0.1); } catch (const Error& e) { if (std::strstr(e.what(), expected)) return 1; std::printf("      gave: %s\n", e.what()); return 0; }
+    return 0;
+  };
+  int good = refused(R"({"groups": [{"id": "g", "zones": [{"id": "a", "file": "z.wav"}]}]})", "cannot open the recording z.wav") + refused(R"({"groups": [{"id": "g", "zones": [{"id": "a", "file": "a.wav", "keys": [60, 50]}]}]})", "from low to high")
+    + refused(R"({"groups": [{"id": "g", "dynamics": "bend"}]})", "as the control") + refused(R"({"pitch": {"value": 0, "modulators": [{"type": "velocity"}]}})", "in a group of a sampler")
+    + refused(R"({"groups": [{"id": "g", "pitch": {"value": 0, "modulators": [{"type": "lfo", "every_note": true, "rate_hz": {"value": 5, "curve": [[0, 0], [1, 3]]}}]}}]})", "not move during one") + refused(R"({"groups": [{"id": "pitch"}]})", "two items are called");
+  check(good == 6, "mistakes in a sampler are explained (of 6)", good);
+
+  auto heavy = piece(R"({"voices": 64, "groups": [{"id": "g", "filter": "lowpass", "cutoff_hz": 5000, "zones": [{"id": "a", "file": "a.wav", "root": 69, "loop": {"from": 24000, "to": 28800}}]}]})", 5);
+  for (int i = 0; i < 64; ++i) heavy["tracks"][0]["source"]["notes"].push_back({ { "start", 0 }, { "length", 5 }, { "pitch", 40 + i } });
+  auto began = std::chrono::steady_clock::now();
+  heard(heavy, 5);
+  std::printf("      64 voices with a filter: %.1f times faster than real time on one core\n", 5 / std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
+  fs::remove_all(folder);
+}
+
 static void mistakes() {
   struct { const char* what; std::function<void(Json&)> change; const char* expected; } cases[] = {
     { "an unknown setting", [](Json& p) { p["tracks"][0]["source"]["pitchh"] = 1; }, "\"pitchh\" is not known" },
@@ -684,7 +965,8 @@ static void mistakes() {
     { "a time signature of 4/5", [](Json& p) { p["signatures"] = parse(R"([{"beat": 0, "beats": 4, "unit": 5}])"); }, "For 7/8" },
     { "a plugin that follows a track", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "plugin", "plugins": [{"id": "a", "plugin": "0123456789ABCDEF0123456789ABCDEF", "parameters": {"1": {"value": 0, "modulators": [{"type": "follow"}]}}}]})"); }, "can't follow another track" },
     { "a plugin without its name", [](Json& p) { p["tracks"][0]["source"] = parse(R"({"type": "plugin", "plugins": [{"id": "a", "plugin": "Serum"}]})"); }, "32 letters" },
-    { "a fade out without an end", [](Json& p) { p["tracks"][0]["clips"] = parse(R"([{"id": "a", "fade_out_s": 1}])"); }, "needs a \"length\"" } };
+    { "a fade out without an end", [](Json& p) { p["tracks"][0]["clips"] = parse(R"([{"id": "a", "fade_out_s": 1}])"); }, "needs a \"length\"" },
+    { "a place for a layer inside a track", [](Json& p) { p["tracks"][0]["children"] = Json::array({ tone(200) }), p["tracks"][0]["children"][0]["azimuth_deg"] = 90; }, "only a track, a group or a bus has a place" } };
   int good = 0;
   for (auto& c : cases) {
     auto p = project(Json::array({ tone(100) }));
@@ -694,7 +976,7 @@ static void mistakes() {
     if (message.find(c.expected) != std::string::npos) ++good;
     else std::printf("      %s gave: %s\n", c.what, message.c_str());
   }
-  check(good == int(std::size(cases)), "mistakes in a project are explained (of 19)", good);
+  check(good == int(std::size(cases)), "mistakes in a project are explained (of 20)", good);
 }
 
 // Sets everything to random values within the allowed range, and moves half of it with fast LFOs.
@@ -741,9 +1023,15 @@ static void speed() {
   std::printf("      and %.1f times on %d\n", 10 / seconds(), w.threads());
 }
 
-int main() {
+int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
-  repeatability(), jumping(), listening(), cores(), timing(), modulation(), effects(), recordings(), editing(), mixing(), patterns(), drums(), players(), midi(), remote(), loops(), pieces(), movers(), plugins(), mistakes(), abuse(), speed();
+  std::pair<const char*, void (*)()> parts[] = {
+    { "repeatability", repeatability }, { "jumping", jumping }, { "listening", listening }, { "cores", cores }, { "timing", timing }, { "modulation", modulation },
+    { "effects", effects }, { "recordings", recordings }, { "editing", editing }, { "mixing", mixing }, { "patterns", patterns }, { "drums", drums },
+    { "players", players }, { "midi", midi }, { "remote", remote }, { "loops", loops }, { "pieces", pieces }, { "movers", movers },
+    { "samplers", samplers }, { "headphones", headphones }, { "plugins", plugins }, { "mistakes", mistakes }, { "abuse", abuse }, { "speed", speed }
+ };
+  for (auto& [name, part] : parts) if (argc < 2 || std::any_of(argv + 1, argv + argc, [n = name](auto* a) { return !std::strcmp(a, n); })) part();  // all, or those that are named
   std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
   return failures != 0;
 }

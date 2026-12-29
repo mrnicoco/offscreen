@@ -2,21 +2,25 @@
 // PROTOCOL.md describes what goes over the connection.
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <thread>
+#include "awake.h"
 #include "net.h"
 #include "platform.h"
 #include "scan.h"
+#include "update.h"
 
 namespace offscreen {
 
 struct Settings {                                 // settings.json in the data folder
   std::string server;
   Keys keys;
+  bool updates = true;                            // whether the program updates itself
   static Settings load(const std::string& folder);
   void save(const std::string& folder) const;
 };
@@ -47,14 +51,18 @@ class Carrier {
 class Host {
  public:
   // `status` gets a line for the person each time the connection changes, and `searching` one about the search for
-  // plugins, with how far it is from 0 to 1. At the end that is 1.
-  Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching);
+  // plugins, with how far it is from 0 to 1. At the end that is 1. `awake` is in awake.h.
+  Host(std::string folder, std::function<void(const std::string&)> status, std::function<void(const std::string&, double)> searching,
+    std::function<void(const std::string&, bool)> awake = {});
   ~Host();
   void connect(const std::string& server);        // logs in if needed, and connects again whenever the line is cut
   void scan();                                    // looks for new plugins
+  void update(bool alone);                        // whether the program updates itself
+  Awake& awake() { return awake_; }
   Json plugins() const { return library_.list(); }
 
  private:
+  using Clock = std::chrono::steady_clock;
   struct Layer;
   using Task = std::function<void()>;
   void post(Task t);
@@ -76,7 +84,8 @@ class Host {
   void drop(Layer& l);                            // ends the process of a layer
   void problem(const std::string& name, const std::string& message, bool crashed = false);
   void say(const Json& j) { link_.send(text(j), true); }
-  void sayPlugins(const char* type);
+  Json hello(const char* type);                   // what this computer is and has
+  void sayPlugins(const char* type) { say(hello(type)); }
   void sayProgress();
   std::string summary() const;                    // how many plugins there are
   void tell(const std::string& s);
@@ -88,15 +97,18 @@ class Host {
   Progress progress_ {};                          // of the search
   Library library_;
   Settings settings_;
+  Awake awake_;
   Link link_;
   std::map<std::string, std::unique_ptr<Layer>> layers_;
   std::set<std::string> coming_;                  // files on their way
   std::set<std::string> going_;                   // bakes on their way
   int lives_ = 0;
+  int leaving_ = 0;                               // settings of plugins on their way
+  std::atomic<Clock::rep> played_ { 0 };          // when something last played, loaded, or showed a window
 
   std::mutex login_;                              // for the settings and the token
   std::string token_;
-  std::chrono::steady_clock::time_point tokenUntil_ {};
+  Clock::time_point tokenUntil_ {};
 
   std::mutex lock_;
   std::condition_variable news_;
@@ -104,6 +116,7 @@ class Host {
   std::atomic<bool> stop_ { false }, abandon_ { false }, again_ { true }, looked_ { false };
   std::string wanted_, said_;
   bool changedServer_ = false;
+  std::unique_ptr<Updater> updater_;
   std::unique_ptr<Carrier> small_, large_;        // a long bake must not hold up the settings of a knob
   std::thread thinker_, connector_, looker_;
 };

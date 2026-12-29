@@ -4,7 +4,7 @@ import { choices, setTheme } from '../core/theme.ts'
 import type { Call } from '../find/things.ts'
 import { openWindow } from '../find/find.ts'
 import { addMarker } from '../picture/Picture.tsx'
-import { side, writeComment } from '../talk/side.ts'
+import { side, turnTo, writeComment } from '../talk/side.ts'
 import { addMenu } from '../timeline/actions.ts'
 import { getProgram } from './program.ts'
 import { showTime } from '../timeline/view.ts'
@@ -16,6 +16,7 @@ export const calls: (Call & { run: () => void })[] = [
   { name: 'Export the sound', words: 'render wav stems download bounce mix', run: next(() => openWindow('export')) },
   { name: 'Project settings', hint: 'name, length, frames, tempo, bars', words: 'fps bpm signature film duration', run: next(() => openWindow('project')) },
   ...choices.map(c => ({ name: `Colours: ${c.name.toLowerCase()}`, words: 'theme light dark night day appearance', run: () => setTheme(c.choice) })),
+  { name: 'Watch the tutorial', hint: 'a film of 4 minutes, in French', words: 'help video learn start tutoriel aide', run: next(() => openWindow('tutorial')) },
   { name: 'Keys and gestures', words: 'shortcuts help keyboard mouse', run: next(() => openWindow('keys')) },
   { name: 'Write a comment', hint: 'about what is chosen', words: 'note claude', run: next(writeComment) },
   { name: 'New cue at the playhead', words: 'add marker', run: () => addMarker('cue') },
@@ -29,4 +30,7 @@ export const calls: (Call & { run: () => void })[] = [
   { name: 'Search for new plugins', hint: 'on the studio PC', words: 'vst scan instruments effects windows computer', run: () => studio.searchPlugins() },
   { name: 'Download the plugin program', hint: 'for the studio PC, Windows', words: 'install update vst exe computer get', run: getProgram },
   { name: 'Open the mixer', words: 'faders levels', run: () => studio.show('mixer') },
+  { name: 'Mix around you', hint: 'the places of the sounds', words: 'spatial surround position 3d binaural screen', run: () => turnTo('mix') },
+  { name: 'Edit on the timeline', words: 'screen clips', run: () => turnTo('edit') },
+  { name: 'Headphones or stereo', words: 'binaural listen spatial', run: () => studio.wear(!studio.state.headphones) },
 ]

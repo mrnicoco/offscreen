@@ -57,7 +57,10 @@ test('nobody gets in without the password', async () => {
   for (const path of ['/api/projects', '/api/catalogue', '/index.html', '/files/beat/renders/a.wav']) assert.equal((await fetch(url + path)).status, 401, path)
   assert.equal((await fetch(`${url}/mcp`, { method: 'POST', body: '{}' })).status, 401)
   assert.equal((await fetch(`${url}/login`, { method: 'POST', body: new URLSearchParams({ password: 'a wrong password' }) })).status, 403)
-  assert.match(await (await ask('/')).text(), /<title>Offscreen/)
+  const page = await ask('/')
+  assert.match(await page.text(), /<title>Offscreen/)
+  assert.deepEqual([page.headers.get('x-frame-options'), page.headers.get('x-offscreen-shows')], ['DENY', null])
+  assert.equal((await json('/there/is/none.js')).status, 404)
 })
 
 test('a page and Claude edit the same project, and it is still there after a restart', async () => {
@@ -104,7 +107,7 @@ test('recordings and films are kept, in parts too, and the engine plays them', a
   assert.equal((await answer).type, 'done')
   socket.close()
   const done = await json('/api/projects/tone/render', { method: 'POST', body: '{}' })
-  assert.equal(done.measured.seconds, 25)  // two slices
+  assert.equal(done.measured.seconds, 25)  // three slices and two parts
   assert.ok(Math.abs(done.measured.peak + 10.3) < 0.2, JSON.stringify(done.measured))
   assert.deepEqual(done.measured.silences, [{ from: 3, to: 25 }])
   const wav = Buffer.from(await (await ask(done.file)).arrayBuffer())
@@ -121,6 +124,37 @@ test('recordings and films are kept, in parts too, and the engine plays them', a
   assert.ok(Buffer.from(await part.arrayBuffer()).equals(film.subarray(half - 5, half + 5)))
 })
 
+test('an instrument of the library plays, and only what is heard is loaded', async () => {
+  const sound = tone(20), files = Array.from({ length: 20 }, (_, i) => `s${i}.wav`)  // together more than a render has room for
+  for (const f of files.slice(0, 18)) assert.equal((await json(`/api/library/many/${f}`, { method: 'PUT', body: sound })).status, 201)
+  const source = (n: number) => ({ type: 'sampler', groups: [{ id: 'all', zones: files.slice(0, n).map((f, i) => ({ id: `s${i}`, file: `library/many/${f}`, root: 40 + i, keys: [40 + i, 40 + i] })) }] })
+  const add = (n: number) => json('/api/library/many', { method: 'POST', body: JSON.stringify({ name: 'Many', instrument: { id: 'tones', name: 'Tones', source: source(n) } }) })
+  assert.match((await add(20)).error, /s18.wav" has not arrived/)
+  assert.deepEqual((await add(18)).keys, [40, 57])
+  const { call, client } = await claude(), notes = (from: number, count: number) => Array.from({ length: count }, (_, i) => ({ start: i, length: 0.9, pitch: from + i }))
+  await create('sampled', { offscreen: 1, length_seconds: 22, tracks: [{ id: 'one', source: { type: 'synth', notes: notes(40, 3) } }, { id: 'all', source: { type: 'synth', notes: notes(40, 18) } }] })
+  for (const track of ['one', 'all']) assert.match((await call('add_instrument', { project: 'sampled', instrument: 'many/tones', track })).content[0].text, /E2 to A3/)
+  assert.ok(JSON.parse((await call('render', { project: 'sampled', track: 'one' })).content[0].text).peak_db > -20)
+  assert.match((await call('render', { project: 'sampled', track: 'all' })).content[0].text, /more than 60 MB/)
+  assert.match((await json('/api/library/many', { method: 'DELETE' })).error, /still plays it/)
+  await call('edit_project', { project: 'sampled', label: 'Empty', operations: [{ op: 'set', at: 'tracks', value: [] }] })
+  assert.equal((await json('/api/library/many', { method: 'DELETE' })).status, 200)
+  assert.equal((await ask('/files/library/many/s1.wav')).status, 404)
+  await client.close()
+})
+
+test('Claude copies a project with its recordings', async () => {
+  const { call, client } = await claude()
+  assert.match((await call('copy_project', { project: 'tone', new_id: 'tone-2', name: 'Copy' })).content[0].text, /Copied/)
+  const [one, two] = [await json('/api/projects/tone'), await json('/api/projects/tone-2')]
+  assert.deepEqual(two.project.tracks, one.project.tracks)
+  const files = [...JSON.stringify(one.project).matchAll(/"((?:recordings|film)\/[^"]+)"/g)].map(m => m[1])
+  assert.ok(files.length)
+  for (const f of files) assert.ok(Buffer.from(await (await ask(`/files/tone-2/${f}`)).arrayBuffer()).equals(Buffer.from(await (await ask(`/files/tone/${f}`)).arrayBuffer())), f)
+  assert.ok(JSON.parse((await call('render', { project: 'tone-2', to: 2 })).content[0].text).loudness_lufs > -60)
+  await client.close()
+})
+
 test('Claude hears one track, and sees its spectrum', async () => {
   const notes = [{ start: 1, length: 2, pitch: 34 }, { start: 21, length: 1, pitch: 46 }, { start: 21, length: 1, pitch: 50 }]
   const project = { offscreen: 1, name: 'Brass', length_seconds: 24, master: { inserts: [{ type: 'limiter' }], level_db: -30 }, tracks: [
@@ -129,7 +163,7 @@ test('Claude hears one track, and sees its spectrum', async () => {
   assert.deepEqual(await create('brass', project), { status: 201, id: 'brass' })
   const { call, client } = await claude(), before = await json('/api/projects/brass')
   const { content: [text, picture] } = await call('render', { project: 'brass', track: 'brass/tuba', to: 22.5, analysis: true, spectrogram: true }), heard = JSON.parse(text.text)
-  assert.deepEqual([heard.track, heard.seconds, heard.waiting_plugins], ['brass/tuba', 22.5, undefined])  // two slices
+  assert.deepEqual([heard.track, heard.seconds, heard.waiting_plugins], ['brass/tuba', 22.5, undefined])  // three slices and two parts
   assert.deepEqual(heard.analysis.analysed, { from: 1, to: 3 })
   assert.deepEqual([heard.analysis.written_note, Math.abs(heard.analysis.cents_from_written) < 5], ['A#1', true])
   assert.ok(heard.silences[0].from === 0 && heard.loudness_lufs > -25, text.text)  // the noise, the level of the group and the master stay out
@@ -137,9 +171,16 @@ test('Claude hears one track, and sees its spectrum', async () => {
   const chord = JSON.parse((await call('render', { project: 'brass', track: 'brass', from: 20.5, analysis: true })).content[0].text)
   assert.deepEqual([chord.analysis.fundamental_hz, chord.analysis.harmonics_db], [null, null])
   assert.equal((await ask(new URL(heard.listen).pathname, { headers: { range: 'bytes=0-43' } })).status, 206)
+  const around = JSON.parse((await call('render', { project: 'brass', track: 'brass/tuba', from: 20.5, headphones: true })).content[0].text)
+  assert.ok(around.headphones && around.loudness_lufs > -60)
   assert.match((await call('render', { project: 'brass', track: 'horns' })).content[0].text, /no track, group, bus or layer that plays at "horns"/)
   assert.match((await call('render', { project: 'brass', stems: true })).content[0].text, /one "track" at a time/)
   assert.deepEqual(await json('/api/projects/brass'), before)
+  const table = await call('measure_tracks', { project: 'brass', tracks: ['brass/tuba', 'mix'], sections: [{ name: 'first', from: 1, to: 3 }, { name: 'rest', from: 4, to: 20 }, { name: 'chord', from: 21, to: 22 }] })
+  const rows = table.content[0].text.split('\n').map((l: string) => l.split('|').map(c => c.trim()).slice(1, -1))
+  assert.ok(rows[2][0] === 'brass/tuba' && Number(rows[2][1]) < 0 && rows[2][2] === '-' && Number(rows[2][3]) < 0 && Number(rows[3][2]) < 0, table.content[0].text)
+  const together = await Promise.all([1, 2, 3].map(to => call('render', { project: 'brass', to })))
+  assert.deepEqual(together.map(r => JSON.parse(r.content[0].text).seconds), [1, 2, 3])
   await client.close()
 })
 
@@ -171,7 +212,9 @@ test('Claude reads the parameters of a plugin and sees its window, without a pag
   })
   await new Promise(done => pc.once('open', done))
   tell({ type: 'hello', protocol: 1, ...about }); tell({ type: 'ready', ...about })
-  assert.match((await say('list_plugins', { search: 'native' })).text, new RegExp(`1 of 2 plugins on STUDIO\\nKomplete Kontrol \\(Native Instruments\\): ${kontrol}, instrument`))
+  let list = await say('list_plugins', { search: 'native' })  // "ready" may arrive after the question
+  for (let i = 0; i < 100 && /still searching/.test(list.text); ++i) { await new Promise(done => setTimeout(done, 50)); list = await say('list_plugins', { search: 'native' }) }
+  assert.match(list.text, new RegExp(`1 of 2 plugins on STUDIO\\nKomplete Kontrol \\(Native Instruments\\): ${kontrol}, instrument`))
   assert.match((await say('read_plugin_parameters', { plugin: 'komplete kontrol' })).text, /^600 parameters, 600 fit, 100 shown/)
   const found = (await say('read_plugin_parameters', { project: 'window', address: at, search: 'cutoff' })).text.split('\n')
   assert.deepEqual([found.length, JSON.parse(found[1])], [2, { number: '7', name: 'Filter Cutoff', group: 'Filter', default: 0.5, reads: ['0', '1'], in_project: 0.25 }])
@@ -181,6 +224,7 @@ test('Claude reads the parameters of a plugin and sees its window, without a pag
   assert.match(text, /64 x 64/)
   const seen = jpeg.decode(Buffer.from(picture.data, 'base64')), grey = (y: number) => seen.data[(y * 64 + 32) * 4]
   assert.ok(picture.mimeType === 'image/jpeg' && Math.abs(grey(10) - 40) < 12 && Math.abs(grey(50) - 200) < 12)
+  for (let i = 0; i < 100 && !asked.some(m => m.do === 'window' && !m.open); ++i) await new Promise(done => setTimeout(done, 20))  // it can come after the answer
   assert.deepEqual(asked.filter(m => m.do === 'window').map(m => m.open), [true, false])  // it leaves the screen as it was
   assert.ok(asked.some(m => m.do === 'hand' && m.over) && asked.some(m => m.do === 'hand' && m.seen === 2))
   tell({ type: 'window', layer, index: 0, at, open: true })  // now the person opened it

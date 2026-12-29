@@ -12,13 +12,14 @@ import { Disk } from './disk.ts'
 import { listen } from './live.ts'
 import { Native } from './native.ts'
 import { type Line, Plugins, silence } from './plugins.ts'
+import type { ClaudeSetup } from './voice.ts'
 
-export type Options = { engine: string; data: string; host: string; port: number; url?: string; password?: string; silence?: number }
+export type Options = { engine: string; data: string; host: string; port: number; url?: string; password?: string; silence?: number; claude?: ClaudeSetup }
 
 const here = import.meta.dirname, built = join(here, '../../ui/dist')
 const pages = existsSync(join(built, 'index.html')) ? built : join(here, '../public')  // the interface, or a small page while it is not built
 const isLocal = (host: string) => ['127.0.0.1', '::1', 'localhost'].includes(host)
-const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' }
+const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.mp4': 'video/mp4', '.vtt': 'text/vtt; charset=utf-8', '.woff2': 'font/woff2', '.json': 'application/json' }
 
 async function page(path: string): Promise<Response | undefined> {
   const file = join(pages, normalize(decodeURIComponent(path))), type = types[extname(file)]
@@ -54,7 +55,7 @@ export async function serve(o: Options) {
   await new Promise<void>((done, fail) => http.once('error', fail).listen(o.port, o.host, done))
   const url = (o.url ?? `http://localhost:${(http.address() as AddressInfo).port}`).replace(/\/$/, '')
   const disk = new Disk(o.data), sound = new Native(o.engine, disk)
-  const app = await createApp({ url, password: o.password, store: disk, sound, plugins: () => plugins, readme: await readFile(join(here, '../../engine/README.md'), 'utf8'), page })
+  const app = await createApp({ url, password: o.password, store: disk, sound, plugins: () => plugins, claude: o.claude, readme: await readFile(join(here, '../../engine/README.md'), 'utf8'), page })
     .catch(e => { http.close(); sound.close(); throw e })
   http.on('request', (req, res) => void app.fetch(asked(req, url)).then(r => reply(res, r)).then(() => { req.resume() }).catch(e => { console.error(e); res.destroy() }))
 
@@ -94,6 +95,7 @@ if (import.meta.main) {
   const server = await serve({
     engine: env.OFFSCREEN_ENGINE ?? join(here, '../../build/offscreen'), data: env.OFFSCREEN_DATA ?? join(here, '../../projects'),
     host: env.OFFSCREEN_HOST ?? '127.0.0.1', port: Number(env.PORT ?? 4300), url: env.OFFSCREEN_URL, password: env.OFFSCREEN_PASSWORD,
+    claude: env.ANTHROPIC_API_KEY ? { key: env.ANTHROPIC_API_KEY } : undefined,
   }).catch(e => { console.error(`offscreen: ${e.message}`); process.exit(1) })
   console.log(`Offscreen is ready at ${server.url}`)
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => void server.close().then(() => process.exit(0)))

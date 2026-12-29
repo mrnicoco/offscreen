@@ -67,7 +67,8 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
   }
   if (what == "catalogue") return Engine::catalogue();
   if (what == "give") {
-    if (j.contains("frames")) giveLength(j.at("name"), j["frames"], j.at("rate"));
+    if (j.contains("names")) { for (auto& name : j["names"]) if (!hasFile(name)) giveLength(name, 0, kRate); }
+    else if (j.contains("frames")) giveLength(j.at("name"), j["frames"], j.at("rate"));
     else giveFile(j.at("name"), data);
     return reply;
   }
@@ -101,9 +102,15 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
     for (auto& m : engine.melodies()) if (!m.drums) for (auto& n : m.notes) reply["notes"].push_back({ n.start, n.length, n.pitch });
     return reply;
   }
+  double seconds = std::clamp(j.value("seconds", 2.0), 0.05, 30.0);
+  auto sound = [&] { return oneSound(projectOf(j), j.at("at"), j.value("pitch", Json()), j.value("velocity", 0.8), seconds); };
+  if (what == "files") {
+    double start = 0;
+    reply["files"] = Engine(!j.contains("at") ? projectOf(j) : j.value("all", false) ? oneLayer(projectOf(j), j["at"], start) : sound(), folder, 0, nullptr, j.value("alone", "")).files();
+    return reply;
+  }
   if (what == "sound") {
-    double seconds = std::clamp(j.value("seconds", 2.0), 0.05, 30.0);
-    Engine engine(oneSound(projectOf(j), j.at("at"), j.value("pitch", Json()), j.value("velocity", 0.8), seconds), folder);
+    Engine engine(sound(), folder);
     std::vector<float> l(size_t(std::llround(seconds * kRate))), r(l.size());
     engine.render(l.data(), r.data(), l.size());
     out = interleaved(l, r);
@@ -121,10 +128,13 @@ Json Session::ask(const Json& j, const std::string& data, std::string& out) {
   }
 
   if (what == "load") {
-    auto alone = j.value("alone", "");
-    if (!studio_ || folder != folder_ || alone != alone_) studio_ = std::make_unique<Studio>(j.at("project"), folder, threads_, alone, j.value("seconds", 0.0)), folder_ = folder, alone_ = alone;
+    auto alone = j.value("alone", ""), listen = j.value("listen", "stereo");
+    if (listen != "stereo" && listen != "headphones") throw Error("\"listen\" is \"stereo\" or \"headphones\"");
+    bool headphones = listen == "headphones";
+    if (!studio_ || folder != folder_ || alone != alone_)
+      studio_ = std::make_unique<Studio>(j.at("project"), folder, threads_, alone, j.value("seconds", 0.0), headphones), folder_ = folder, alone_ = alone;
     else {
-      studio_->replace(j.at("project"));
+      studio_->replace(j.at("project"), headphones);
       if (j.contains("seconds")) studio_->seek(j["seconds"]);
     }
   } else {

@@ -34,6 +34,7 @@ struct Spec {
   float initial, low, high;
   const char* unit;
   bool toGain = false;  // written in dB, used as a multiplier
+  bool round = false;   // an angle: a curve or a modulator may turn it past its ends, any number of times
 };
 
 class Setting;
@@ -45,10 +46,21 @@ struct Part {
   virtual void visit(const Visit&) = 0;
 };
 
+// One note of a sampler, for the modulators that differ from note to note.
+struct Press {
+  double start = 0, end = 0;  // in seconds from the start of the layer. It ends when the key and the pedal let go
+  float pitch = 60, velocity = 0.8f;
+  uint64_t index = 0;
+};
+
 struct Modulator : Part {
   virtual void restart() = 0;  // back to the start of the layer. The settings are restarted by their owner
   virtual float tick(double t) = 0;  // t is in seconds from the start of the layer, negative before it
   virtual void skip(int64_t tick, int64_t count) = 0;  // the same as `count` ticks from `tick` on, calculated directly
+  // In a sampler, some modulators have a value for each note. Their `tick` only moves their settings, and returns 0.
+  virtual bool ofNote() const { return false; }
+  virtual float note(const Press&, double) const { return 0; }
+  virtual bool steady() const { return false; }  // whether that value stays the same while the note sounds
   bool bypassed = false;
 };
 
@@ -68,13 +80,19 @@ class Setting {
     base_ = glide_ = value;
     from_ = to_ = convert(std::clamp(value, s.low, s.high));
   }
-  void set(float value) { base_ = value, settled_ = false; }
+  void set(float value) {
+    if (spec_.round) glide_ += 360 * std::round((value - glide_) / 360);  // the short way around
+    base_ = value, settled_ = false;
+  }
   void restart() {
     glide_ = base_, next_ = 1, fresh_ = true, settled_ = false;
     for (auto& m : modulators) restartAll(*m), m->restart();
   }
   static void restartAll(Part& p) { p.visit([](const char*, Setting& s, Spec) { s.restart(); }); }
   bool fixed() const { return curve.empty() && modulators.empty(); }  // only moves when someone changes it
+  bool steady() const {  // the same, while one note sounds
+    return curve.empty() && std::all_of(modulators.begin(), modulators.end(), [](auto& m) { return m->bypassed || m->steady(); });
+  }
   float base() const { return base_; }
   const Spec& spec() const { return spec_; }
 
@@ -87,7 +105,8 @@ class Setting {
     float x = glide_;
     if (!curve.empty()) x += curveAt(t);
     for (auto& m : modulators) if (!m->bypassed) x += m->tick(t);
-    x = convert(std::clamp(x, spec_.low, spec_.high));
+    sum_ = x;
+    x = convert(spec_.round ? x : std::clamp(x, spec_.low, spec_.high));
     from_ = fresh_ ? x : to_;
     to_ = x;
     fresh_ = false;
@@ -101,6 +120,14 @@ class Setting {
     for (int64_t i = 0; i < count; ++i) this->tick(double(tick + i) * kTickSeconds);  // two, for the values at both ends
   }
   float now() const { return to_; }
+  float of(const Press& note, double t) const {  // its value now for one note of a sampler
+    float x = sum_;
+    bool own = false;
+    for (auto& m : modulators) if (!m->bypassed && m->ofNote()) x += m->note(note, t), own = true;
+    if (!own) return to_;
+    x = std::clamp(x, spec_.low, spec_.high);
+    return spec_.toGain ? dbToGain(x) : x;
+  }
   float before() const { return from_; }
   bool still() const { return from_ == to_; }
   double sum() const { return kTick * double(from_) + (kTick + 1) / 2.0 * (double(to_) - from_); }  // of at(0) to at(15)
@@ -125,7 +152,7 @@ class Setting {
   }
 
   Spec spec_ { 0, -1e9f, 1e9f, "" };
-  float base_ = 0, glide_ = 0, from_ = 0, to_ = 0, lastDb_ = 1e9f, lastGain_ = 0;
+  float base_ = 0, glide_ = 0, sum_ = 0, from_ = 0, to_ = 0, lastDb_ = 1e9f, lastGain_ = 0;
   size_t next_ = 1;
   bool fresh_ = true, settled_ = false;
 };
@@ -144,6 +171,7 @@ struct Lfo : Modulator {
   Setting rate, depth, offset, fadeIn;
   uint64_t seed = 1;
   std::function<double(double)> turns;  // counts the cycles until a moment, if they follow the beats or the frames of the film
+  bool everyNote = false;  // in a sampler: starts again for each note, which then has its own
 
   void visit(const Visit& f) override {
     f("rate_hz", rate, { 1, 0, 200, "Hz" });
@@ -154,11 +182,19 @@ struct Lfo : Modulator {
   void restart() override { turns_ = 0, ticks_ = 0; }
   float tick(double t) override {
     rate.tick(t), depth.tick(t), offset.tick(t), fadeIn.tick(t);
+    if (everyNote) return 0;
     keepRate();
     double p = (turns ? turns(std::max(0.0, t)) : turns_ + double(ticks_) * speed_ * kTickSeconds) + offset.now();
     double cycle = std::floor(p);
     if (t >= 0) ++ticks_;
     return wave(p - cycle, int64_t(cycle)) * depth.now() * (fadeIn.now() > 0 ? float(std::clamp(t / fadeIn.now(), 0.0, 1.0)) : 1.f);
+  }
+  bool ofNote() const override { return everyNote; }
+  float note(const Press& n, double t) const override {
+    double since = std::max(0.0, t - n.start), p = (turns ? turns(n.start + since) - turns(n.start) : since * rate.of(n, t)) + offset.of(n, t);
+    double cycle = std::floor(p);
+    float rise = fadeIn.of(n, t);
+    return wave(p - cycle, int64_t(cycle) + int64_t(n.index << 20)) * depth.of(n, t) * (rise > 0 ? float(std::min(since / rise, 1.0)) : 1.f);
   }
   void skip(int64_t tick, int64_t count) override {
     depth.skip(tick, count), offset.skip(tick, count), fadeIn.skip(tick, count);
@@ -199,6 +235,7 @@ struct Lfo : Modulator {
 struct EnvelopeModulator : Modulator {
   Setting attack, hold, decay, depth;
   const std::vector<double>* noteStarts = nullptr;  // set when the envelope restarts on every note
+  bool everyNote = false;                           // in a sampler: each note has its own
 
   void visit(const Visit& f) override {
     f("attack_s", attack, { 0.01f, 0, 600, "s" });
@@ -209,6 +246,7 @@ struct EnvelopeModulator : Modulator {
   void restart() override { next_ = 0; }
   float tick(double t) override {
     attack.tick(t), hold.tick(t), decay.tick(t), depth.tick(t);
+    if (everyNote) return 0;
     double since = t;
     if (noteStarts) {
       while (next_ < noteStarts->size() && (*noteStarts)[next_] <= t) ++next_;
@@ -216,10 +254,43 @@ struct EnvelopeModulator : Modulator {
     }
     return envelopeAt(since, attack.now(), hold.now(), decay.now()) * depth.now();
   }
+  bool ofNote() const override { return everyNote; }
+  float note(const Press& n, double t) const override { return envelopeAt(t - n.start, attack.of(n, t), hold.of(n, t), decay.of(n, t)) * depth.of(n, t); }
   void skip(int64_t tick, int64_t count) override { for (auto* s : { &attack, &hold, &decay, &depth }) s->skip(tick, count); }
 
  private:
   size_t next_ = 0;
+};
+
+// In a sampler: how hard a note is played, how high it is, or a value that is drawn for it.
+struct NoteModulator : Modulator {
+  enum By { velocity, key, random } by;
+  Setting depth, centre;
+  uint64_t seed = 1;
+
+  explicit NoteModulator(By b) : by(b) {}
+  void visit(const Visit& f) override {
+    f("depth", depth, { 0, -1e6f, 1e6f, "" });
+    if (by == key) f("centre", centre, { 60, 0, 127, "" });
+  }
+  void restart() override {}
+  float tick(double t) override { depth.tick(t), centre.tick(t); return 0; }
+  bool ofNote() const override { return true; }
+  bool steady() const override { return depth.steady() && centre.steady(); }
+  float note(const Press& n, double t) const override {
+    float x = by == velocity ? n.velocity : by == key ? (n.pitch - centre.of(n, t)) / 12 : randomAt(seed, n.index);
+    return x * depth.of(n, t);
+  }
+  void skip(int64_t tick, int64_t count) override { depth.skip(tick, count), centre.skip(tick, count); }
+};
+
+// Something that the player moves, such as the modulation wheel.
+struct ControlModulator : Modulator {
+  Setting depth, value;
+  void visit(const Visit& f) override { f("depth", depth, { 0, -1e6f, 1e6f, "" }); }
+  void restart() override { value.restart(); }
+  float tick(double t) override { depth.tick(t), value.tick(t); return value.now() * depth.now(); }
+  void skip(int64_t tick, int64_t count) override { depth.skip(tick, count), value.skip(tick, count); }
 };
 
 // How loud a track is after its fader, for every tick of the last moments.

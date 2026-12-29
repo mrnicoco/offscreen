@@ -1,5 +1,6 @@
 // The icon beside the clock, and the one question that the program asks: the address of the server.
 #include "tray.h"
+#include <algorithm>
 #include <memory>
 #include "host.h"
 #include "log.h"
@@ -12,8 +13,8 @@ namespace {
 
 constexpr const wchar_t* kName = L"Offscreen Plugins";
 constexpr const wchar_t* kRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr UINT kIcon = WM_APP + 1, kStatus = WM_APP + 2, kShow = WM_APP + 3, kSearch = WM_APP + 4, kLogged = WM_APP + 5;
-enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kLog, kQuit };
+constexpr UINT kIcon = WM_APP + 1, kStatus = WM_APP + 2, kShow = WM_APP + 3, kSearch = WM_APP + 4, kLogged = WM_APP + 5, kAwake = WM_APP + 6;
+enum { kField = 100, kConnect, kLine, kStart, kOpen, kScan, kSettings, kLog, kQuit = 108, kStay, kBattery, kSleep, kUpdate };  // the installer says kQuit too
 
 std::wstring self() { wchar_t s[32768]; GetModuleFileNameW(nullptr, s, 32768); return s; }
 
@@ -50,12 +51,13 @@ class Tray {
       return t ? t->heard(w, m, a, b) : DefWindowProcW(w, m, a, b);
     };
     c.hInstance = GetModuleHandleW(nullptr), c.lpszClassName = L"OffscreenPlugins", c.hbrBackground = HBRUSH(COLOR_WINDOW + 1);
-    c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.hIcon = icon_ = LoadIconW(nullptr, IDI_APPLICATION);
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW), c.hIcon = LoadIconW(c.hInstance, MAKEINTRESOURCEW(1));
     RegisterClassW(&c);
     INITCOMMONCONTROLSEX bars { sizeof bars, ICC_PROGRESS_CLASS };
     InitCommonControlsEx(&bars);
     dpi_ = GetDpiForSystem();
-    RECT r { 0, 0, px(560), px(430) };
+    icon_ = HICON(LoadImageW(c.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetricsForDpi(SM_CXSMICON, dpi_), GetSystemMetricsForDpi(SM_CYSMICON, dpi_), 0));
+    RECT r { 0, 0, px(560), px(516) };
     AdjustWindowRectExForDpi(&r, WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi_);
     window_ = CreateWindowW(c.lpszClassName, kName, WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
     SetWindowLongPtrW(window_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
@@ -70,20 +72,31 @@ class Tray {
     search_ = add(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS, 20, 116, 520, 20, 0);
     bar_ = add(PROGRESS_CLASSW, L"", 0, 20, 140, 520, 8, 0);
     SendMessageW(bar_, PBM_SETRANGE32, 0, 1000);
-    start_ = add(L"BUTTON", L"Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 390, 380, 24, kStart);
+    add(L"STATIC", L"Keep this PC awake", 0, 20, 392, 140, 20, 0);
+    stay_ = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 165, 388, 375, 200, kStay);
+    for (auto words : { L"No, Windows decides", L"While it is used, and 10 minutes longer", L"Until 2 hours after the last use", L"Until 8 hours after the last use", L"As long as this program is connected" })
+      SendMessageW(stay_, CB_ADDSTRING, 0, LPARAM(words));  // in the order of AwakeWish::kChoices
+    battery_ = add(L"BUTTON", L"Also on battery, until 20 % are left", BS_AUTOCHECKBOX | WS_TABSTOP, 165, 418, 375, 24, kBattery);
+    awakeLine_ = add(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS, 20, 446, 520, 20, 0);
+    start_ = add(L"BUTTON", L"Start with Windows", BS_AUTOCHECKBOX | WS_TABSTOP, 20, 476, 180, 24, kStart);
+    update_ = add(L"BUTTON", L"Update automatically", BS_AUTOCHECKBOX | WS_TABSTOP | (Updater::can() ? 0 : WS_DISABLED), 210, 476, 200, 24, kUpdate);
     lines_ = add(L"EDIT", L"", WS_BORDER | WS_VSCROLL | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 20, 160, 520, 215, 0);
     SendMessageW(lines_, EM_SETLIMITTEXT, 0, 0);
-    add(L"BUTTON", L"Open the log", WS_TABSTOP, 420, 388, 120, 26, kLog);
+    add(L"BUTTON", L"Open the log", WS_TABSTOP, 420, 474, 120, 26, kLog);
     SendMessageW(start_, BM_SETCHECK, startsWithWindows() ? BST_CHECKED : BST_UNCHECKED, 0);
 
     restarted_ = RegisterWindowMessageW(L"TaskbarCreated");
     showIcon();
     auto folder = dataFolder();
-    server_ = Settings::load(folder).server;
+    auto settings = Settings::load(folder);
+    server_ = settings.server;
+    SendMessageW(update_, BM_SETCHECK, Updater::can() && settings.updates ? BST_CHECKED : BST_UNCHECKED, 0);
     SetWindowTextW(field_, wide(server_).c_str());
     startLog(folder, [w = window_](const std::string& s) { PostMessageW(w, kLogged, 0, LPARAM(new std::wstring(wide(s)))); });
     host_ = std::make_unique<Host>(folder, [w = window_](const std::string& s) { PostMessageW(w, kStatus, 0, LPARAM(new std::wstring(wide(s)))); },
-      [w = window_](const std::string& s, double done) { PostMessageW(w, kSearch, WPARAM(done * 1000), LPARAM(new std::wstring(wide(s)))); });
+      [w = window_](const std::string& s, double done) { PostMessageW(w, kSearch, WPARAM(done * 1000), LPARAM(new std::wstring(wide(s)))); },
+      [w = window_](const std::string& s, bool keeps) { PostMessageW(w, kAwake, keeps, LPARAM(new std::wstring(wide(s)))); });
+    showWish();
     if (server_.empty() || !quiet) show();
     for (MSG m; GetMessageW(&m, nullptr, 0, 0) > 0;)
       if (!IsDialogMessageW(window_, &m)) TranslateMessage(&m), DispatchMessageW(&m);
@@ -106,8 +119,22 @@ class Tray {
     Shell_NotifyIconW(NIM_ADD, &data_);
   }
 
+  void showWish() {
+    auto wish = host_->awake().wish();
+    auto at = std::find(std::begin(AwakeWish::kChoices), std::end(AwakeWish::kChoices), wish.minutes) - std::begin(AwakeWish::kChoices);
+    SendMessageW(stay_, CB_SETCURSEL, WPARAM(at), 0);
+    SendMessageW(battery_, BM_SETCHECK, wish.onBattery ? BST_CHECKED : BST_UNCHECKED, 0);
+    EnableWindow(battery_, wish.minutes != AwakeWish::kNever && power().battery);
+  }
+  void wishAwake() {
+    auto at = SendMessageW(stay_, CB_GETCURSEL, 0, 0);
+    if (at < 0) return;
+    host_->awake().wish({ AwakeWish::kChoices[at], SendMessageW(battery_, BM_GETCHECK, 0, 0) == BST_CHECKED });
+    showWish();
+  }
+
   void tip() {                                   // what the mouse shows over the icon, 127 letters at most
-    wcsncpy_s(data_.szTip, ((searching_ ? found_ : std::wstring(kName)) + L"\n" + status_).c_str(), _TRUNCATE);
+    wcsncpy_s(data_.szTip, ((searching_ ? found_ : std::wstring(kName)) + (keeps_ ? L"\nKeeps this PC awake\n" : L"\n") + status_).c_str(), _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &data_);
   }
   static std::wstring doubled(std::wstring s) {  // a menu underlines the letter after a single &
@@ -122,6 +149,7 @@ class Tray {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, server_.empty() ? MF_GRAYED : 0, kOpen, L"Open Offscreen");
     AppendMenuW(m, searching_ ? MF_GRAYED : 0, kScan, L"Look for new plugins");
+    if (keeps_) AppendMenuW(m, 0, kSleep, L"Let this PC sleep again");
     AppendMenuW(m, 0, kSettings, L"Settings");
     AppendMenuW(m, 0, kLog, L"Open the log");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -175,9 +203,21 @@ class Tray {
       tip();
       return 0;
     }
+    if (m == kAwake) {
+      std::unique_ptr<std::wstring> words(reinterpret_cast<std::wstring*>(b));
+      keeps_ = a != 0;
+      SetWindowTextW(awakeLine_, words->c_str());
+      tip();
+      return 0;
+    }
+    if (m == WM_POWERBROADCAST && a == PBT_APMRESUMESUSPEND && host_) host_->awake().woke();
     if (m == WM_COMMAND) switch (LOWORD(a)) {
       case IDOK: case kConnect: connect(); break;
       case kStart: startWithWindows(SendMessageW(start_, BM_GETCHECK, 0, 0) == BST_CHECKED); break;
+      case kUpdate: host_->update(SendMessageW(update_, BM_GETCHECK, 0, 0) == BST_CHECKED); break;
+      case kStay: if (HIWORD(a) == CBN_SELCHANGE) wishAwake(); break;
+      case kBattery: wishAwake(); break;
+      case kSleep: SendMessageW(stay_, CB_SETCURSEL, 0, 0), wishAwake(); break;
       case kOpen: openInBrowser(server_); break;
       case kScan: host_->scan(); break;
       case kSettings: show(); break;
@@ -189,13 +229,14 @@ class Tray {
     return DefWindowProcW(w, m, a, b);
   }
 
-  HWND window_ = nullptr, field_ = nullptr, line_ = nullptr, search_ = nullptr, lines_ = nullptr, bar_ = nullptr, start_ = nullptr;
+  HWND window_ = nullptr, field_ = nullptr, line_ = nullptr, search_ = nullptr, lines_ = nullptr, bar_ = nullptr, start_ = nullptr, stay_ = nullptr, battery_ = nullptr, awakeLine_ = nullptr, update_ = nullptr;
   HFONT font_ = nullptr;
   HICON icon_ = nullptr;
   UINT dpi_ = 96, restarted_ = 0;
   NOTIFYICONDATAW data_ {};
   std::wstring status_ = L"Not connected", found_;
   bool searching_ = false;                       // for plugins
+  bool keeps_ = false;                           // this PC awake
   std::string server_;
   std::unique_ptr<Host> host_;
 };

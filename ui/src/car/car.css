@@ -1,0 +1,37 @@
+/* Large and dark, to be used at arm's length. */
+.car { min-height: 100dvh; max-width: 560px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; font-size: 18px; line-height: 1.4; }
+html:has(.car), body:has(.car), #root:has(.car) { height: auto; }
+.car button { -webkit-tap-highlight-color: transparent; }
+.car h1 { font-size: 34px; margin-top: 12px; }
+.car h2 { font-size: 22px; margin-top: 12px; }
+.car p, .car ol { color: var(--strong); margin: 0; }
+.car ol { padding-left: 24px; display: grid; gap: 6px; }
+.car .wrong { color: var(--alert); }
+.car .wide { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 20px; border-radius: 16px; background: var(--field); text-align: left; font-size: 19px; touch-action: manipulation; }
+.car .wide span { color: var(--soft); }
+.car .first { background: var(--move); color: var(--on-move); font-weight: 600; }
+.car header { display: flex; align-items: center; gap: 14px; min-height: 48px; }
+.car header b { flex: 1; text-align: center; font-weight: 600; }
+.car .small { min-height: 44px; padding: 0 16px; border-radius: 99px; background: var(--field); touch-action: manipulation; }
+.car .dot { color: var(--alert); font-size: 15px; }
+.car .dot.on { color: var(--good); }
+.car .big { font-size: 28px; margin: auto; }
+.car pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 16px; background: var(--panel); border-radius: 12px; padding: 14px; margin: 0; user-select: text; -webkit-user-select: text; }
+
+.talk { flex: 1; min-height: 300px; border-radius: 32px; background: var(--move); color: var(--on-move); font-size: 38px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; touch-action: manipulation; }
+.talk i { width: 26px; height: 26px; border-radius: 50%; background: currentColor; }
+.car .talk:disabled { background: var(--field); color: var(--soft); }
+[data-phase=hearing] .talk { background: var(--alert); }
+[data-phase=hearing] .talk i { animation: beat 1s ease-in-out infinite; }
+@keyframes beat { 50% { transform: scale(1.7) } }
+@media (prefers-reduced-motion: reduce) { [data-phase=hearing] .talk i { animation: none } }
+.drive section { min-height: 124px; display: grid; align-content: start; gap: 6px; }
+.drive .said { color: var(--soft); }
+.drive .answer { font-size: 24px; line-height: 1.25; color: var(--ink); }
+.drive .part { font-size: 15px; color: var(--soft); }
+.drive nav { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.drive nav button { min-height: 68px; border-radius: 16px; background: var(--field); font-size: 18px; font-weight: 500; touch-action: manipulation; }
+.drive summary { min-height: 44px; display: flex; align-items: center; color: var(--soft); font-size: 16px; }
+.drive form { display: flex; gap: 10px; margin-bottom: 10px; }
+.drive input { flex: 1; min-width: 0; height: 52px; border-radius: 12px; border: 1px solid var(--line); background: var(--field); padding: 0 14px; font-size: 18px; }
+.drive form button { padding: 0 18px; border-radius: 12px; background: var(--ink); color: var(--flip); font-weight: 600; }

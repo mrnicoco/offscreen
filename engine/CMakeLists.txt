@@ -17,7 +17,7 @@ if(NOT nlohmann_json_FOUND)
 endif()
 
 find_package(Threads REQUIRED)
-add_library(engine STATIC src/builder.cpp src/engine.cpp src/files.cpp src/kit.cpp src/live.cpp src/midi.cpp src/pick.cpp src/plugin.cpp src/score.cpp
+add_library(engine STATIC src/builder.cpp src/ear.cpp src/engine.cpp src/files.cpp src/headphones.cpp src/kit.cpp src/live.cpp src/midi.cpp src/pick.cpp src/plugin.cpp src/sampler.cpp src/score.cpp
   src/wav.cpp src/workers.cpp)
 target_include_directories(engine PUBLIC src)
 target_link_libraries(engine PUBLIC nlohmann_json::nlohmann_json Threads::Threads)

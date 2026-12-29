@@ -82,7 +82,7 @@ export class Access {
   refuse(): Response {
     return send(401, { error: 'unauthorized' }, { 'www-authenticate': `Bearer resource_metadata="${this.#url}/.well-known/oauth-protected-resource/mcp"` })
   }
-  loginPage(wrong = ''): Response { return send(wrong ? 403 : 200, door('Offscreen', 'Log in to your studio.', '/login', {}, wrong)) }
+  loginPage(wrong = '', to = '/'): Response { return send(wrong ? 403 : 200, door('Offscreen', 'Log in to your studio.', '/login', to === '/' ? {} : { to }, wrong)) }
 
   // Answers the requests about access, or gives undefined for any other.
   async handle(req: Request, url: URL): Promise<Response | undefined> {
@@ -103,11 +103,12 @@ export class Access {
   async #login(req: Request): Promise<Response> {
     const form = new URLSearchParams((await body(req, 1e4)).toString())
     const wrong = await this.#wrong(form.get('password') ?? '')
-    if (wrong) return this.loginPage(wrong)
+    const to = form.get('to') === '/car' ? '/car' : '/'
+    if (wrong) return this.loginPage(wrong, to)
     const key = fresh()
     this.#state.sessions[digest(key)] = Date.now() + 90 * day
     await this.#save()
-    return send(303, '', { location: '/', 'set-cookie': `offscreen=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${90 * 86400}${this.#url.startsWith('https:') ? '; Secure' : ''}` })
+    return send(303, '', { location: to, 'set-cookie': `offscreen=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${90 * 86400}${this.#url.startsWith('https:') ? '; Secure' : ''}` })
   }
 
   // Guessing gets slower: from the fifth mistake on, everybody waits, up to a minute.

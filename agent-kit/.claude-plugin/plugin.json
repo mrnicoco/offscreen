@@ -1,0 +1,7 @@
+{
+  "name": "offscreen",
+  "version": "0.1.0",
+  "description": "Skills for making film music and sound effects in the Offscreen studio through its MCP connector: safe editing, composing, sound design and mixing by measurement.",
+  "author": { "name": "mrnicoco" },
+  "repository": "https://github.com/mrnicoco/offscreen"
+}

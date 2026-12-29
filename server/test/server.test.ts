@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -55,6 +55,19 @@ test('every operation can be taken back', async () => {
     ? (k => k.length === 1 && k[0][0] === 'value' ? k[0][1] : k.length ? Object.fromEntries(k) : undefined)(Object.entries(x).map(([k, v]) => [k, same(v)] as const).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)).sort(([a], [b]) => a < b ? -1 : 1)) : x
   assert.deepEqual(same(p), same(old))
   assert.throws(() => apply(p, { op: 'set', at: '__proto__/x', value: 1 }), /not an address/)
+})
+
+test('a project that writes no master can still have effects and settings on it', async () => {
+  const disk = new Disk(join(folder, 'no-master')), projects = new Projects(disk, new Native(engine, disk))
+  const project = await projects.create('scene', { offscreen: 1, name: 'Scene', length_seconds: 4, tempo: [{ beat: 0, bpm: 120 }], tracks: [] })
+  await project.edit('you', 'Limiter', [{ op: 'add', to: 'master/inserts', item: { type: 'limiter' } }])
+  await project.edit('you', 'Quieter', [{ op: 'set', at: 'master/level_db', value: -6 }])
+  assert.deepEqual(read(project.data, 'master'), { inserts: [{ type: 'limiter' }], level_db: -6 })
+  const p: Obj = { tracks: [] }
+  assert.throws(() => apply(p, { op: 'add', to: 'nobody/inserts', item: { type: 'limiter' } }), /nothing at/)
+  apply(p, apply(p, { op: 'add', to: 'master/inserts', item: { type: 'limiter' } }).back)
+  assert.deepEqual(read(p, 'master/inserts'), [])
+  projects.close()
 })
 
 test('edits are kept, undone one by one, and survive a crash', async () => {
@@ -145,7 +158,7 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
     const r = await client.callTool({ name, arguments: args as Record<string, unknown> })
     return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text, content: r.content as { resource?: { blob: string } }[] }
   }
-  assert.equal((await client.listTools()).tools.length, 15)
+  assert.equal((await client.listTools()).tools.length, 21)
   assert.match((await call('list_projects', {})).text, /beat: One beat/)
   assert.match((await call('read_project', { project: 'beat' })).text, /bass: synth, 2 placements; level_db -12/)
   assert.match((await call('read_format', {})).text, /Drum pads/)
@@ -163,7 +176,19 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
   assert.deepEqual([about.track, about.seconds, about.analysis.cents_from_written === null], ['bass', 3, false])
   assert.equal((bass.content[1] as { mimeType?: string }).mimeType, 'image/png')
   assert.match((await call('render', { project: 'beat', track: 'nobody' })).text, /no track, group, bus or layer that plays at "nobody"/)
+  assert.match((await call('read_format', {})).text, /azimuth_deg/)
+  assert.match((await call('render', { project: 'beat', headphones: true, stems: true })).text, /choose either "stems" or "headphones"/)
   assert.equal(JSON.stringify((await server.projects.get('beat')).data), before)
+  assert.match((await call('edit_project', { project: 'beat', label: 'Bass on the left', operations: [{ op: 'set', at: 'bass/azimuth_deg', value: 90 }] })).text, /Bass on the left/)
+  assert.match((await call('read_project', { project: 'beat' })).text, /azimuth_deg 90/)
+  const sides = async (headphones: boolean) => {
+    const { listen } = JSON.parse((await call('render', { project: 'beat', track: 'bass', from: 2, to: 5, headphones })).text), sum = [0, 0]
+    const wav = await readFile(join(folder, 'served', decodeURIComponent(new URL(listen).pathname.replace('/files/', ''))))
+    for (let i = 44; i + 6 <= wav.length; i += 6) for (const side of [0, 1]) sum[side]! += wav.readIntLE(i + 3 * side, 3) ** 2
+    return 10 * Math.log10(sum[0]! / sum[1]!)
+  }
+  assert.ok(Math.abs(await sides(false)) < 0.1 && (await sides(true)) > 2)
+  assert.match((await call('undo_edit', { project: 'beat', edit: 3 })).text, /undoes 3/)
   assert.match((await call('list_plugins', {})).text, /not connected/)
   const midi = (await call('export_midi', { project: 'beat' })).content[1].resource!.blob
   await call('create_project', { id: 'copy', name: 'Copy', length_seconds: 4 })
@@ -179,15 +204,101 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
   await client.close()
 })
 
+test('Claude writes patterns, measures tracks by section, and copies a project with its files', async () => {
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await connect()}` } } }))
+  const call = async (name: string, args: object) => { const r = await client.callTool({ name, arguments: args as Record<string, unknown> }); return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text } }
+  const key = 'a'.repeat(64), drums = { id: 'drums', source: { type: 'drums' }, children: [{ id: 'kick', key: 36, source: { type: 'tone', hz: 50, decay_s: 0.3 } }] }
+  const project = await server.projects.create('scene', { offscreen: 1, name: 'Scene', length_seconds: 8, tempo: [{ beat: 0, bpm: 60 }], master: { inserts: [{ type: 'limiter' }] }, tracks: [drums, { id: 'lead', level_db: -12, source: { type: 'synth' } }],
+    markers: [{ id: 'one', at_seconds: 0, name: 'Quiet', kind: 'scene' }, { id: 'hit', at_seconds: 3, kind: 'cue' }, { id: 'two', at_seconds: 4, name: 'Loud', kind: 'scene' }] })
+
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:2@.3 E4 | F4:4@1'] })).text, /1\. Write the pattern theme .*\npatterns\/theme: 8 beats, 3 notes/s)
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'beat', voices: ['kick:1 kick kick kick |'], drums: 'drums' })).text, /4 beats, 4 notes/)
+  await project.edit('You', 'A bend', [{ op: 'add', to: 'patterns/theme/controls', item: { id: 'cc1', points: [[0, 0.5]] } }])
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:4@.3 | D4:4@1 |'], gate: 0.5 })).text, /Rewrite the pattern theme/)
+  assert.equal((await call('read_pattern', { project: 'scene', pattern: 'theme' })).text, 'theme: 8 beats, moves cc1\nD4:2@.3 r | D4@1')
+  assert.equal((await call('read_pattern', { project: 'scene', pattern: 'beat', drums: 'drums' })).text, 'beat: 4 beats\nkick kick kick kick |')
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:3 |'] })).text, /This bar has 3/)
+  assert.match((await call('write_pattern', { project: 'scene', pattern: 'theme', voices: ['D4:9'], beats: 8 })).text, /only 8/)
+  await project.edit('You', 'Play', [{ op: 'add', to: 'lead/source/placements', item: { id: 'a', pattern: 'theme', beat: 0 } }, { op: 'add', to: 'drums/source/placements', item: { id: 'a', pattern: 'beat', beat: 4 } }])
+
+  const rows = (await call('measure_tracks', { project: 'scene' })).text.split('\n').map(l => l.split('|').map(c => c.trim()).slice(1, -1))
+  assert.deepEqual([rows[0], rows.slice(2).map(r => r[0])], [['LUFS', 'Quiet (0-4 s)', 'Loud (4-8 s)', 'peak dB'], ['mix', 'drums', 'lead']])
+  assert.equal(rows[3][1], '-')
+  const alone = JSON.parse((await call('render', { project: 'scene', track: 'lead', from: 4, to: 8 })).text)
+  assert.ok(Math.abs(Number(rows[4][2]) - alone.loudness_lufs) < 0.2 && Number(rows[4][1]) < Number(rows[4][2]) - 6, JSON.stringify(rows))
+  assert.match((await call('measure_tracks', { project: 'scene', sections: [{ name: 'x', from: 1, to: 1.5 }] })).text, /less than 1 second/)
+  const later = await server.projects.measure(project, ['drums', 'lead'], [{ from: 0, to: 2 }], -1)
+  assert.deepEqual([later.found.map(f => f.track), later.left], [['drums'], ['lead']])
+  assert.ok(!(await readdir(join(folder, 'served/scene/renders'))).some(f => f.startsWith('measure')))
+
+  const sound = Buffer.concat([wavHead(48000), Buffer.alloc(48000 * 6, 7)]), put = (name: string, data: Buffer) => server.projects.store.write('scene', name, new Blob([Uint8Array.from(data)]).stream(), { from: 0, length: data.length })
+  await put('recordings/rain.wav', sound); await put(`plugins/${key}.vstpreset`, Buffer.from('preset')); await put('film/scene.mp4', Buffer.from('film'))
+  await project.edit('You', 'Files', [{ op: 'add', to: 'tracks', item: { id: 'rain', source: { type: 'file', file: 'recordings/rain.wav' } } }, { op: 'set', at: 'film', value: { file: 'film/scene.mp4' } },
+    { op: 'add', to: 'tracks', item: { id: 'strings', source: { type: 'plugin', plugins: [{ id: 'synth', plugin: 'AB'.repeat(16), state: `plugins/${key}.vstpreset` }], notes: [{ start: 0, length: 1, pitch: 60 }] } } }])
+  const bake = (await server.projects.sound.check('scene', project.data))[0], old = structuredClone(project.data)
+  await put(`baked/${bake.key}.wav`, sound); await put('baked/index.json', Buffer.from(JSON.stringify({ [bake.path]: bake.key })))
+  assert.match((await call('copy_project', { project: 'scene', new_id: 'scene-2', name: 'Scene, darker' })).text, /Copied scene to scene-2/)
+  const copy = await server.projects.get('scene-2'), content = ({ history, name, ...rest }: Obj) => rest
+  assert.deepEqual([content(copy.data), copy.data.name, copy.edits.map(e => e.label)], [content(old), 'Scene, darker', ['Copy of Scene']])
+  assert.deepEqual((await server.projects.sound.check('scene-2', copy.data)).map(b => b.state), ['ready'])
+  for (const file of ['recordings/rain.wav', `plugins/${key}.vstpreset`, 'film/scene.mp4']) assert.ok((await readFile(join(folder, 'served/scene-2', file))).equals(await readFile(join(folder, 'served/scene', file))))
+  assert.deepEqual(project.data, old)
+  assert.match((await call('copy_project', { project: 'scene', new_id: 'scene-2', name: 'Again' })).text, /already a project/)
+  await client.close()
+})
+
+test('instruments of the library are shared by the projects', async () => {
+  const cookie = await login(), api = `${server.url}/api/library`, ask = async (path: string, init: RequestInit = {}) => { const r = await fetch(api + path, { ...init, headers: { cookie } }); return { status: r.status, ...await r.json() as Obj } as Obj }
+  const sound = Buffer.concat([wavHead(48000), Buffer.from(Int8Array.from({ length: 288000 }, (_, i) => (i % 3 === 2 ? 40 * Math.sin(Math.floor(i / 6) / 20) : 0)))]), file = 'library/test-pack/a3.wav'
+  const source: Obj = { type: 'sampler', groups: [{ id: 'long', name: 'Long', switch: 24, zones: [{ id: 'a3', file, root: 57, keys: [50, 60] }] }, { id: 'short', switch: 25, zones: [{ id: 'a3', file, root: 57, keys: [50, 64], end: 9600 }] }] }
+  const add = (more: Obj = {}) => ask('/test-pack', { method: 'POST', body: JSON.stringify({ name: 'Test pack', licence: 'CC0', instrument: { id: 'cello', name: 'Cello', source, ...more } }) })
+  assert.match(String((await add()).error), /a3.wav" has not arrived/)
+  assert.equal((await ask('/test-pack/a3.wav', { method: 'PUT', body: sound })).status, 201)
+  assert.equal((await ask('/test-pack/a3.wav', { method: 'PUT', body: sound })).status, 200)
+  assert.match(String((await ask('/test-pack/a3.wav', { method: 'PUT', body: sound.subarray(6) })).error), /already a file/)
+  assert.match(String((await ask('/test-pack/A3.wav', { method: 'PUT', body: sound })).error), /small letters/)
+  assert.match(String((await add({ source: { ...source, notes: [] } })).error), /has no "notes"/)
+  assert.match(String((await add({ source: { ...source, voicing: 'wrong' } })).error), /voicing|wrong/)
+  const cello = { id: 'cello', name: 'Cello', keys: [50, 64], switches: [{ key: 24, name: 'Long' }, { key: 25, name: 'short' }], zones: 2, bytes: sound.length }
+  assert.deepEqual(await add(), { status: 201, ...cello })
+  assert.deepEqual(await (await fetch(api, { headers: { cookie } })).json(), [{ id: 'test-pack', name: 'Test pack', licence: 'CC0', instruments: [cello] }])
+  assert.deepEqual((await ask('/test-pack/cello')).source, source)
+  assert.equal((await fetch(`${server.url}/files/${file}`, { headers: { cookie } })).status, 200)
+  assert.equal((await fetch(api)).status, 401)
+
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await connect()}` } } }))
+  const call = async (name: string, args: object) => { const r = await client.callTool({ name, arguments: args as Record<string, unknown> }); return (r.content as { text: string }[])[0].text }
+  assert.equal(await call('list_instruments', { search: 'cello' }), 'Test pack (CC0)\n  test-pack/cello: Cello, D3 to E4. C1 (24): Long, C#1 (25): short')
+  assert.match(await call('list_instruments', { search: 'harp' }), /No instrument/)
+  const notes = [{ start: 0, length: 1, pitch: 57 }], project = await server.projects.create('strings', { offscreen: 1, length_seconds: 3, tracks: [{ id: 'low', source: { type: 'synth', notes } }] })
+  assert.match(await call('add_instrument', { project: 'strings', instrument: 'test-pack/cello' }), /The track is "cello". It plays D3 to E4. A note on one of these keys .* C1 Long, C#1 short/s)
+  assert.match(await call('add_instrument', { project: 'strings', instrument: 'test-pack/cello', track: 'low', groups: ['short'] }), /The track is "low"/)
+  assert.deepEqual(read(project.data, 'low/source'), { type: 'sampler', groups: [{ id: 'short', zones: (source.groups as Obj[])[1].zones }], notes })
+  await project.edit('You', 'Tune', [{ op: 'set', at: 'cello/source/long/a3/tune', value: 0.5 }, { op: 'set', at: 'cello/source/long/cutoff_hz', value: 900 }])
+  assert.match(await call('read_project', { project: 'strings' }), /low: sampler, 1 notes; group short: 1 zones/)
+  const render = JSON.parse(await call('render', { project: 'strings', track: 'low' }))
+  assert.ok(render.peak_db > -20 && render.peak_db < 0, JSON.stringify(render))
+  await server.projects.copy(project, 'You', 'strings-2', 'Copy')
+  assert.match(String((await ask('/test-pack', { method: 'DELETE' })).error), /"strings", "Copy" still play it/)
+  for (const id of ['strings', 'strings-2']) await (await server.projects.get(id)).edit('You', 'Empty', [{ op: 'set', at: 'tracks', value: [] }])
+  assert.equal((await ask('/test-pack/cello', { method: 'DELETE' })).status, 200)
+  assert.deepEqual([await (await fetch(api, { headers: { cookie } })).json(), await readdir(join(folder, 'served/library'))], [[], ['index.json']])
+  await assert.rejects(server.projects.create('library', { offscreen: 1, length_seconds: 1, tracks: [] }), /another id/)
+  await client.close()
+})
+
 test('a browser hears the project and the edits of others', async () => {
   const cookie = await login(), project = await server.projects.create('heard', await example('patterns'))
   const socket = new WebSocket(`${server.url.replace('http', 'ws')}/live?project=heard`, { headers: { cookie, origin: server.url } })
-  const told: Obj[] = [], sound: { counter: number; at: number; peak: number }[] = []
+  const told: Obj[] = [], sound: { counter: number; at: number; peak: number; left: number; right: number }[] = []
   socket.on('message', (data: Buffer, binary) => {
     if (!binary) return void told.push(JSON.parse(String(data)))
     let peak = 0
-    for (let i = 12; i < data.length; i += 2) peak = Math.max(peak, Math.abs(data.readInt16LE(i)))
-    sound.push({ counter: data.readUInt32LE(0), at: data.readDoubleLE(4), peak })
+    const power = [0, 0]
+    for (let i = 12; i < data.length; i += 2) { const v = data.readInt16LE(i); peak = Math.max(peak, Math.abs(v)); power[(i / 2) % 2] += v * v }
+    sound.push({ counter: data.readUInt32LE(0), at: data.readDoubleLE(4), peak, left: power[0], right: power[1] })
   })
   const until = async (what: () => unknown) => { for (let i = 0; i < 300 && !what(); ++i) await tick(10); assert.ok(what()) }
   const send = (m: object) => socket.send(JSON.stringify(m))
@@ -209,7 +320,16 @@ test('a browser hears the project and the edits of others', async () => {
   await until(() => told.some(m => m.type === 'done' && m.ref === 'e'))
   send({ do: 'edit', label: 'Wrong', ops: [{ op: 'remove', at: 'nobody' }], ref: 'w' })
   await until(() => told.some(m => m.type === 'mistake' && m.ref === 'w'))
-  send({ do: 'undo', edit: 3 }); send({ do: 'loop', from: 6, to: 6.25 }); send({ do: 'seek', seconds: 6 })
+  // On headphones, a sound at the left is louder in the left ear. In the stereo mix, its place changes nothing.
+  send({ do: 'edit', label: 'Left', ops: [{ op: 'set', at: 'bass/azimuth_deg', value: 90 }, { op: 'set', at: 'drums/azimuth_deg', value: 90 }, { op: 'set', at: 'answer/azimuth_deg', value: 90 }, { op: 'set', at: 'master/level_db', value: 0 }], ref: 'l' })
+  await until(() => told.some(m => m.type === 'done' && m.ref === 'l'))
+  const sides = async () => { const from = sound.length + 3; await until(() => sound.length > from + 6); const some = sound.slice(from); return Math.sqrt(some.reduce((n, s) => n + s.left, 0) / some.reduce((n, s) => n + s.right, 0)) }
+  send({ do: 'headphones', on: true })
+  const around = await sides()
+  send({ do: 'headphones', on: false })
+  const stereo = await sides()
+  assert.ok(around > 1.2 * stereo && Math.abs(stereo - 1) < 0.1, `${around} ${stereo}`)
+  send({ do: 'undo', edit: 4 }); send({ do: 'undo', edit: 3 }); send({ do: 'loop', from: 6, to: 6.25 }); send({ do: 'seek', seconds: 6 })
   const heardAt = (from: number, layer: string) => Math.max(...told.slice(from).filter(m => m.type === 'meters').map(m => (m.peaks as Record<string, number>)[layer]))
   let since = sound.length
   await until(() => sound.length > since + 9)
@@ -319,7 +439,7 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   page.send({ do: 'plugins' })  // a page that opens now sees it too
   assert.deepEqual((await page.next('plugins', m => m.scan)).scan, { done: 11, of: 87, name: 'Surge XT' })
   pc.send({ type: 'ready', computer: 'STUDIO', plugins })
-  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', shows: false, version: '', searching: false, plugins })
+  assert.deepEqual(await page.next('plugins', m => !m.searching && m.online), { type: 'plugins', online: true, computer: 'STUDIO', shows: false, live: false, version: '', searching: false, plugins })
   pc.send({ type: 'baking', layer, project: 'window', key: job.key, done: 0.5 })
   assert.deepEqual(await page.next('baking'), { type: 'baking', path: 'strings/source', key: job.key, done: 0.5 })
   const bring = async (name: string) => {
@@ -360,6 +480,19 @@ test('the plugin program gets jobs, brings bakes, and its windows change the pro
   const events = [{ do: 'down', x: 4, y: 5, button: 0, keys: 1 }, { do: 'up', button: 0 }]
   page.send({ do: 'hand', at: 'strings/source/synth', seen: 1, events })
   assert.deepEqual(await pc.next('hand'), { do: 'hand', layer, at: 'strings/source/synth', seen: 1, events })
+
+  // A direct line between the page and the computer: the server only carries the offer and the answer.
+  const line = 'line-0001', offer = 'v=0\r\n'
+  page.send({ do: 'live', path: 'strings/source', line, offer, ref: 20 })
+  assert.match((await page.next('mistake')).message, /too old/)
+  pc.send({ type: 'ready', computer: 'STUDIO', live: true, plugins })
+  assert.equal((await page.next('plugins', m => m.live)).live, true)
+  page.send({ do: 'live', path: 'strings/source', line, offer, ref: 21 })
+  assert.deepEqual(await pc.next('live'), { do: 'live', layer, line, offer })
+  pc.send({ type: 'live', layer, line, answer: 'v=1\r\n' })
+  assert.deepEqual(await page.next('live'), { type: 'live', path: 'strings/source', line, answer: 'v=1\r\n' })
+  page.send({ do: 'live', path: 'strings/source', line, over: true, ref: 22 })
+  assert.deepEqual(await pc.next('live'), { do: 'live', layer, line, over: true })
 
   page.send({ do: 'render', path: 'strings/source', ref: 4, from: 48000, to: 96000 })
   assert.deepEqual(await pc.next('render'), { do: 'render', layer, ref: 4, from: 48000, to: 96000 })

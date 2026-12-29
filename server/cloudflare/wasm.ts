@@ -1,11 +1,12 @@
 // Calculates sound with the engine as a WebAssembly module, inside a Durable Object.
 import { Mistake, type Obj, type Op } from '../src/address.ts'
-import { jobAt, usedFiles, wavLength } from '../src/files.ts'
+import { inLibrary, jobAt, usedFiles, wavLength } from '../src/files.ts'
+import { shared } from '../src/projects.ts'
 import type { Bake, MidiPart, RenderOptions, Sound } from '../src/store.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
 import module from '../../engine/wasm/dist/offscreen.wasm'
 import type { Keep } from './keep.ts'
-import type { Renderer } from './renderer.ts'
+import type { Renderer, Work } from './renderer.ts'
 
 export const startEngine = () => Engine.start({
   instantiateWasm(imports: WebAssembly.Imports, done: (i: WebAssembly.Instance) => void) { done(new WebAssembly.Instance(module, imports)); return {} },
@@ -17,12 +18,16 @@ export class Wasm implements Sound {
   #keep: Keep
   #renderers: DurableObjectNamespace<Renderer>
   #engine: Promise<Engine> | undefined
-  #turn: Promise<unknown> = Promise.resolve()  // renders wait for each other, because they may share the memory of one machine
+  #turn: Promise<unknown> = Promise.resolve()  // one render at a time, because each one needs much of the memory
   #lengths = new Map<string, { frames: number; rate: number }>()  // files never change, except the index of the bakes
+  #given = new Set<string>()                                       // the recordings of the library, of which the engine only knows that they are there
 
   constructor(keep: Keep, renderers: DurableObjectNamespace<Renderer>) {
     this.#keep = keep; this.#renderers = renderers
-    keep.gone = (id, name) => { if (this.#lengths.delete(`${id}/${name}`)) void this.#engine?.then(e => e.ask({ do: 'forget', name: `${id}/${name}` })) }
+    keep.gone = (id, name) => {
+      if (id === shared) this.#given.clear()  // the engine is told anew, and explains what is missing
+      if (this.#lengths.delete(`${id}/${name}`)) void this.#engine?.then(e => e.ask({ do: 'forget', name: `${id}/${name}` }))
+    }
   }
 
   async #ask(command: Obj, data?: Uint8Array) {
@@ -30,7 +35,7 @@ export class Wasm implements Sound {
     try { return engine.ask(command, data) }
     catch (e) {
       if (e instanceof EngineMistake) throw new Mistake(e.message)
-      this.#engine = undefined; this.#lengths.clear()  // it broke down, so the next question gets a new one
+      this.#engine = undefined; this.#lengths.clear(); this.#given.clear()  // it broke down, so the next question gets a new one
       throw e
     }
   }
@@ -43,8 +48,12 @@ export class Wasm implements Sound {
   async #prepare(id: string, project: Obj) {
     await this.#give(id, usedFiles(project))
   }
-  async #give(id: string, names: Iterable<string>) {
-    for (const name of names) if (!this.#lengths.has(`${id}/${name}`)) {
+  async #give(id: string, all: Iterable<string>) {
+    const names = [...all], fresh = names.filter(n => inLibrary(n) && !this.#given.has(`${id}/${n}`)), there: string[] = []
+    for (const n of fresh) if ((await this.#keep.arrived(shared, n.slice(shared.length + 1)))?.whole) there.push(`${id}/${n}`)
+    if (there.length) await this.#ask({ do: 'give', names: there })
+    for (const n of there) this.#given.add(n)
+    for (const name of names) if (!inLibrary(name) && !this.#lengths.has(`${id}/${name}`)) {
       const file = await this.#bytes(id, name, 1 << 16)
       if (!file) continue  // the engine explains that it is missing
       const length = wavLength(name, file.head, file.size)
@@ -83,15 +92,21 @@ export class Wasm implements Sound {
     return (await this.#ask({ do: 'export-midi', project, folder: id, ...part })).data
   }
 
-  async render(id: string, project: Obj, name: string, { from = 0, to, stems, track, listen }: RenderOptions) {
+  render(id: string, project: Obj, name: string, options: RenderOptions) {
+    const result = this.#turn.then(() => this.#render(id, project, name, options))
+    this.#turn = result.catch(() => {})
+    return result
+  }
+  async #render(id: string, project: Obj, name: string, { from = 0, to, stems, track, headphones, listen, sections }: RenderOptions) {
     if (stems) throw new Mistake('separate files for each track are not available on Cloudflare. Render one "track" at a time')
     const { baked } = await this.#look(id, project)
     const begin = Math.round(from * 3000) / 3000, end = to ?? Number(project.length_seconds)  // the engine works in steps of 16 samples
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
     if (end - begin > longest) throw new Mistake(`Cloudflare can render ${longest / 60} minutes at a time. Give a shorter part with "from" and "to"`)
-    await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
-    const files = [...(baked.length ? [{ name: 'baked/index.json', frames: 0 }] : []), ...[...usedFiles(project), ...baked].flatMap(f => { const l = this.#lengths.get(`${id}/${f}`); return l ? [{ name: f, frames: l.frames }] : [] })]
-    const work = { id, project, name, from: begin, to: end, files, alone: track ?? '', ...(listen ? { listen } : {}) }
+    if (!sections) await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
+    const needed = (await this.#ask({ do: 'files', project, folder: id, alone: track ?? '' })).reply.files as string[], named = [...usedFiles(project)].filter(f => this.#given.has(`${id}/${f}`) || this.#lengths.has(`${id}/${f}`))
+    const files = [...(baked.length ? ['baked/index.json'] : []), ...new Set([...needed, ...baked])]
+    const work: Work = { ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, named, alone: track ?? '', headphones: headphones === true, ...(listen ? { listen } : {}) }
     const run = async () => {
       const renderer = this.#renderers.get(this.#renderers.newUniqueId()), { size, mistake } = await renderer.start(work)
       if (mistake) throw new Mistake(mistake)
@@ -100,11 +115,9 @@ export class Wasm implements Sound {
       return { size, done }
     }
     const stopped = (e: unknown) => { if (e instanceof Mistake) throw e; console.error(e) }
-    const turn = this.#turn.then(() => run().catch(e => { stopped(e); return run() }))  // Cloudflare can stop one when its memory is full. The next begins with an empty one
+    const { size, done } = await run().catch(e => { stopped(e); return run() })  // Cloudflare can stop a renderer, for its memory for example. The next one begins with an empty one
       .catch(e => { stopped(e); throw new Mistake(`Cloudflare stopped the render twice: ${e instanceof Error ? e.message : e}. Try a shorter part with "from" and "to"`) })
-    this.#turn = turn.catch(() => {})
-    const { size, done } = await turn
-    this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
+    if (!sections) this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
     return { stems: [], ...done }
   }
 

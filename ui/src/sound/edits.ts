@@ -18,7 +18,7 @@ export function fresh(used: Iterable<string>, name: string): string {
 
 // Everything inside a layer shares one set of names in an address, so a new id must be free among all of them.
 function namesIn(layer: Obj, catalogue: Catalogue): string[] {
-  return ['source', ...Object.keys(catalogue.layer), ...['children', 'inserts', 'sends'].flatMap(k => objects(layer[k]).map(idOf))]
+  return ['source', ...Object.keys(catalogue.layer), ...Object.keys(catalogue.place ?? {}), ...['children', 'inserts', 'sends'].flatMap(k => objects(layer[k]).map(idOf))]
 }
 const layerAt = (project: Obj, catalogue: Catalogue, at: string): Obj => {
   if (!at) return { children: project.tracks ?? [] }
@@ -28,13 +28,19 @@ const layerAt = (project: Obj, catalogue: Catalogue, at: string): Obj => {
 
 // ---- What moves a setting
 
-export type Movement = 'lfo' | 'random' | 'envelope' | 'follow' | 'signal'
+export type Movement = 'lfo' | 'random' | 'envelope' | 'follow' | 'signal' | OfNote
+export type OfNote = 'velocity' | 'key' | 'chance' | 'control'
 export const movements: { type: Movement; name: string }[] = [
   { type: 'lfo', name: 'LFO' }, { type: 'envelope', name: 'Envelope' }, { type: 'random', name: 'Random' }, { type: 'follow', name: 'A sound' }, { type: 'signal', name: 'The film' },
+]
+// What makes one note of a sampler different from the next.
+export const ofNotes: { type: OfNote; name: string; said: string }[] = [
+  { type: 'velocity', name: 'Velocity', said: 'the velocity' }, { type: 'key', name: 'Key', said: 'the key' }, { type: 'chance', name: 'Chance', said: 'chance' }, { type: 'control', name: 'A wheel', said: 'the modulation wheel' },
 ]
 
 // A first depth that is clearly heard and not extreme, in the unit of the setting.
 export function firstDepth(spec: Spec, base: number): number {
+  if (spec.round) return 45
   const span = spec.high - spec.low
   const by = spec.unit === 'dB' ? 6 : spec.unit === 'semitones' ? 1 : spec.unit === 'cents' ? 10 : spec.unit === 'octaves' ? 1
     : ['Hz', 's', 'ms', 'x', ':1'].includes(spec.unit) ? Math.abs(base) / 2 || span / 100 : span / 4
@@ -47,7 +53,10 @@ export function addMovement(found: Found, type: Movement, options: { depth?: num
   const id = fresh([...list.map(idOf), 'value', 'curve', 'modulators'], type === 'follow' ? 'follower' : type === 'signal' ? options.signal || 'film' : type)
   const item: Obj = type === 'lfo' ? { id, type: 'lfo', shape: 'sine', rate_hz: 1, depth }
     : type === 'random' ? { id, type: 'lfo', shape: 'drift', seed: list.length + 1, rate_hz: 2, depth }
-    : type === 'envelope' ? { id, type: 'envelope', attack_s: 0.05, decay_s: 1, depth }
+    : type === 'envelope' ? { id, type: 'envelope', attack_s: 0.05, decay_s: 1, depth, ...(found.trail.some(s => s.kind === 'group') ? { every_note: true } : {}) }
+    : type === 'velocity' || type === 'key' ? { id, type, depth }
+    : type === 'chance' ? { id, type: 'random', depth }
+    : type === 'control' ? { id, type, control: 'cc1', depth }
     : type === 'signal' ? { id, type: 'signal', signal: options.signal ?? '', depth }
     : { id, type: 'follow', track: options.track ?? '', depth: -depth }
   return { ops: [{ op: 'add', to: `${found.at}/modulators`, item }], at: join(found.at, id) }
@@ -138,6 +147,9 @@ export const newSources: { type: string; name: string; source: Obj }[] = [
   { type: 'noise', name: 'Noise', source: { type: 'noise', decay_s: 0.5 } },
   { type: 'synth', name: 'Synth', source: { type: 'synth', cutoff_hz: 3000 } },
 ]
+// These play notes, so one of them can take the place of another and keep what it plays.
+export const takesNotes = (source: Json | undefined): boolean => isObj(source) && ['synth', 'sampler', 'plugin'].includes(String(source.type))
+export const notesOf = (source: Obj): Obj => Object.fromEntries(['notes', 'placements', 'controls'].filter(k => source[k] !== undefined).map(k => [k, source[k]!]))
 
 export function addLayer(project: Obj, catalogue: Catalogue, into: string, name: string, content: Obj): { ops: Op[]; at: string } {
   const id = fresh(into ? namesIn(layerAt(project, catalogue, into), catalogue) : ['master', ...objects(project.tracks).map(idOf)], name)
@@ -170,7 +182,7 @@ export function removeLayer(project: Obj, catalogue: Catalogue, at: string): Op[
   const layer = (l: Obj, where: string) => {
     if (gone(where)) return
     part(l, where)
-    if (isObj(l.source)) { part(l.source, `${where}/source`); for (const o of objects(l.source.oscillators)) part(o, `${where}/source/${idOf(o)}`) }
+    if (isObj(l.source)) { part(l.source, `${where}/source`); for (const o of [...objects(l.source.oscillators), ...objects(l.source.groups)]) part(o, `${where}/source/${idOf(o)}`) }
     for (const i of objects(l.inserts)) {
       if (gone(i.listen_to)) ops.push({ op: 'unset', at: `${where}/${idOf(i)}/listen_to` })
       part(i, `${where}/${idOf(i)}`)

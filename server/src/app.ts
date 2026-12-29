@@ -2,10 +2,12 @@
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { Access, body, send } from './access.ts'
 import { Mistake, type Obj } from './address.ts'
+import { Library, soundPath } from './library.ts'
 import type { Plugins } from './plugins.ts'
-import { fileName, type Project, Projects } from './projects.ts'
+import { fileName, type Project, Projects, shared } from './projects.ts'
 import type { RenderOptions, Sound, Store } from './store.ts'
 import { formatIn, studio } from './tools.ts'
+import { answer as answerVoice, type ClaudeSetup, question } from './voice.ts'
 
 export type Setup = {
   url: string                                            // the public address
@@ -13,6 +15,7 @@ export type Setup = {
   store: Store
   sound: Sound
   plugins: () => Plugins | undefined                     // what is known of the computer with the plugins
+  claude?: ClaudeSetup                                   // to understand free speech in the car
   readme: string                                         // engine/README.md
   page: (path: string) => Promise<Response | undefined>  // the files of the interface
 }
@@ -28,11 +31,11 @@ const uploads: Record<string, { name: RegExp; wrong: string }> = {
 }
 const readable = new Set(['recordings', 'film', 'renders', 'baked', 'plugins'])
 
-export async function createApp({ url, password, store, sound, plugins, readme, page }: Setup) {
+export async function createApp({ url, password, store, sound, plugins, claude, readme, page }: Setup) {
   if (password !== undefined && password.length < 12) throw new Error('OFFSCREEN_PASSWORD needs 12 characters or more')
-  const own = new URL(url), projects = new Projects(store, sound), access = new Access(url, store, password), format = formatIn(readme)
+  const own = new URL(url), projects = new Projects(store, sound), library = new Library(projects), access = new Access(url, store, password), format = formatIn(readme)
   await access.load()
-  const mcp = createMcpHandler(({ authInfo }) => studio(projects, plugins, access.clientName(authInfo?.clientId ?? ''), url, format), { maxRequestBodySize: 30e6 })
+  const mcp = createMcpHandler(({ authInfo }) => studio(projects, library, plugins, access.clientName(authInfo?.clientId ?? ''), url, format), { maxRequestBodySize: 30e6 })
 
   // Refuses other sites that point their name at this server, and pages of other sites that call it.
   const known = (req: Request) => req.headers.get('host') === own.host || (password === undefined && isLocal(new URL(`http://${req.headers.get('host')}`).hostname))
@@ -55,8 +58,8 @@ export async function createApp({ url, password, store, sound, plugins, readme, 
       if (password === undefined && !ownPage(req)) return send(403, { error: 'unknown origin' })
       return mcp.fetch(req, { authInfo })
     }
-    const files = path.startsWith('/files/') || /^\/api\/projects\/[^/]+\/(recordings|film|baked|plugins)\/[^/]+$/.test(path)
-    if (!access.person(req) && !(files && access.connector(req))) return path === '/' ? access.loginPage() : send(401, { error: 'log in first' })
+    const files = path.startsWith('/files/') || /^\/api\/projects\/[^/]+\/(recordings|film|baked|plugins)\/[^/]+$/.test(path) || (path.startsWith('/api/library') && req.method !== 'DELETE')
+    if (!access.person(req) && !(files && access.connector(req))) return path === '/' || path === '/car' ? access.loginPage('', path) : send(401, { error: 'log in first' })
     if (req.method !== 'GET' && !ownPage(req)) return send(403, { error: 'unknown origin' })
 
     const parts = path.split('/').slice(1).map(p => { try { return decodeURIComponent(p) } catch { throw new Mistake('this address is not valid') } })
@@ -66,10 +69,12 @@ export async function createApp({ url, password, store, sound, plugins, readme, 
       const j = JSON.parse(String(await body(req, 50e6))) as { id: string; project: Obj }
       return send(201, { id: (await projects.create(String(j.id), j.project)).id })
     }
+    if (parts[0] === 'api' && parts[1] === shared) return instruments(req, q, parts.slice(2))
     if (parts[0] === 'files' && req.method === 'GET') {
+      if (parts[1] === shared && parts.length === 4) return file(req, shared, soundPath(parts[2], parts[3]))
       const project = await projects.get(parts[1]), names = parts.slice(2)
       if (names.length < 2 || names.length > 3 || !readable.has(names[0])) throw new Mistake('there is no such file')
-      return file(req, project, fileName(...names))
+      return file(req, project.id, fileName(...names))
     }
     if (parts[0] === 'api' && parts[1] === 'projects' && parts[2]) {
       const project = await projects.get(parts[2]), verb = `${req.method} ${parts[3] ?? ''}`
@@ -92,34 +97,60 @@ export async function createApp({ url, password, store, sound, plugins, readme, 
       }
       if (verb === 'POST render') {
         const j = JSON.parse(String(await body(req, 1e4)) || '{}') as RenderOptions, second = (x: unknown) => (x === undefined ? undefined : Number(x))
-        return send(200, await projects.render(project, { from: second(j.from), to: second(j.to), stems: j.stems === true }))
+        return send(200, await projects.render(project, { from: second(j.from), to: second(j.to), stems: j.stems === true, headphones: j.headphones === true }))
       }
-      if (parts.length === 5 && uploads[parts[3]]) return upload(req, q, project, parts[3], parts[4])
+      if (verb === 'POST voice') {
+        if (!claude) return send(501, { error: 'this server has no key for Claude' })
+        const asked = question.safeParse(JSON.parse(String(await body(req, 5e4))))
+        if (!asked.success) throw new Mistake('this question was not understood')
+        return send(200, await answerVoice(claude, project, sound, format, asked.data))
+      }
+      if (parts.length === 5 && uploads[parts[3]]) {
+        const [folder, name] = parts.slice(3), { name: known, wrong } = uploads[folder]
+        if (req.method === 'PUT' && !known.test(name)) throw new Mistake(wrong)
+        return upload(req, q, project.id, fileName(folder, name), folder === 'baked' || folder === 'plugins')  // whose name tells what is inside, so it is the same
+      }
     }
-    return (req.method === 'GET' && (await page(path === '/' ? '/index.html' : path))) || send(404, { error: 'there is nothing here' })
+    return (req.method === 'GET' && (await page(path === '/' ? '/index.html' : path === '/car' ? '/car.html' : path))) || send(404, { error: 'there is nothing here' })
+  }
+
+  // GET lists the library, or gives one instrument. PUT brings a recording, and then POST the instrument that plays it.
+  async function instruments(req: Request, q: URLSearchParams, [pack, name]: string[]): Promise<Response> {
+    if (req.method === 'GET' && !pack) return send(200, await library.packs())
+    if (req.method === 'GET' && name && !name.endsWith('.wav')) return send(200, await library.instrument(pack, name))
+    if (req.method === 'POST' && pack && !name) {
+      const j = JSON.parse(String(await body(req, 8e6))) as { name: string; licence?: string; url?: string; instrument: { id: string; name: string; source: Obj } }
+      if (!j.instrument) throw new Mistake('"instrument" is missing')
+      return send(201, await library.add({ id: pack, name: j.name, licence: j.licence, url: j.url }, j.instrument))
+    }
+    if (req.method === 'DELETE' && pack) { await library.remove(pack, name); return send(200, { ok: true }) }
+    if (pack && name) return upload(req, q, shared, soundPath(pack, name), 'if it is as long')
+    return send(404, { error: 'there is nothing here' })
   }
 
   // PUT sends a whole file, or a part of it with ?from=<bytes>&size=<bytes of the whole file>. GET tells how much has arrived.
-  async function upload(req: Request, q: URLSearchParams, project: Project, folder: string, name: string): Promise<Response> {
-    const path = fileName(folder, name), found = await store.arrived(project.id, path)
+  // `again` tells whether a file that is there already may be sent again, which changes nothing.
+  async function upload(req: Request, q: URLSearchParams, id: string, path: string, again: boolean | 'if it is as long'): Promise<Response> {
+    const found = await store.arrived(id, path)
     if (req.method === 'GET') return found ? send(200, { file: path, ...found }) : send(404, { error: 'there is no such file' })
     if (req.method !== 'PUT') return send(405, { error: 'use GET or PUT' })
-    if (!uploads[folder].name.test(name)) throw new Mistake(uploads[folder].wrong)
-    if (found?.whole && (folder === 'baked' || folder === 'plugins')) return send(200, { file: path, ...found })  // the name tells what is inside, so it is the same
-    if (found?.whole) throw new Mistake(`there is already a file called "${name}"`)
     const parted = q.has('size'), from = parted ? Number(q.get('from') ?? 0) : 0, length = req.headers.has('content-length') ? Number(req.headers.get('content-length')) : undefined, size = parted ? Number(q.get('size')) : undefined
+    if (found?.whole) {
+      if (again === true || (again && found.size === (size ?? length))) return send(200, { file: path, ...found })
+      throw new Mistake(`there is already a file called "${path.split('/').at(-1)}"`)
+    }
     if (!Number.isSafeInteger(from) || from < 0 || (size !== undefined && (!Number.isSafeInteger(size) || size <= 0))) throw new Mistake('"from" and "size" are numbers of bytes')
     if ((size ?? length ?? Infinity) > 2e9) return send(413, { error: 'the file is too large' })
     if (from && from !== (found?.size ?? 0)) return send(409, { error: 'this part does not follow what has arrived', size: found?.size ?? 0 })
-    const now = await store.write(project.id, path, req.body ?? new Blob([]).stream(), { from, length, size })
+    const now = await store.write(id, path, req.body ?? new Blob([]).stream(), { from, length, size })
     return send(now.whole ? 201 : 202, { file: path, ...now })
   }
 
   // Sends a file, or the part that a player asks for when it jumps.
-  async function file(req: Request, project: Project, name: string): Promise<Response> {
+  async function file(req: Request, id: string, name: string): Promise<Response> {
     const asked = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') ?? ''), range = asked && (asked[1] || asked[2]) ? asked : undefined
     let whole = 0
-    const found = await store.read(project.id, name, size => {
+    const found = await store.read(id, name, size => {
       whole = size
       let from = 0, to = size - 1
       if (range) {
@@ -137,7 +168,7 @@ export async function createApp({ url, password, store, sound, plugins, readme, 
   }
 
   return {
-    url, projects, access,
+    url, projects, library, access,
     async fetch(req: Request): Promise<Response> {
       try { return await answer(req) }
       catch (e) {

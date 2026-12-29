@@ -18,14 +18,25 @@ export type Env = {
   FILES: R2Bucket
   PAGES: Fetcher
   OFFSCREEN_PASSWORD?: string
+  ANTHROPIC_API_KEY?: string  // to understand free speech in the car. Without it, the car page knows its fixed commands
   OFFSCREEN_STORAGE?: string  // bytes in R2. It is free up to 10 GB, and costs money beyond
 }
 
+// The studio lets somebody in, and says here which file of the interface to send. The Worker around it sends the file, because
+// the studio goes on with the files from before when a deployment changes only those.
+const shows = 'x-offscreen-shows'
+
 export default {
-  fetch(req, env) {
+  async fetch(req, env) {
     if (new URL(req.url).pathname === '/health') return Response.json({ ok: true })
     if ((env.OFFSCREEN_PASSWORD ?? '').length < 12) return new Response('Offscreen needs a password of 12 characters or more before it opens. See "On Cloudflare" in server/README.md.', { status: 503 })
-    return env.STUDIO.get(env.STUDIO.idFromName('studio')).fetch(req)
+    const answer = await env.STUDIO.get(env.STUDIO.idFromName('studio')).fetch(req), path = answer.headers.get(shows)
+    if (!path) return answer
+    const found = await env.PAGES.fetch(new URL(path, req.url))
+    if (!found.ok) return Response.json({ error: 'there is nothing here' }, { status: 404, headers: { 'cache-control': 'no-store' } })
+    const headers = new Headers(found.headers)
+    for (const [name, value] of [['x-content-type-options', 'nosniff'], ['x-frame-options', 'DENY'], ['referrer-policy', 'same-origin']]) headers.set(name, value)
+    return new Response(found.body, { status: found.status, headers })
   },
 } satisfies ExportedHandler<Env>
 
@@ -51,14 +62,8 @@ export class Studio extends DurableObject<Env> {
   #open(url: string): Promise<App> {
     if (!this.#app) {
       this.#app = createApp({
-        url, password: this.env.OFFSCREEN_PASSWORD ?? '', store: this.#keep, plugins: () => this.#plugins, sound: new Wasm(this.#keep, this.env.RENDERER), readme,
-        page: async path => {
-          const found = await this.env.PAGES.fetch(new URL(path, url))
-          if (!found.ok) return
-          const headers = new Headers(found.headers)
-          for (const [name, value] of [['x-content-type-options', 'nosniff'], ['x-frame-options', 'DENY'], ['referrer-policy', 'same-origin']]) headers.set(name, value)
-          return new Response(found.body, { status: found.status, headers })
-        },
+        url, password: this.env.OFFSCREEN_PASSWORD ?? '', store: this.#keep, plugins: () => this.#plugins, claude: this.env.ANTHROPIC_API_KEY ? { key: this.env.ANTHROPIC_API_KEY } : undefined, sound: new Wasm(this.#keep, this.env.RENDERER), readme,
+        page: async path => new Response(null, { headers: { [shows]: path } }),
       }).then(app => {
         this.#plugins = new Plugins(app.projects, { computer: () => this.#computer(), pages: id => this.ctx.getWebSockets(id).filter(s => !this.#isComputer(s)) })
         return app

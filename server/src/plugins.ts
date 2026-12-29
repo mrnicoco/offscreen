@@ -10,9 +10,11 @@
 //                                                        in samples from the start of the layer. Pieces come back
 //   {"do": "hand", "at": "strings/source/synth", "seen": 12, "whole": true, "over": true, "events": [...]}
 //                                                        while a page shows such a window: see plugin-host/PROTOCOL.md
-//   {"do": "describe", "plugin": "<class>"}, {"do": "scan"}, {"do": "plugins"}
+//   {"do": "live", "path": "strings/source", "line": "<a name>", "offer": "..."}, or "over": true
+//                                                        to play it at once, over a direct line between the page and the computer
+//   {"do": "describe", "plugin": "<class>"}, {"do": "scan"}, {"do": "update"}, {"do": "plugins"}
 // All pages receive "plugins" (on opening, too), "scanning" (how far a search for plugins is) and "described". The pages of a project receive "baking", "window",
-// "changed", "trouble" and pieces: the size of the JSON as a 32-bit little-endian integer,
+// "live" (the answer to an offer, or the end of a line, by its name), "changed", "trouble" and pieces: the size of the JSON as a 32-bit little-endian integer,
 // {"type": "piece", "path", "ref", "from", "frames", "end"} and 32-bit float stereo. No sound means silence. The picture of a
 // window has the same form behind four bytes of 255: {"type": "picture", "at", "n", "whole", "panes", "parts"} and the files.
 import * as z from 'zod'
@@ -36,20 +38,22 @@ const event = z.discriminatedUnion('do', [
   z.object({ do: z.literal('wheel'), x: place, y: place, across: z.number().min(-50).max(50), down: z.number().min(-50).max(50), keys: held }),
   z.object({ do: z.literal('key'), key: z.string().min(1).max(20), keys: held }),
 ])
-const sample = z.number().int().min(0)
+const sample = z.number().int().min(0), lineName = z.string().regex(/^[\w-]{8,40}$/)
 export const wishes = [
   z.object({ do: z.literal('window'), at: z.string(), open: z.boolean(), ref }),
   z.object({ do: z.literal('hand'), at: z.string(), seen: sample.optional(), whole: z.boolean().optional(), over: z.boolean().optional(), events: z.array(event).max(500).optional(), ref }),
   z.object({ do: z.literal('render'), path: z.string(), from: sample, to: sample, ref }),
+  z.object({ do: z.literal('live'), path: z.string(), line: lineName, offer: z.string().max(20_000).optional(), over: z.boolean().optional(), ref }),
   z.object({ do: z.literal('describe'), plugin: z.string().regex(/^[0-9A-Fa-f]{32}$/), ref }),
-  z.object({ do: z.literal('scan'), ref }), z.object({ do: z.literal('plugins'), ref }),
+  z.object({ do: z.literal('scan'), ref }), z.object({ do: z.literal('update'), ref }), z.object({ do: z.literal('plugins'), ref }),
 ] as const
 const wish = z.discriminatedUnion('do', [...wishes])
 export type Wish = z.infer<typeof wish>
 export const isWish = (w: { do: string }): w is Wish => wishes.some(x => x.shape.do.value === w.do)
 
 const layer = z.string(), project = z.string(), key = z.string().regex(/^[0-9a-f]{32}$/), list = z.array(z.record(z.string(), z.json()))
-const about = { computer: z.string(), shows: z.boolean().default(false), version: z.string().max(100).default(''), plugins: list }  // an older program can't show its windows elsewhere
+const about = { computer: z.string(), shows: z.boolean().default(false), live: z.boolean().default(false), version: z.string().max(100).default(''), plugins: list,
+  update: z.object({ state: z.enum(['none', 'loading', 'ready', 'installing', 'failed']), version: z.string().max(100) }).optional() }  // only from a program that can update itself. An older program can't show its windows elsewhere
 const news = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), protocol: z.number(), ...about }),
   z.object({ type: z.literal('plugins'), ...about }), z.object({ type: z.literal('ready'), ...about }),
@@ -58,6 +62,7 @@ const news = z.discriminatedUnion('type', [
   z.object({ type: z.literal('baking'), layer, project, key, done: z.number() }),
   z.object({ type: z.literal('baked'), layer, project, key }),
   z.object({ type: z.literal('window'), layer, at: z.string(), open: z.boolean() }),
+  z.object({ type: z.literal('live'), layer, line: lineName, answer: z.string().optional(), over: z.boolean().optional(), why: z.string().optional() }),
   z.object({ type: z.literal('changed'), layer, project, at: z.string(), moved: z.record(z.string().regex(/^\d+$/), z.number()), holding: z.boolean(),
     state: z.string().regex(/^plugins\/[0-9a-f]{64}\.vstpreset$/).optional() }),
   z.object({ type: z.literal('problem'), layer: layer.optional(), message: z.string(), crashed: z.boolean().optional() }),
@@ -94,7 +99,7 @@ export class Plugins {
   #projects: Projects
   #lines: Lines
   #scan: { done: number; of: number; name: string } | undefined  // how far the search for plugins is
-  #known: { computer: string; shows: boolean; version: string; searching: boolean; plugins: Obj[] } | undefined
+  #known: { computer: string; shows: boolean; live: boolean; version: string; searching: boolean; plugins: Obj[]; update?: z.infer<typeof about.update> } | undefined
   #missed = false  // whether the computer was silent for a while, and jobs did not reach it
   #writing: Promise<unknown> = Promise.resolve()
   #listeners = new Set<(m: Said) => void>()  // Claude, who waits for an answer
@@ -154,7 +159,15 @@ export class Plugins {
     }
     if (!this.#lines.computer()) throw new Mistake(offline)
     if (w.do === 'scan') { if (this.#known) this.#known.searching = true; this.#ask({ do: 'scan' }); return this.#tell(this.#lines.pages(), this.#state()) }
+    if (w.do === 'update') return void this.#ask({ do: 'update' })
     if (w.do === 'describe') return void this.#ask({ do: 'describe', plugin: w.plugin.toUpperCase() })
+    if (w.do === 'live') {
+      const layer = `${p.id}:${w.path}`
+      if (w.over || !w.offer) return void this.#ask({ do: 'live', layer, line: w.line, over: true })
+      if (this.#known?.live === false) throw new Mistake('the plugin program on the computer is too old to play live. Install the newest one')
+      await this.#load(p, w.path, layer)
+      return void this.#ask({ do: 'live', layer, line: w.line, offer: w.offer })
+    }
     if (w.do === 'render') {
       const layer = `${p.id}:${w.path}`
       await this.#load(p, w.path, layer)
@@ -279,7 +292,7 @@ export class Plugins {
     for (const hear of [...this.#listeners]) hear(m)
     switch (m.type) {
       case 'hello': case 'plugins': case 'ready':
-        this.#known = { computer: m.computer, shows: m.shows, version: m.version, searching: m.type !== 'ready', plugins: m.plugins }
+        this.#known = { computer: m.computer, shows: m.shows, live: m.live, version: m.version, searching: m.type !== 'ready', plugins: m.plugins, ...(m.update ? { update: m.update } : {}) }
         if (m.type !== 'plugins') this.#scan = undefined
         this.#tell(this.#lines.pages(), this.#state())
         if (m.type === 'hello' || (m.type === 'ready' && this.#missed)) { this.#missed = false; await this.#all() }
@@ -298,6 +311,10 @@ export class Plugins {
       case 'window':
         if (m.open) this.#open.add(`${inLayer(m.layer).project}:${m.at}`); else this.#open.delete(`${inLayer(m.layer).project}:${m.at}`)
         return this.#tell(this.#lines.pages(inLayer(m.layer).project), { type: 'window', at: m.at, open: m.open })
+      case 'live': {
+        const { layer, ...said } = m, { project, path } = inLayer(layer)
+        return this.#tell(this.#lines.pages(project), { ...said, path })
+      }
       case 'baked': return this.#baked(await this.#projects.get(m.project), inLayer(m.layer).path, m.key)
       case 'changed': {
         const { path } = inLayer(m.layer)
