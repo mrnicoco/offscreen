@@ -9,6 +9,7 @@ import { about, type Library } from './library.ts'
 import type { Plugins } from './plugins.ts'
 import type { Projects } from './projects.ts'
 import type { Edit } from './store.ts'
+import { step } from './window.ts'
 
 const instructions = `Offscreen is an audio studio for the soundtracks and sound effects of films.
 A project is a JSON document. Every part has an address made of ids from the outside in, such as "boom/body/compressor/threshold_db".
@@ -16,7 +17,7 @@ Read the format with read_format before the first edit, and the project with rea
 Every edit is checked by the engine, kept in a history and heard at once by the person who has the project open.
 You cannot hear the result, but render measures it, for the whole mix or for one "track". Its "analysis" gives the pitch, harmonics, brightness and attack of a note, and its "spectrogram" is a picture of the sound over time. Use them to check a timbre or a part, measure_tracks to balance a mix, and ask the person to listen for the rest. Before a large change, make a copy with copy_project.
 The library has instruments made of recordings, for the sampler: list_instruments shows them, and add_instrument puts one on a track. If one is missing, list_instruments with "free" shows a free orchestra, and bring_instrument puts what you need from it into the library. They play without any other computer.
-Plugins run on the studio PC of the person. When it is connected, list_plugins and read_plugin_parameters tell what they can do, and see_plugin_window shows the window of one.`
+Plugins run on the studio PC of the person. When it is connected, list_plugins and read_plugin_parameters tell what they can do, see_plugin_window shows the window of one, and use_plugin_window clicks and types in it, for example to choose a preset.`
 
 const short = (e: Edit) => `${e.n}. ${e.label} (${e.by}, ${e.at.slice(0, 16).replace('T', ' ')} UTC)${e.undoes ? `, undoes ${e.undoes.join(', ')}` : ''}`
 
@@ -309,6 +310,17 @@ With "project" and "address", "in_project" is the value that the project sets. A
   }), 'change', async a => {
     const { wide, high, data } = await pc().picture(await projects.get(a.project), a.address)
     return { content: [{ type: 'text', text: `The window of ${a.address}, ${wide} x ${high}` }, picture(data, 'image/jpeg')] }
+  })
+
+  tool('use_plugin_window', 'Use the window of a plugin', `Clicks, drags, scrolls and types in the window of a plugin in a project, and gives a picture of it afterwards. Use it for what read_plugin_parameters doesn't list, such as choosing a preset. What it changes in the sound is saved in the project, as one edit in the history that can be undone.
+It moves the real mouse of the studio PC, so do no more than the task needs, and stay away from buttons that buy, install, sign in, or save or delete files. "x" and "y" are in the pixels of the last picture, at the size that its text gives. See the window first, and look at each answer before the next steps, because lists and menus move.
+The window stays open between calls, so set "close" with the last steps. A sound can go on loading for a while: wait, and look again, before you render.`, z.object({
+    project: id, address: z.string().describe('Of the plugin, such as "strings/source/synth"'),
+    steps: z.array(step).max(30).default([]).describe('Done one after the other'), close: z.boolean().default(false).describe('Close the window afterwards'),
+  }), 'change', async a => {
+    if (a.steps.reduce((sum, s) => sum + (s.do === 'wait' ? s.seconds : 0), 0) > 20) throw new Mistake('wait for 20 seconds at most in one call')
+    const { wide, high, data } = await pc().picture(await projects.get(a.project), a.address, a.steps, a.close)
+    return { content: [{ type: 'text', text: `The window of ${a.address}, ${wide} x ${high}${a.close ? ', which is closed now' : ''}` }, picture(data, 'image/jpeg')] }
   })
   return server
 }

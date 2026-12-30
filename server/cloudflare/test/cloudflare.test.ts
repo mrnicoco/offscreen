@@ -232,6 +232,22 @@ test('Claude reads the parameters of a plugin and sees its window, without a pag
   assert.deepEqual(asked.filter(m => m.do === 'window').map(m => m.open), [true, false, true])
   assert.match((await say('see_plugin_window', { project: 'window', address: 'keys/source/other' })).text, /no plugin at/)
   assert.deepEqual((await json('/api/projects/window')).edits, [])
+
+  // Claude's hand: the program hears of it in order, the change belongs to Claude, and the window stays until the last steps.
+  const from = asked.length, use = (more: Obj) => say('use_plugin_window', { project: 'window', address: at, ...more })
+  const hands = () => asked.slice(from).flatMap(m => m.do === 'hand' ? (m.events ?? []) as Obj[] : [])
+  assert.match((await use({ steps: [{ do: 'click', x: 10, y: 20, times: 2 }, { do: 'type', text: 'ho' }, { do: 'wait', seconds: 0.1 }] })).text, /64 x 64$/)
+  assert.deepEqual(hands().map(e => e.do === 'key' ? e.key : e.do), ['move', 'down', 'up', 'down', 'up', 'h', 'o', 'up'])
+  assert.deepEqual(hands()[1], { do: 'down', x: 10, y: 20, keys: 0, button: 0 })
+  assert.deepEqual(asked.slice(from).filter(m => m.do === 'window').map(m => m.open), [true])
+  tell({ type: 'changed', layer, project: 'window', at, moved: {}, holding: false, state: `plugins/${'0c'.repeat(32)}.vstpreset` })
+  let edits: Obj[] = []
+  for (let i = 0; i < 100 && !edits.length; ++i) { await new Promise(done => setTimeout(done, 20)); edits = (await json('/api/projects/window')).edits }
+  assert.equal(edits[0].by, 'Claude')
+  assert.match((await use({ close: true })).text, /closed now/)
+  for (let i = 0; i < 100 && asked.at(-1)!.do !== 'window'; ++i) await new Promise(done => setTimeout(done, 20))
+  assert.equal(asked.at(-1)!.open, false)
+  assert.match((await use({ steps: [{ do: 'wait', seconds: 10 }, { do: 'wait', seconds: 10 }, { do: 'wait', seconds: 1 }] })).text, /20 seconds at most/)
   pc.close(); await client.close()
 })
 

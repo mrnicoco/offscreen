@@ -22,7 +22,7 @@ import { isObj, type Json, Mistake, type Obj, type Op, read } from './address.ts
 import { ref } from './messages.ts'
 import type { Project, Projects } from './projects.ts'
 import type { Bake } from './store.ts'
-import { type Parts, WindowPicture } from './window.ts'
+import { handOf, type Parts, type Step, WindowPicture } from './window.ts'
 
 export type Line = { send(data: string | Uint8Array<ArrayBuffer>): void }
 export type Lines = {
@@ -76,6 +76,7 @@ type Said = z.infer<typeof news> | (Parts & { type: 'picture'; layer: string; at
 export const silence = 60_000  // milliseconds without a "ping", after which a computer sleeps or lost its network
 const offline = 'the computer with the plugins is not connected'
 const watching = 15_000  // milliseconds without a word from a page, after which nobody looks at a window there
+const settled = 2000   // and without a change after Claude's hand, by which the program has noticed what it did
 const quiet = 3  // seconds without a change, before a layer that has an older bake gets a new one
 
 // A layer is called "<project>:<path>", and "<project>:<path>#2" if the same place plays in a second way.
@@ -105,6 +106,7 @@ export class Plugins {
   #listeners = new Set<(m: Said) => void>()  // Claude, who waits for an answer
   #hands = new Map<string, number>()         // when a page last looked at a window
   #open = new Set<string>()                  // the windows that are known to be open
+  #claude = new Map<string, number>()        // when Claude last moved the mouse in a window
   #looking: Promise<unknown> = Promise.resolve()
   #layers = new Map<string, Set<string>>()  // those that the computer was told about, for each project
 
@@ -239,13 +241,14 @@ export class Plugins {
   }
 
   // A picture of the window of a plugin in a project. It opens on the screen of the computer if it has to, and closes again
-  // unless somebody had it open. One at a time.
-  picture(p: Project, at: string): Promise<{ wide: number; high: number; data: Uint8Array }> {
-    const turn = this.#looking.then(() => this.#look(p, at))
+  // unless somebody had it open. With `steps`, Claude's hand uses it first, and it stays open for the next ones unless they
+  // are the last. One at a time.
+  picture(p: Project, at: string, steps?: Step[], last?: boolean): Promise<{ wide: number; high: number; data: Uint8Array }> {
+    const turn = this.#looking.then(() => this.#look(p, at, steps, last))
     this.#looking = turn.catch(() => {})
     return turn
   }
-  async #look(p: Project, at: string) {
+  async #look(p: Project, at: string, steps: Step[] = [], last?: boolean) {
     if (!(await this.list()).shows) throw new Mistake('the plugin program on the computer is too old to show its windows. The person can install the newest one from the Studio')
     const layer = `${p.id}:${at.slice(0, Math.max(0, at.lastIndexOf('/')))}`, name = `${p.id}:${at}`, picture = new WindowPicture()
     const watched = () => Date.now() - (this.#hands.get(name) ?? 0) < watching, wasOpen = this.#open.has(name) || watched()
@@ -257,9 +260,22 @@ export class Plugins {
     await this.#answer(35, 'the plugin is still opening on the computer. Large ones take a while the first time, so try again in a minute',
       m => mine(m) && m.type === 'window' && m.open ? true : undefined, () => this.#ask({ do: 'window', layer, index, open: true }))
     const hand = (more: object) => this.#ask({ do: 'hand', layer, at, ...more })
-    let timer: ReturnType<typeof setInterval> | undefined, calm = 0, since = 0
+    const moves = handOf(steps), needed = moves.reduce((sum, m) => sum + m.pause, 0) / 1000
+    let timer: ReturnType<typeof setInterval> | undefined, calm = 0, since = 0, over = false, moved = false, moving = false
+    const move = async () => {
+      moving = moved = true
+      const corner = picture.corner  // a menu that opens on the way may move it
+      for (const { event, pause } of moves) {
+        if (over) return
+        this.#claude.set(name, Date.now())
+        if (event) hand({ events: ['x' in event ? { ...event, x: event.x + corner.x, y: event.y + corner.y } : event] })
+        else hand({})
+        await new Promise(done => setTimeout(done, pause))
+      }
+      moving = false; calm = since = Date.now()
+    }
     try {
-      await this.#answer(20, 'the computer sent no picture of the window. It may be locked', m => {
+      await this.#answer(20 + needed, 'the computer sent no picture of the window. It may be locked', m => {
         if (m.type === 'tick') return true
         if (!mine(m)) return
         if (m.type === 'window' && !m.open) throw new Mistake('somebody closed the window')
@@ -274,14 +290,15 @@ export class Plugins {
         // A plugin draws itself bit by bit when it opens, and some never rest.
         timer = setInterval(() => {
           const now = Date.now()
-          if (picture.complete && (now - calm > (wasOpen ? 300 : 1200) || now - since > 5000)) for (const hear of [...this.#listeners]) hear({ type: 'tick' })
+          if (moving) return
+          if (picture.complete && (now - calm > (moved ? settled : wasOpen ? 300 : 1200) || now - since > 5000)) if (moves.length && !moved) void move(); else for (const hear of [...this.#listeners]) hear({ type: 'tick' })
           else if (!picture.complete && now - asked > 4000) { asked = now; hand({ whole: true }) }
         }, 100)
       })
       return picture.file()
     } finally {
-      clearInterval(timer)
-      if (!watched()) { hand({ over: true }); if (!wasOpen) this.#ask({ do: 'window', layer, index, open: false }) }
+      clearInterval(timer); over = true
+      if (!watched()) { hand({ over: true }); if (last ?? !wasOpen) this.#ask({ do: 'window', layer, index, open: false }) }
     }
   }
 
@@ -363,7 +380,8 @@ export class Plugins {
       const ops: Op[] = [{ op: 'set', at: `${at}/state`, value: state }]
       // A parameter that the project moves by itself stays as it is. The others are in the state.
       for (const [id, value] of Object.entries(moved)) if (typeof set[id] === 'number') ops.push({ op: 'set', at: `${at}/parameters/${id}`, value })
-      await p.edit('You', `Change ${typeof plugin.name === 'string' && plugin.name ? plugin.name : plugin.id}`, ops)
+      const claude = (this.#claude.get(`${p.id}:${at}`) ?? 0) > Math.max(Date.now() - 60_000, this.#hands.get(`${p.id}:${at}`) ?? 0)
+      await p.edit(claude ? 'Claude' : 'You', `Change ${typeof plugin.name === 'string' && plugin.name ? plugin.name : plugin.id}`, ops)
     } catch (e) {
       if (!(e instanceof Mistake)) throw e
       this.#tell(this.#lines.pages(p.id), { type: 'trouble', path, message: `the change in the window was not taken: ${e.message}` })
