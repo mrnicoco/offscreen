@@ -75,7 +75,7 @@ Then ask for what you want to hear, for example "make the boom darker when the d
 | Write and exchange notes | `write_pattern`, `read_pattern`, `import_midi`, `export_midi` |
 | Render and measure | `render`, `measure_tracks` |
 | Play recorded instruments | `list_instruments`, `add_instrument` |
-| Use the plugins of your PC | `list_plugins`, `read_plugin_parameters`, `see_plugin_window` |
+| Use the plugins of your PC | `list_plugins`, `read_plugin_parameters`, `see_plugin_window`, `use_plugin_window` |
 
 The skills in [`agent-kit/`](agent-kit/README.md) teach Claude to compose, design sound effects and mix with these commands. In Claude Code:
 

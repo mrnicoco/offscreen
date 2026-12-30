@@ -158,7 +158,7 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
     const r = await client.callTool({ name, arguments: args as Record<string, unknown> })
     return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text, content: r.content as { resource?: { blob: string } }[] }
   }
-  assert.equal((await client.listTools()).tools.length, 22)
+  assert.equal((await client.listTools()).tools.length, 23)
   assert.match((await call('list_projects', {})).text, /beat: One beat/)
   assert.match((await call('read_project', { project: 'beat' })).text, /bass: synth, 2 placements; level_db -12/)
   assert.match((await call('read_format', {})).text, /Drum pads/)

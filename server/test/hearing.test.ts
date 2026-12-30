@@ -85,6 +85,7 @@ test('the window of a plugin is put together from its parts', () => {
   add(7, false, [window, menu], [part(2, 0, 0, 32, 32, 120)])
   const made = p.file(), seen = jpeg.decode(made.data, { useTArray: true }), at = (x: number, y: number) => seen.data[(y * seen.width + x) * 4]
   assert.deepEqual([made.wide, made.high], [82, 72])
+  assert.deepEqual(p.corner, { x: 0, y: 0 })
   for (const [x, y, grey] of [[10, 10, 40], [10, 44, 200], [70, 60, 120], [10, 65, 255]]) assert.ok(Math.abs(at(x, y) - grey) < 12, `${x}, ${y}: ${at(x, y)}`)
   assert.equal(add(9, false, [window], []), false)  // one is missing
 })

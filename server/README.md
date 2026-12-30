@@ -63,7 +63,7 @@ claude mcp add --transport http offscreen https://<your domain>/mcp
 
 Claude gets a key that lasts one hour and renews itself. To disconnect everything, browsers included, stop the server, delete `.access.json` in the data folder, and start it again.
 
-The commands are `list_projects`, `create_project`, `copy_project`, `read_format`, `read_catalogue`, `read_project`, `edit_project`, `write_pattern`, `read_pattern`, `read_history`, `undo_edit`, `restore_version`, `import_midi`, `export_midi`, `render`, `measure_tracks`, `list_instruments`, `add_instrument`, `list_plugins`, `read_plugin_parameters` and `see_plugin_window`.
+The commands are `list_projects`, `create_project`, `copy_project`, `read_format`, `read_catalogue`, `read_project`, `edit_project`, `write_pattern`, `read_pattern`, `read_history`, `undo_edit`, `restore_version`, `import_midi`, `export_midi`, `render`, `measure_tracks`, `list_instruments`, `add_instrument`, `list_plugins`, `read_plugin_parameters`, `see_plugin_window` and `use_plugin_window`.
 
 The plugin in [agent-kit/](../agent-kit/README.md) teaches Claude to use them well.
 
@@ -81,7 +81,7 @@ Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the pe
 - **`spectrogram`** is a picture in the answer: 20 Hz to 20 kHz on a logarithmic axis, from -100 to 0 dB. Long windows separate low harmonics, and short ones show the attacks of high sounds.
 - **`waiting_plugins`** names the plugin layers that are silent, or play an older sound, until the studio PC sends the new one.
 
-The three plugin tools need the studio PC, with its program connected, but no open page. `see_plugin_window` opens the window on that PC for a moment. The PC lists the parameters of a fresh plugin, so the values inside a saved sound are only seen in the window.
+The plugin tools need the studio PC, with its program connected, but no open page. `see_plugin_window` opens the window on that PC for a moment. `use_plugin_window` clicks and types in it with the real mouse of the PC, for example to choose a preset, and leaves it open until a call asks to close it. The PC lists the parameters of a fresh plugin, so the values inside a saved sound are only seen in the window.
 
 ## In the car
 
