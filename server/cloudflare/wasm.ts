@@ -6,7 +6,7 @@ import type { Bake, MidiPart, RenderOptions, Sound } from '../src/store.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
 import module from '../../engine/wasm/dist/offscreen.wasm'
 import type { Keep } from './keep.ts'
-import type { Renderer } from './renderer.ts'
+import type { Renderer, Work } from './renderer.ts'
 
 export const startEngine = () => Engine.start({
   instantiateWasm(imports: WebAssembly.Imports, done: (i: WebAssembly.Instance) => void) { done(new WebAssembly.Instance(module, imports)); return {} },
@@ -104,13 +104,19 @@ export class Wasm implements Sound {
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
     if (end - begin > longest) throw new Mistake(`Cloudflare can render ${longest / 60} minutes at a time. Give a shorter part with "from" and "to"`)
     if (!sections) await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
-    const renderer = this.#renderers.get(this.#renderers.newUniqueId())
     const needed = (await this.#ask({ do: 'files', project, folder: id, alone: track ?? '' })).reply.files as string[], named = [...usedFiles(project)].filter(f => this.#given.has(`${id}/${f}`) || this.#lengths.has(`${id}/${f}`))
     const files = [...(baked.length ? ['baked/index.json'] : []), ...new Set([...needed, ...baked])]
-    const { size, mistake } = await renderer.start({ ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, named, alone: track ?? '', headphones: headphones === true, ...(listen ? { listen } : {}) })
-    if (mistake) throw new Mistake(mistake)
-    let done
-    while (!done) done = await renderer.next()
+    const work: Work = { ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, named, alone: track ?? '', headphones: headphones === true, ...(listen ? { listen } : {}) }
+    const run = async () => {
+      const renderer = this.#renderers.get(this.#renderers.newUniqueId()), { size, mistake } = await renderer.start(work)
+      if (mistake) throw new Mistake(mistake)
+      let done
+      while (!done) done = await renderer.next()
+      return { size, done }
+    }
+    const stopped = (e: unknown) => { if (e instanceof Mistake) throw e; console.error(e) }
+    const { size, done } = await run().catch(e => { stopped(e); return run() })  // Cloudflare can stop a renderer, for its memory for example. The next one begins with an empty one
+      .catch(e => { stopped(e); throw new Mistake(`Cloudflare stopped the render twice: ${e instanceof Error ? e.message : e}. Try a shorter part with "from" and "to"`) })
     if (!sections) this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
     return { stems: [], ...done }
   }

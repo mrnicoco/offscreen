@@ -10,11 +10,12 @@ import { startEngine } from './wasm.ts'
 import type { Section } from '../src/store.ts'
 import type { Env } from './worker.ts'
 
-const second = 48000, slice = 20 * second       // 5.8 MB, above the smallest part that R2 takes
+const second = 48000, slice = 10 * second, block = 4800
+const whole = 5.5e6                             // bytes of one part, above the smallest that R2 takes. Only one is in memory
 const memory = 60e6                             // of the 128 MB that a Durable Object has, for recordings as 32-bit float
 // `files` are those that are heard, and `named` all that the project names.
 export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: string[]; named: string[]; alone: string; headphones: boolean; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
-type Running = { engine: Engine; upload?: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; sections?: Sections; left: number; rest: Uint8Array }
+type Running = { engine: Engine; upload?: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; sections?: Sections; left: number; part: Uint8Array; filled: number }
 
 export class Renderer extends DurableObject<Env> {
   #now: Running | undefined
@@ -31,35 +32,48 @@ export class Renderer extends DurableObject<Env> {
       if (used > memory) return { size: 0, mistake: `the recordings of this part need more than ${memory / 1e6} MB, which is all the room that Cloudflare has for them. Render one "track" at a time, or play it in the browser` }
       engine.ask({ do: 'give', name: `${id}/${f}` }, bytes)
     }
-    const left = Math.round((to - from) * second), rest = wavHead(left)
+    const left = Math.round((to - from) * second), size = left * 6 + 44, part = new Uint8Array(sections ? 0 : Math.min(size, whole + block * 6))
     let ear: Ear | undefined
     try {
       if (listen) ear = new Ear(listen, from, left, engine.ask({ do: 'notes', project, folder: id, alone }).reply.notes as Note[])
       engine.ask({ do: 'load', project, folder: id, seconds: from, alone, ...(headphones ? { listen: 'headphones' } : {}) })
     } catch (e) { if (e instanceof EngineMistake) return { size: 0, mistake: e.message }; throw e }
-    this.#now = { engine, ...(sections ? { sections: new Sections(sections) } : { upload: await this.env.FILES.createMultipartUpload(`${id}/renders/${name}.wav`) }), parts: [], meter: new Meter(), ...(ear ? { ear } : {}), left, rest }
-    return { size: left * 6 + 44 }
+    if (!sections) part.set(wavHead(left))
+    this.#now = { engine, ...(sections ? { sections: new Sections(sections) } : { upload: await this.env.FILES.createMultipartUpload(`${id}/renders/${name}.wav`) }), parts: [], meter: new Meter(), ...(ear ? { ear } : {}), left, part, filled: 44 }
+    return { size }
   }
 
   // Calculates the next slice, and gives the measurements after the last one.
   async next(): Promise<{ measured: Measure; heard?: Heard; sections?: Measure[] } | undefined> {
     const now = this.#now
     if (!now) throw new Mistake('the render was interrupted. Start it again')
-    const frames = Math.min(slice, now.left), out = new Uint8Array(now.rest.length + frames * 6)
-    out.set(now.rest)
-    for (let done = 0, at = now.rest.length; done < frames;) {
-      const { sound } = now.engine.sound({ do: 'render', frames: Math.min(4800, frames - done) })
-      at = write24(sound, out, at)
-      for (let i = 1; i < sound.length; i += 2) { now.meter.add(sound[i - 1], sound[i]); now.ear?.add(sound[i - 1], sound[i]); now.sections?.add(sound[i - 1], sound[i]) }
-      done += sound.length / 2
+    try {
+      const frames = Math.min(slice, now.left)
+      for (let done = 0; done < frames;) {
+        const { sound } = now.engine.sound({ do: 'render', frames: Math.min(block, frames - done) })
+        for (let i = 1; i < sound.length; i += 2) { now.meter.add(sound[i - 1], sound[i]); now.ear?.add(sound[i - 1], sound[i]); now.sections?.add(sound[i - 1], sound[i]) }
+        if (now.upload) {
+          now.filled = write24(sound, now.part, now.filled)
+          if (now.filled >= whole) await this.#send(now, whole)  // all parts but the last have the same size
+        }
+        done += sound.length / 2
+      }
+      now.left -= frames
+      if (now.left) return
+      if (now.upload && now.filled) await this.#send(now, now.filled)
+      await now.upload?.complete(now.parts)
+      this.#now = undefined
+      return { measured: now.meter.result(), ...(now.ear ? { heard: now.ear.result() } : {}), ...(now.sections ? { sections: now.sections.result() } : {}) }
+    } catch (e) {
+      this.#now = undefined
+      await now.upload?.abort().catch(() => {})
+      throw e
     }
-    now.left -= frames
-    const cut = now.left ? slice * 6 : out.length  // all parts but the last have the same size
-    now.rest = out.slice(cut)
-    if (now.upload) now.parts.push(await now.upload.uploadPart(now.parts.length + 1, out.subarray(0, cut)))
-    if (now.left) return
-    await now.upload?.complete(now.parts)
-    this.#now = undefined
-    return { measured: now.meter.result(), ...(now.ear ? { heard: now.ear.result() } : {}), ...(now.sections ? { sections: now.sections.result() } : {}) }
+  }
+
+  async #send(now: Running, size: number) {
+    now.parts.push(await now.upload!.uploadPart(now.parts.length + 1, now.part.subarray(0, size)))
+    now.part.copyWithin(0, size, now.filled)
+    now.filled -= size
   }
 }

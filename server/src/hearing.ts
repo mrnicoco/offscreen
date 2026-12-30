@@ -63,7 +63,7 @@ class Spectrum {
     const re = this.#re.fill(0), im = this.#im.fill(0), n = this.size, w = this.#window
     for (let i = 0; i < w.length; ++i) { const at = (from + i) & mask; re[i] = left[at] * w[i]; im[i] = right[at] * w[i] }
     this.#fft.run(re, im)
-    for (let k = 0; k < n / 2; ++k) { const m = (n - k) % n; this.power[k] = (re[k] ** 2 + im[k] ** 2 + re[m] ** 2 + im[m] ** 2) * this.#scale }
+    for (let k = 0; k < n / 2; ++k) { const m = (n - k) % n; this.power[k] = (re[k] * re[k] + im[k] * im[k] + re[m] * re[m] + im[m] * im[m]) * this.#scale }
     return this.power
   }
 }

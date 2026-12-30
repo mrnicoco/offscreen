@@ -107,7 +107,7 @@ test('recordings and films are kept, in parts too, and the engine plays them', a
   assert.equal((await answer).type, 'done')
   socket.close()
   const done = await json('/api/projects/tone/render', { method: 'POST', body: '{}' })
-  assert.equal(done.measured.seconds, 25)  // two slices
+  assert.equal(done.measured.seconds, 25)  // three slices and two parts
   assert.ok(Math.abs(done.measured.peak + 10.3) < 0.2, JSON.stringify(done.measured))
   assert.deepEqual(done.measured.silences, [{ from: 3, to: 25 }])
   const wav = Buffer.from(await (await ask(done.file)).arrayBuffer())
@@ -163,7 +163,7 @@ test('Claude hears one track, and sees its spectrum', async () => {
   assert.deepEqual(await create('brass', project), { status: 201, id: 'brass' })
   const { call, client } = await claude(), before = await json('/api/projects/brass')
   const { content: [text, picture] } = await call('render', { project: 'brass', track: 'brass/tuba', to: 22.5, analysis: true, spectrogram: true }), heard = JSON.parse(text.text)
-  assert.deepEqual([heard.track, heard.seconds, heard.waiting_plugins], ['brass/tuba', 22.5, undefined])  // two slices
+  assert.deepEqual([heard.track, heard.seconds, heard.waiting_plugins], ['brass/tuba', 22.5, undefined])  // three slices and two parts
   assert.deepEqual(heard.analysis.analysed, { from: 1, to: 3 })
   assert.deepEqual([heard.analysis.written_note, Math.abs(heard.analysis.cents_from_written) < 5], ['A#1', true])
   assert.ok(heard.silences[0].from === 0 && heard.loudness_lufs > -25, text.text)  // the noise, the level of the group and the master stay out
