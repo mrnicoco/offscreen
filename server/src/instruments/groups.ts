@@ -18,6 +18,8 @@ export type Made = {
 export type Region = { label?: string; folder?: string; group: Obj; zone: Obj & { root: number } }
 
 export const slug = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/#/g, 's').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+// The id of a collection or an instrument in the library.
+export const idFor = (name: string, other: string) => slug(name).slice(0, 64) || other
 export const round = (x: number, digits = 4) => Number(x.toPrecision(digits))
 // A pitch that starts `depth` semitones away, and stays there for the part `sustain`.
 export const slide = (depth: number, attack: number, decay: number, sustain: number): { value: number; modulators: Obj[] } => ({

@@ -24,7 +24,7 @@ export function sfz(folder: Folder, decode?: Decode): Found[] {
 
 // Puts the text together from its parts, and fills in what it defines.
 async function whole(folder: Folder, byName: Map<string, string>, name: string, depth = 0, defined = new Map<string, string>()): Promise<string> {
-  const here = name.includes('/') ? name.slice(0, name.lastIndexOf('/') + 1) : '', lines: string[] = []
+  const here = placeOf(name), lines: string[] = []
   for (let line of comments(await (await folder.read(name)).text()).split('\n')) {
     const define = /^\s*#define\s+(\$\w+)\s+(\S+)/.exec(line), include = /^\s*#include\s+"([^"]+)"/.exec(line)
     if (define) { defined.set(define[1], define[2]); continue }
@@ -58,6 +58,17 @@ export function regionsOf(text: string): { control: Codes; regions: { codes: Cod
   return { control, regions }
 }
 
+type Used = { codes: Codes; path: string }
+const placeOf = (name: string) => (name.includes('/') ? name.slice(0, name.lastIndexOf('/') + 1) : '')
+const pathOf = (name: string, r: Used) => plain(placeOf(name) + r.path + (r.codes.get('sample') ?? ''))
+const plays = ({ codes }: Used) => !!codes.get('sample') && !codes.get('sample')!.startsWith('*') && codes.get('end') !== '-1'
+
+// The recordings that an SFZ file asks for, before any of them is read.
+export async function recordingsOf(folder: Folder, name: string): Promise<string[]> {
+  const { regions } = regionsOf(await whole(folder, new Map(folder.names.map(n => [n.toLowerCase(), n])), name))
+  return [...new Set(regions.filter(plays).map(r => pathOf(name, r)))]
+}
+
 function keyOf(text: string | undefined): number | undefined {
   if (text === undefined) return
   const m = /^([a-g])([#b♯♭]?)(-?\d+)$/i.exec(text)
@@ -66,16 +77,15 @@ function keyOf(text: string | undefined): number | undefined {
 }
 
 async function make(folder: Folder, byName: Map<string, string>, name: string, decode?: Decode): Promise<Made> {
-  const { control, regions } = regionsOf(await whole(folder, byName, name)), here = name.includes('/') ? name.slice(0, name.lastIndexOf('/') + 1) : ''
+  const { control, regions } = regionsOf(await whole(folder, byName, name))
   if (!regions.length) throw new Error(`${name} has no regions`)
   const left = new Set<string>(), missing = new Set<string>(), broken = new Set<string>()
   const files = new Map<string, { file: Blob; facts: Facts }>(), wanted = new Map<string, string>()
-  const pathOf = (r: { codes: Codes; path: string }) => plain(here + r.path + (r.codes.get('sample') ?? ''))
   for (const r of regions) {
     const sample = r.codes.get('sample')
     if (!sample || sample.startsWith('*')) { left.add(sample ? `the built-in sound ${sample}` : 'regions without a recording'); continue }
     if (r.codes.get('end') === '-1') continue
-    const path = pathOf(r), file = byName.get(path.toLowerCase())
+    const path = pathOf(name, r), file = byName.get(path.toLowerCase())
     if (file) wanted.set(path, file); else missing.add(path)
   }
   await each(wanted, async ([path, file]) => {
@@ -102,7 +112,7 @@ async function make(folder: Folder, byName: Map<string, string>, name: string, d
   const used = new Map<string, string>(), sounds: Made['sounds'] = new Map(), out: Region[] = []
   let first: number | undefined
   for (const r of regions) {
-    const { codes } = r, found = codes.has('sample') && codes.get('end') !== '-1' ? files.get(pathOf(r)) : undefined
+    const { codes } = r, found = codes.has('sample') && codes.get('end') !== '-1' ? files.get(pathOf(name, r)) : undefined
     if (!found) continue
     const text = (...names: string[]) => names.map(n => codes.get(n)).find(x => x !== undefined)
     const num = (name: string, other = 0) => { const x = Number(codes.get(name) ?? NaN); return Number.isFinite(x) ? x : other }
@@ -113,7 +123,7 @@ async function make(folder: Folder, byName: Map<string, string>, name: string, d
     const pedal = codes.has('on_locc64') || codes.has('on_hicc64') ? (num('on_locc64') >= 64 ? 'pedal_down' : 'pedal_up') : undefined
     if (!pedal && (high < 0 || low > 127 || high < low)) continue
     const centre = text('pitch_keycenter'), root = (centre === 'sample' ? found.facts.root : keyOf(centre)) ?? key ?? (centre === undefined ? found.facts.root : undefined) ?? 60
-    const zone: Region['zone'] = { file: soundName(pathOf(r), used), root: round(root + shift, 6) }, group: Obj = {}
+    const zone: Region['zone'] = { file: soundName(pathOf(name, r), used), root: round(root + shift, 6) }, group: Obj = {}
     sounds.set(String(zone.file), async () => found.file)
     if (low > 0 || high < 127) zone.keys = [Math.max(0, low), Math.min(127, high)]
 
@@ -193,7 +203,7 @@ async function make(folder: Folder, byName: Map<string, string>, name: string, d
     const keyed = by('key', num('amp_keytrack') * 12, { centre: (keyOf(codes.get('amp_keycenter')) ?? 60) + shift })
     move('level_db', 0, [...lfo('amplfo', 1), ...by('random', num('amp_random') / 2), ...keyed])
 
-    const label = text('sw_label', 'group_label', 'region_label', 'master_label'), folderName = pathOf(r).split('/').at(-2)
+    const label = text('sw_label', 'group_label', 'region_label', 'master_label'), folderName = pathOf(name, r).split('/').at(-2)
     out.push({ ...(label && !/^gr(ou)?p?[ _-]?\d+$/i.test(label) ? { label } : {}), ...(folderName ? { folder: folderName } : {}), group, zone })
   }
   if (!out.length) throw new Error(`${name}: no key plays any of its regions`)

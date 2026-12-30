@@ -35,7 +35,7 @@ Place a pattern with `edit_project`, in `<track>/source/placements`: `{ "id": "a
 
 ## 3. Choose instruments
 
-For an acoustic instrument, look into the library first: `list_instruments` shows recorded ones with their range and the keys that switch their ways to play, and `add_instrument` puts one on a track. Notes outside the range are silent. Write a switch as a short note just before the first note that needs it, on its own voice: `"D2:.25 r:3.75 |"`. Measure each one, because their levels differ. If the library is empty, tell the person about the free orchestra in the Studio ("Track", "Instrument…"), and go on with the synths.
+For an acoustic instrument, look into the library first: `list_instruments` shows recorded ones with their range and the keys that switch their ways to play, and `add_instrument` puts one on a track. Notes outside the range are silent. Write a switch as a short note just before the first note that needs it, on its own voice: `"D2:.25 r:3.75 |"`. Measure each one, because their levels differ. If an instrument is missing, `list_instruments` with `free` shows a free orchestra, and `bring_instrument` puts one into the library. Call it again until it says that the instrument is there. Bring only what the piece needs, one way to play at a time, because a render on Cloudflare takes at most 60 MB of recordings.
 
 [references/instruments.json](references/instruments.json) has one ready track on each line: horns, trumpets, low-brass, strings, short-strings, violins, basses, choir, flute, harp, warm-pad, glass, pulse-bass, lead and percussion. Each has its range and use. Read only the lines you need:
 
@@ -54,7 +54,7 @@ grep -E '^"(horns|strings)"' references/instruments.json
 | Movement: ostinato, arpeggio | -8 dB |
 | Chords | -11 dB |
 
-- They are synths. Say so if the person expects a recorded orchestra, and offer the library or their VST plugins.
+- They are synths. Say so if the person expects a recorded orchestra, and offer the library, the free orchestra or their VST plugins.
 - Put one shared reverb on a bus and send to it: `{ "id": "hall", "kind": "bus", "inserts": [{ "type": "reverb", "decay_s": 3, "low_cut_hz": 160 }] }`. Near instruments send about -14 dB, far ones about -5 dB, and basses little or nothing.
 
 ## 4. Arrange

@@ -7,7 +7,7 @@ import { useStore } from '../core/store.ts'
 import { studio } from '../core/studio.ts'
 import { pitchName } from '../notes/notes.ts'
 import { nameAt } from '../sound/Choices.tsx'
-import { free } from './free.ts'
+import { free } from '../../../server/src/instruments/free.ts'
 import { forget, hear, keep, library, look, lookAt, type Pack, picked, play, refresh } from './library.ts'
 import './sampler.css'
 

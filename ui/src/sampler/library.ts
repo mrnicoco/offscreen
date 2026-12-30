@@ -1,6 +1,7 @@
 // The instruments that all projects share: what the library has, and how new ones come in from files or from the web.
 import type { Pack } from '../../../server/src/library.ts'
-import { type Folder, type Found, type Made, each, facts, slug } from '../../../server/src/instruments/groups.ts'
+import { addressIn, type Free } from '../../../server/src/instruments/free.ts'
+import { type Folder, type Found, type Made, each, facts, idFor } from '../../../server/src/instruments/groups.ts'
 import { sf2 } from '../../../server/src/instruments/sf2.ts'
 import { sfz, sfzNames } from '../../../server/src/instruments/sfz.ts'
 import { wavs } from '../../../server/src/instruments/wavs.ts'
@@ -12,7 +13,6 @@ import { openWindow } from '../find/find.ts'
 import { nameAt, project } from '../sound/Choices.tsx'
 import { notesOf } from '../sound/edits.ts'
 import { resolve } from '../sound/address.ts'
-import type { free } from './free.ts'
 import { addTrack, homeOf } from '../timeline/newTracks.ts'
 import { wav } from '../timeline/recordings.ts'
 export type { Pack }
@@ -96,13 +96,14 @@ export async function look(files: Picked[]): Promise<Collection> {
   return { name: 'My sounds', found: [{ name, make: () => wavs(folderOf(recordings), name, decode) }] }
 }
 
-export async function lookAt({ name, licence, url, repository, version, read: named }: (typeof free)[number]): Promise<Collection> {
+export async function lookAt(from: Free): Promise<Collection> {
+  const { name, licence, url, repository, version, read: named } = from
   const r = await fetch(`https://api.github.com/repos/${repository}/git/trees/${version}?recursive=1`)
   if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? 'GitHub allows no more requests for now. Try again in an hour' : `GitHub answered ${r.status}`)
   const files = ((await r.json()) as { tree: { path: string; type: string; size?: number }[] }).tree.filter(t => t.type === 'blob'), names = files.map(t => t.path), bytes = files.reduce((sum, f) => sum + (sounds.test(f.path) ? f.size ?? 0 : 0), 0)
   const read = async (path: string) => {
     for (let tries = 0; ; ++tries) try {
-      const r = await fetch(`https://raw.githubusercontent.com/${repository}/${version}/${path.split('/').map(encodeURIComponent).join('/')}`)
+      const r = await fetch(addressIn(from, path))
       if (r.ok) return await r.blob()
       throw new Error(`${path} can't be fetched, GitHub answered ${r.status}`)
     } catch (e) { if (tries === 3) throw e; await new Promise(done => setTimeout(done, 1000 * 2 ** tries)) }
@@ -123,7 +124,7 @@ async function send(path: string, sound: Blob) {
 // Brings one instrument in: first its recordings, and then the sampler that plays them.
 export async function keep(from: Collection, found: Found): Promise<{ pack: string; id: string } | undefined> {
   if (library.state.busy) return
-  const pack = slug(from.name).slice(0, 64) || 'instruments', id = slug(found.name).slice(0, 64) || 'instrument'
+  const pack = idFor(from.name, 'instruments'), id = idFor(found.name, 'instrument')
   read = 0
   library.set({ busy: { name: found.name, says: 'Reading…' } })
   try {

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { isObj, type Obj } from '../src/address.ts'
+import { Bringer, offers } from '../src/instruments/bring.ts'
+import { addressIn, free } from '../src/instruments/free.ts'
 import { facts, type Folder } from '../src/instruments/groups.ts'
 import { sf2 } from '../src/instruments/sf2.ts'
 import { sfz } from '../src/instruments/sfz.ts'
 import { spread, told, wavs } from '../src/instruments/wavs.ts'
+import type { Library } from '../src/library.ts'
+import type { Bytes, Store } from '../src/store.ts'
 
 // A WAV file with a note, which may tell its key and its loop.
 export function wav(frames = 1000, about?: { key: number; loop: [number, number] }, pitch = 440): Blob {
@@ -102,4 +106,50 @@ test('recordings are spread by their names', async () => {
   assert.deepEqual(spread(list('rain.wav')), [{ id: 'c4', file: 'rain.wav', root: 60 }])
   const { source } = await wavs(folder({ 'Bell.wav': wav(1000, { key: 72, loop: [0, 1000] }) }), 'Bell')
   assert.deepEqual(groups(source)[0], { id: 'bell', name: 'Bell', zones: [{ id: 'c5', file: 'bell.wav', root: 72, loop: { from: 0, to: 1000 } }] })
+})
+
+test('the free collections have an id of its own for each instrument, and are ready to be asked for', () => {
+  const ids = offers.map(o => `${o.pack}/${o.id}`)
+  assert.equal(new Set(ids).size, ids.length)
+  assert.ok(ids.includes('vsco-2-community-edition/tuba-sustained'))
+  assert.equal(addressIn(free[0], 'Strings/Cello #1/a b.wav').split('/').slice(6).join('/'), 'Strings/Cello%20%231/a%20b.wav')
+})
+
+test('a free instrument arrives over several calls, and is only read in parts at the end', async () => {
+  const files: Record<string, string | Blob> = { 'TubaSus.sfz': Array.from({ length: 5 }, (_, i) => `<region> sample=Tuba\\t${i}.wav key=${40 + i}`).join('\n') }
+  for (let i = 0; i < 5; ++i) files[`Tuba/t${i}.wav`] = wav(9000, { key: 40 + i, loop: [100, 8000] })
+  const asked: string[] = [], stored = new Map<string, Uint8Array>(), added: Obj[] = []
+  let broken = '', read = 0
+  const web = (async (url: string) => {
+    const path = decodeURIComponent(url.split('/').slice(6).join('/')), f = files[path]
+    asked.push(path)
+    return path === broken || f === undefined ? new Response('no', { status: 503 }) : new Response(f)
+  }) as typeof fetch
+  const store = {
+    files: async () => [...stored].map(([name, b]) => ({ name: name.split('/')[1], size: b.length })),
+    write: async (_: string, name: string, body: Bytes) => { const b = new Uint8Array(await new Response(body).arrayBuffer()); stored.set(name, b); return { size: b.length, whole: true } },
+    read: async (_: string, name: string, range: (n: number) => { from: number; to: number }) => { const b = stored.get(name)!, { from, to } = range(b.length); read += to + 1 - from; return { size: b.length, from, to, body: new Blob([b.slice(from, to + 1)]).stream() } },
+  } as unknown as Store
+  const library = { add: async (pack: Obj, i: Obj) => { added.push({ pack, ...i }) } } as unknown as Library
+  const bringer = new Bringer(library, store, { web, requests: 4 }), id = ['vsco-2-community-edition', 'tuba-sustained'] as const
+
+  const first = bringer.bring(...id)
+  await assert.rejects(bringer.bring(...id), /still on its way/)
+  assert.deepEqual(await first, { name: 'Tuba, sustained', have: 3, of: 5, remarks: [], done: false })
+  assert.equal(asked.length, 4)
+  const last = await bringer.bring(...id)
+  assert.deepEqual([last.have, last.done, asked.length, new Set(asked).size], [5, true, 7, 6])  // only its SFZ file came twice
+  const [{ pack, source }] = added as [{ pack: Obj; source: Obj }]
+  assert.equal(pack.name, free[0].name)
+  assert.deepEqual(groups(source)[0].zones.map(z => [z.file, z.root, z.loop])[4], ['library/vsco-2-community-edition/tuba-t4.wav', 44, { from: 100, to: 8000 }])
+  assert.ok(read < 5 * 9000, `${read} bytes were read again`)
+
+  // What has come stays when a recording fails. If nothing comes, the call says why.
+  stored.clear(); broken = 'Tuba/t2.wav'
+  const cut = await new Bringer(library, store, { web }).bring(...id)
+  assert.equal(cut.done, false)
+  assert.match(cut.remarks[0], /t2.wav can't be fetched: GitHub answered 503/)
+  for (let i = 0; i < 2; ++i) await new Bringer(library, store, { web }).bring(...id).catch(() => {})
+  await assert.rejects(new Bringer(library, store, { web }).bring(...id), /GitHub answered 503/)
+  await assert.rejects(bringer.bring('vsco-2-community-edition', 'kazoo'), /no free collection/)
 })

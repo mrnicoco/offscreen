@@ -2,6 +2,7 @@
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { Access, body, send } from './access.ts'
 import { Mistake, type Obj } from './address.ts'
+import { Bringer } from './instruments/bring.ts'
 import { Library, soundPath } from './library.ts'
 import type { Plugins } from './plugins.ts'
 import { fileName, type Project, Projects, shared } from './projects.ts'
@@ -33,9 +34,9 @@ const readable = new Set(['recordings', 'film', 'renders', 'baked', 'plugins'])
 
 export async function createApp({ url, password, store, sound, plugins, claude, readme, page }: Setup) {
   if (password !== undefined && password.length < 12) throw new Error('OFFSCREEN_PASSWORD needs 12 characters or more')
-  const own = new URL(url), projects = new Projects(store, sound), library = new Library(projects), access = new Access(url, store, password), format = formatIn(readme)
+  const own = new URL(url), projects = new Projects(store, sound), library = new Library(projects), bringer = new Bringer(library, store), access = new Access(url, store, password), format = formatIn(readme)
   await access.load()
-  const mcp = createMcpHandler(({ authInfo }) => studio(projects, library, plugins, access.clientName(authInfo?.clientId ?? ''), url, format), { maxRequestBodySize: 30e6 })
+  const mcp = createMcpHandler(({ authInfo }) => studio(projects, library, bringer, plugins, access.clientName(authInfo?.clientId ?? ''), url, format), { maxRequestBodySize: 30e6 })
 
   // Refuses other sites that point their name at this server, and pages of other sites that call it.
   const known = (req: Request) => req.headers.get('host') === own.host || (password === undefined && isLocal(new URL(`http://${req.headers.get('host')}`).hostname))
