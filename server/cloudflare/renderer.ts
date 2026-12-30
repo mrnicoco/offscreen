@@ -1,7 +1,8 @@
 // Calculates one render, a slice at a time. It is a Durable Object of its own, so that a render never holds up the studio,
-// and each slice is a new request, because a request may only calculate for 30 seconds.
+// and each slice begins with a message, because Cloudflare allows 30 seconds of calculation after each. The messages come
+// over one connection: between separate requests Cloudflare can put an empty renderer in the place of this one.
 import { DurableObject } from 'cloudflare:workers'
-import { Mistake, type Obj } from '../src/address.ts'
+import type { Obj } from '../src/address.ts'
 import { inLibrary, wavHead, wavLength, write24 } from '../src/files.ts'
 import { Ear, type Heard, type Listening, type Note } from '../src/hearing.ts'
 import { type Measure, Meter, Sections } from '../src/loudness.ts'
@@ -18,10 +19,31 @@ const memory = 60e6                             // of the 128 MB that a Durable 
 export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: string[]; streams: Stream[]; named: string[]; alone: string; headphones: boolean; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
 type Running = { engine: Engine; streams: Streams; at: number; early: number; upload?: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; sections?: Sections; left: number; part: Uint8Array; filled: number }
 
+export type Done = { measured: Measure; heard?: Heard; sections?: Measure[] }
+export type Answer = { size?: number; mistake?: string; error?: string; done?: Done; picture?: string }  // the picture of `heard`, in base64
+
 export class Renderer extends DurableObject<Env> {
   #now: Running | undefined
 
-  async start({ id, project, name, from, to, files, streams: played, named, alone, headphones, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
+  // The first message is the Work, and "next" asks for each slice.
+  override async fetch(): Promise<Response> {
+    const { 0: theirs, 1: ours } = new WebSocketPair()
+    ours.accept()
+    ours.addEventListener('message', async ({ data }) => {
+      let answer: Answer
+      try {
+        if (data === 'next') {
+          const done = await this.#next(), { spectrogram, ...heard } = done?.heard ?? {}
+          answer = done ? { done: { ...done, ...(done.heard ? { heard } : {}) }, ...(spectrogram ? { picture: Buffer.from(spectrogram).toString('base64') } : {}) } : {}
+        } else answer = await this.#start(JSON.parse(data as string) as Work)
+      } catch (e) { console.error(e); answer = { error: e instanceof Error ? e.message : String(e) } }
+      try { ours.send(JSON.stringify(answer)) } catch { /* the studio is gone */ }
+    })
+    ours.addEventListener('close', () => { const now = this.#now; this.#now = undefined; void now?.upload?.abort().catch(() => {}) })
+    return new Response(null, { status: 101, webSocket: theirs })
+  }
+
+  async #start({ id, project, name, from, to, files, streams: played, named, alone, headphones, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
     const engine = await startEngine()
     const streams = new Streams(this.env.FILES, engine, id), rest: string[] = []
     for (const s of played) if (!await streams.add(project, s) && !rest.includes(s.file)) rest.push(s.file)
@@ -49,9 +71,9 @@ export class Renderer extends DurableObject<Env> {
   }
 
   // Calculates the next slice, and gives the measurements after the last one.
-  async next(): Promise<{ measured: Measure; heard?: Heard; sections?: Measure[] } | undefined> {
+  async #next(): Promise<Done | undefined> {
     const now = this.#now
-    if (!now) throw new Mistake('the render was interrupted. Start it again')
+    if (!now) throw new Error('nothing was started')
     try {
       if (now.early) {  // nobody hears this part
         while (now.early) {

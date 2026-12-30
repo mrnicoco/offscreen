@@ -6,7 +6,7 @@ import type { Bake, MidiPart, RenderOptions, Sound } from '../src/store.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
 import module from '../../engine/wasm/dist/offscreen.wasm'
 import type { Keep } from './keep.ts'
-import type { Renderer, Work } from './renderer.ts'
+import type { Answer, Renderer, Work } from './renderer.ts'
 
 export const startEngine = () => Engine.start({
   instantiateWasm(imports: WebAssembly.Imports, done: (i: WebAssembly.Instance) => void) { done(new WebAssembly.Instance(module, imports)); return {} },
@@ -108,11 +108,27 @@ export class Wasm implements Sound {
     const files = [...new Set(needed)].filter(f => !streams.some(s => s.file === f))
     const work: Work = { ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, streams, named, alone: track ?? '', headphones: headphones === true, ...(listen ? { listen } : {}) }
     const run = async () => {
-      const renderer = this.#renderers.get(this.#renderers.newUniqueId()), { size, mistake } = await renderer.start(work)
-      if (mistake) throw new Mistake(mistake)
-      let done
-      while (!done) done = await renderer.next()
-      return { size, done }
+      const socket = (await this.#renderers.get(this.#renderers.newUniqueId()).fetch('https://renderer/', { headers: { upgrade: 'websocket' } })).webSocket!
+      let slices = 0, answered: (a: Answer) => void, lost = (_: Error) => {}
+      socket.accept()
+      socket.addEventListener('message', e => answered(JSON.parse(e.data as string)))
+      socket.addEventListener('close', e => lost(new Error(`the connection closed in slice ${slices} (${e.code} ${e.reason})`)))
+      socket.addEventListener('error', e => lost(new Error(`the connection broke in slice ${slices} (${(e as ErrorEvent).message})`)))
+      const ask = async (what: string) => {
+        const late = setTimeout(() => lost(new Error(`no answer in slice ${slices}`)), 120_000)  // the other renders wait for this one
+        const answer = await new Promise<Answer>((yes, no) => { answered = yes; lost = no; socket.send(what) }).finally(() => clearTimeout(late))
+        if (answer.mistake) throw new Mistake(answer.mistake)
+        if (answer.error) throw new Error(`${answer.error}, in slice ${slices}`)
+        return answer
+      }
+      try {
+        const { size } = await ask(JSON.stringify(work))
+        for (;;) {
+          ++slices
+          const { done, picture } = await ask('next')
+          if (done) return { size: size!, done: picture ? { ...done, heard: { ...done.heard, spectrogram: new Uint8Array(Buffer.from(picture, 'base64')) } } : done }
+        }
+      } finally { try { socket.close(1000) } catch { /* it is closed already */ } }
     }
     const stopped = (e: unknown) => { if (e instanceof Mistake) throw e; console.error(e) }
     const { size, done } = await run().catch(e => { stopped(e); return run() })  // Cloudflare can stop a renderer, for its memory for example. The next one begins with an empty one
