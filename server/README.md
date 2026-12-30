@@ -32,6 +32,7 @@ What is different there:
 - The live connection carries edits, not sound. Its first message says `"sound": "browser"`.
 - R2 is free up to 10 GB. The server refuses files beyond 9.5 GB, and keeps at most 1 GB of renders: the oldest go first. When the storage is full, the oldest bakes that no project plays make room too. `OFFSCREEN_STORAGE` in `wrangler.jsonc` can set another limit, in bytes.
 - Renders wait for each other, because each needs much of the memory.
+- Cloudflare sometimes closes a render in the middle. It then starts again by itself, up to five times for a short one.
 - A render has 15 minutes at most, one track at a time instead of separate files for all, and 60 MB for the recordings it uses. Those of plugins are read a few seconds at a time, so they hardly count. The page has none of these limits, so an export that needs more is calculated there.
 
 ## On a server

@@ -14,6 +14,7 @@ export const startEngine = (memory?: WebAssembly.Memory) => Engine.start({
 })
 
 const longest = 15 * 60  // seconds of one render
+const patience = 90_000   // milliseconds after which a render that was stopped does not begin a third time or more
 
 export class Wasm implements Sound {
   #keep: Keep
@@ -132,9 +133,18 @@ export class Wasm implements Sound {
         }
       } finally { try { socket.close(1000) } catch { /* it is closed already */ } }
     }
-    const stopped = (e: unknown) => { if (e instanceof Mistake) throw e; console.error(e) }
-    const { size, done } = await run().catch(e => { stopped(e); return run() })  // Cloudflare can stop a renderer, for its memory for example. The next one begins with an empty one
-      .catch(e => { stopped(e); throw new Mistake(`Cloudflare stopped the render twice: ${e instanceof Error ? e.message : e}. Try a shorter part with "from" and "to"`) })
+    // Cloudflare can close a renderer at any time and says to try again, with longer and longer pauses.
+    const again = async (): Promise<Awaited<ReturnType<typeof run>>> => {
+      const began = Date.now()
+      for (let tries = 1; ; ++tries) try { return await run() } catch (e) {
+        if (e instanceof Mistake) throw e
+        const why = e instanceof Error ? e.message : String(e)
+        console.error(`render ${name}, try ${tries}: ${why}`)
+        if (tries >= 5 || (tries > 1 && Date.now() - began > patience)) throw new Mistake(`Cloudflare stopped the render ${tries} times: ${why}. Try again in a minute, or a shorter part with "from" and "to"`)
+        await new Promise(done => setTimeout(done, 1000 * 2 ** (tries - 1)))
+      }
+    }
+    const { size, done } = await again()
     if (!sections) this.#keep.note(id, `renders/${name}.wav`, { size, have: size, upload: null, parts: '[]' })
     return { stems: [], ...done }
   }
