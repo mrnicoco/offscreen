@@ -8,7 +8,8 @@ import module from '../../engine/wasm/dist/offscreen.wasm'
 import type { Keep } from './keep.ts'
 import type { Answer, Renderer, Work } from './renderer.ts'
 
-export const startEngine = () => Engine.start({
+export const startEngine = (memory?: WebAssembly.Memory) => Engine.start({
+  ...(memory ? { wasmMemory: memory } : {}),
   instantiateWasm(imports: WebAssembly.Imports, done: (i: WebAssembly.Instance) => void) { done(new WebAssembly.Instance(module, imports)); return {} },
 })
 
@@ -109,10 +110,10 @@ export class Wasm implements Sound {
     const work: Work = { ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, streams, named, alone: track ?? '', headphones: headphones === true, ...(listen ? { listen } : {}) }
     const run = async () => {
       const socket = (await this.#renderers.get(this.#renderers.newUniqueId()).fetch('https://renderer/', { headers: { upgrade: 'websocket' } })).webSocket!
-      let slices = 0, answered: (a: Answer) => void, lost = (_: Error) => {}
+      let slices = 0, before = 0, answered: (a: Answer) => void, lost = (_: Error) => {}
       socket.accept()
       socket.addEventListener('message', e => answered(JSON.parse(e.data as string)))
-      socket.addEventListener('close', e => lost(new Error(`the connection closed in slice ${slices} (${e.code} ${e.reason})`)))
+      socket.addEventListener('close', e => lost(new Error(`the connection closed in slice ${slices} (${e.code} ${e.reason}), on a machine that had begun ${before} other renders`)))
       socket.addEventListener('error', e => lost(new Error(`the connection broke in slice ${slices} (${(e as ErrorEvent).message})`)))
       const ask = async (what: string) => {
         const late = setTimeout(() => lost(new Error(`no answer in slice ${slices}`)), 120_000)  // the other renders wait for this one
@@ -122,7 +123,8 @@ export class Wasm implements Sound {
         return answer
       }
       try {
-        const { size } = await ask(JSON.stringify(work))
+        const { size, renders } = await ask(JSON.stringify(work))
+        before = renders ?? 0
         for (;;) {
           ++slices
           const { done, picture } = await ask('next')

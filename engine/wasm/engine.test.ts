@@ -69,3 +69,12 @@ test('a long render hears the same without copies', async () => {
   for (let i = 0; i < 20; ++i) assert.deepEqual(two.passing({ do: 'render', frames: 4800 }), one.sound({ do: 'render', frames: 4800 }).sound)
   assert.throws(() => two.passing({ do: 'nothing like this' }), EngineMistake)
 })
+
+test('an engine in the emptied memory of another one is a new one', async () => {
+  const memory = new WebAssembly.Memory({ initial: 256, maximum: 32768 })
+  for (const name of ['orbit-ring', 'patterns', 'orbit-ring']) {
+    new Uint8Array(memory.buffer).fill(0)
+    const [again, fresh] = [await Engine.start({ wasmMemory: memory }), await Engine.start()].map(e => { e.ask({ do: 'load', project: example(name) }); return e.sound({ do: 'render', frames: 96000 }).sound })
+    assert.deepEqual(again, fresh, name)
+  }
+})
