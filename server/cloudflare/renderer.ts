@@ -6,6 +6,7 @@ import { inLibrary, wavHead, wavLength, write24 } from '../src/files.ts'
 import { Ear, type Heard, type Listening, type Note } from '../src/hearing.ts'
 import { type Measure, Meter, Sections } from '../src/loudness.ts'
 import { Engine, EngineMistake } from '../../engine/wasm/engine.ts'
+import { lead, type Stream, Streams } from './stream.ts'
 import { startEngine } from './wasm.ts'
 import type { Section } from '../src/store.ts'
 import type { Env } from './worker.ts'
@@ -13,18 +14,20 @@ import type { Env } from './worker.ts'
 const second = 48000, slice = 10 * second, block = 4800
 const whole = 5.5e6                             // bytes of one part, above the smallest that R2 takes. Only one is in memory
 const memory = 60e6                             // of the 128 MB that a Durable Object has, for recordings as 32-bit float
-// `files` are those that are heard, and `named` all that the project names.
-export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: string[]; named: string[]; alone: string; headphones: boolean; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
-type Running = { engine: Engine; upload?: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; sections?: Sections; left: number; part: Uint8Array; filled: number }
+// `files` are those that are heard, `streams` the recordings of its plugins, and `named` all that the project names.
+export type Work = { id: string; project: Obj; name: string; from: number; to: number; files: string[]; streams: Stream[]; named: string[]; alone: string; headphones: boolean; listen?: Listening; sections?: Section[] }  // `sections` count from the start of the render, and then no file is kept
+type Running = { engine: Engine; streams: Streams; at: number; early: number; upload?: R2MultipartUpload; parts: R2UploadedPart[]; meter: Meter; ear?: Ear; sections?: Sections; left: number; part: Uint8Array; filled: number }
 
 export class Renderer extends DurableObject<Env> {
   #now: Running | undefined
 
-  async start({ id, project, name, from, to, files, named, alone, headphones, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
+  async start({ id, project, name, from, to, files, streams: played, named, alone, headphones, listen, sections }: Work): Promise<{ size: number; mistake?: string }> {
     const engine = await startEngine()
-    let used = 0
+    const streams = new Streams(this.env.FILES, engine, id), rest: string[] = []
+    for (const s of played) if (!await streams.add(project, s) && !rest.includes(s.file)) rest.push(s.file)
+    let used = streams.memory
     engine.ask({ do: 'give', names: named.map(f => `${id}/${f}`) })
-    for (const f of files) {
+    for (const f of [...files, ...(rest.length ? ['baked/index.json', ...rest] : [])]) {
       const found = await this.env.FILES.get(inLibrary(f) ? f : `${id}/${f}`)
       if (!found) continue
       const bytes = new Uint8Array(await found.arrayBuffer())
@@ -33,13 +36,15 @@ export class Renderer extends DurableObject<Env> {
       engine.ask({ do: 'give', name: `${id}/${f}` }, bytes)
     }
     const left = Math.round((to - from) * second), size = left * 6 + 44, part = new Uint8Array(sections ? 0 : Math.min(size, whole + block * 6))
+    const early = streams.memory ? Math.min(from, lead) : 0, at = Math.round((from - early) * second)
     let ear: Ear | undefined
     try {
       if (listen) ear = new Ear(listen, from, left, engine.ask({ do: 'notes', project, folder: id, alone }).reply.notes as Note[])
-      engine.ask({ do: 'load', project, folder: id, seconds: from, alone, ...(headphones ? { listen: 'headphones' } : {}) })
+      await streams.ready(at)
+      engine.ask({ do: 'load', project, folder: id, seconds: at / second, alone, ...(headphones ? { listen: 'headphones' } : {}) })
     } catch (e) { if (e instanceof EngineMistake) return { size: 0, mistake: e.message }; throw e }
     if (!sections) part.set(wavHead(left))
-    this.#now = { engine, ...(sections ? { sections: new Sections(sections) } : { upload: await this.env.FILES.createMultipartUpload(`${id}/renders/${name}.wav`) }), parts: [], meter: new Meter(), ...(ear ? { ear } : {}), left, part, filled: 44 }
+    this.#now = { engine, streams, at, early: Math.round(early * second), ...(sections ? { sections: new Sections(sections) } : { upload: await this.env.FILES.createMultipartUpload(`${id}/renders/${name}.wav`) }), parts: [], meter: new Meter(), ...(ear ? { ear } : {}), left, part, filled: 44 }
     return { size }
   }
 
@@ -48,15 +53,22 @@ export class Renderer extends DurableObject<Env> {
     const now = this.#now
     if (!now) throw new Mistake('the render was interrupted. Start it again')
     try {
+      if (now.early) {  // nobody hears this part
+        while (now.early) {
+          const frames = Math.min(block, now.early, await now.streams.ready(now.at) - now.at)
+          now.engine.passing({ do: 'render', frames }); now.early -= frames; now.at += frames
+        }
+        return
+      }
       const frames = Math.min(slice, now.left)
       for (let done = 0; done < frames;) {
-        const sound = now.engine.passing({ do: 'render', frames: Math.min(block, frames - done) })
+        const sound = now.engine.passing({ do: 'render', frames: Math.min(block, frames - done, await now.streams.ready(now.at) - now.at) })
         for (let i = 1; i < sound.length; i += 2) { now.meter.add(sound[i - 1], sound[i]); now.ear?.add(sound[i - 1], sound[i]); now.sections?.add(sound[i - 1], sound[i]) }
         if (now.upload) {
           now.filled = write24(sound, now.part, now.filled)
           if (now.filled >= whole) await this.#send(now, whole)  // all parts but the last have the same size
         }
-        done += sound.length / 2
+        done += sound.length / 2; now.at += sound.length / 2
       }
       now.left -= frames
       if (now.left) return

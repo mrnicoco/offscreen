@@ -71,14 +71,14 @@ export class Wasm implements Sound {
   async #look(id: string, project: Obj) {
     await this.#prepare(id, project)
     const ask = async () => ((await this.#ask({ do: 'check', project, folder: id })).reply.bakes ?? []) as Bake[]
-    if (!(await ask()).length) { this.#keep.playing(id, []); return { bakes: [], baked: [] } }
+    if (!(await ask()).length) { this.#keep.playing(id, []); return { bakes: [], streams: [] } }
     const file = await this.#bytes(id, 'baked/index.json', 1 << 20), index = JSON.parse(file ? new TextDecoder().decode(file.head) : '{}') as Record<string, string>
     if (file) await this.#ask({ do: 'give', name: `${id}/baked/index.json` }, file.head)
     await this.#give(id, [...(await ask()).map(b => b.key), ...Object.values(index)].map(key => `baked/${key}.wav`))
     const bakes = await ask()
-    const baked = bakes.flatMap(b => b.state === 'ready' ? [`baked/${b.key}.wav`] : b.state === 'old' ? [`baked/${index[b.path]}.wav`] : [])
-    this.#keep.playing(id, baked)
-    return { bakes, baked }
+    const streams = bakes.flatMap(b => b.state === 'missing' ? [] : [{ path: b.path, file: `baked/${b.state === 'ready' ? b.key : index[b.path]}.wav` }])
+    this.#keep.playing(id, streams.map(s => s.file))
+    return { bakes, streams }
   }
   async catalogue() { return (await this.#ask({ do: 'catalogue' })).reply as Obj }
 
@@ -99,14 +99,14 @@ export class Wasm implements Sound {
   }
   async #render(id: string, project: Obj, name: string, { from = 0, to, stems, track, headphones, listen, sections }: RenderOptions) {
     if (stems) throw new Mistake('separate files for each track are not available on Cloudflare. Render one "track" at a time')
-    const { baked } = await this.#look(id, project)
+    const { streams } = await this.#look(id, project)
     const begin = Math.round(from * 3000) / 3000, end = to ?? Number(project.length_seconds)  // the engine works in steps of 16 samples
     if (!(begin >= 0 && end > begin)) throw new Mistake('there is nothing to render between these times')
     if (end - begin > longest) throw new Mistake(`Cloudflare can render ${longest / 60} minutes at a time. Give a shorter part with "from" and "to"`)
     if (!sections) await this.#keep.room(Math.ceil((end - begin) * 288000) + 44, true)
     const needed = (await this.#ask({ do: 'files', project, folder: id, alone: track ?? '' })).reply.files as string[], named = [...usedFiles(project)].filter(f => this.#given.has(`${id}/${f}`) || this.#lengths.has(`${id}/${f}`))
-    const files = [...(baked.length ? ['baked/index.json'] : []), ...new Set([...needed, ...baked])]
-    const work: Work = { ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, named, alone: track ?? '', headphones: headphones === true, ...(listen ? { listen } : {}) }
+    const files = [...new Set(needed)].filter(f => !streams.some(s => s.file === f))
+    const work: Work = { ...(sections ? { sections: sections.map(s => ({ from: s.from - begin, to: s.to - begin })) } : {}), id, project, name, from: begin, to: end, files, streams, named, alone: track ?? '', headphones: headphones === true, ...(listen ? { listen } : {}) }
     const run = async () => {
       const renderer = this.#renderers.get(this.#renderers.newUniqueId()), { size, mistake } = await renderer.start(work)
       if (mistake) throw new Mistake(mistake)
