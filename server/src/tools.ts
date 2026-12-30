@@ -67,7 +67,7 @@ export function studio(projects: Projects, library: Library, bringer: Bringer, p
       try { const r = await run(a); return typeof r === 'string' ? text(r) : r }
       catch (e) {
         if (!(e instanceof Mistake)) console.error(e)
-        return { ...text(e instanceof Mistake ? e.message : 'Something went wrong in the server. Its log has the details. If this was a render, try a shorter part: up to 19 seconds with a spectrogram.'), isError: true }
+        return { ...text(e instanceof Mistake ? e.message : 'Something went wrong in the server. Its log has the details. If this was a render, try a shorter part.'), isError: true }
       }
     }) as never)
 
