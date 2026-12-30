@@ -134,6 +134,7 @@ export class Ear {
   #wish: Listening; #from: number; #total: number; #notes: Note[]
   #left = new Float32Array(1 << 16); #right = new Float32Array(1 << 16); #count = 0
   #painter: Painter | undefined
+  #latest: [Float32Array, Float32Array] = [new Float32Array(4096), new Float32Array(4096)]  // used again, because a long render would leave much behind
   #colour = new Spectrum(4096); #colours = new Float64Array(2048)
   #power = 0; #levels: Float32Array
   #takes: Take[] = []; #taking = 0; #written: boolean; #piece: Take | undefined
@@ -178,9 +179,10 @@ export class Ear {
     this.#takes.push(p); this.#takes.sort((a, b) => b.energy - a.energy); this.#takes.length = Math.min(this.#takes.length, 8)
   }
   #recent(size: number): [Float32Array, Float32Array] {
-    const l = new Float32Array(4096), r = new Float32Array(4096), mask = this.#left.length - 1
+    const [l, r] = this.#latest, mask = this.#left.length - 1
     for (let i = 0; i < size; ++i) { const at = (this.#count + 1 - size + i) & mask; l[i] = this.#left[at]; r[i] = this.#right[at] }
-    return [l, r]
+    l.fill(0, size); r.fill(0, size)
+    return this.#latest
   }
 
   result(): Heard {
