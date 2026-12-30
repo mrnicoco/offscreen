@@ -62,3 +62,10 @@ test('files come from the page, and mistakes are explained', async () => {
   engine.ask({ do: 'give', name: `q/baked/${bake.key}.wav`, frames: 48000, rate: 48000 })
   assert.equal(engine.ask({ do: 'check', project: plugin, folder: 'q' }).reply.bakes[0].state, 'ready')
 })
+
+test('a long render hears the same without copies', async () => {
+  const [one, two] = [await Engine.start(), await Engine.start()], project = example('patterns')
+  one.ask({ do: 'load', project }); two.ask({ do: 'load', project })
+  for (let i = 0; i < 20; ++i) assert.deepEqual(two.passing({ do: 'render', frames: 4800 }), one.sound({ do: 'render', frames: 4800 }).sound)
+  assert.throws(() => two.passing({ do: 'nothing like this' }), EngineMistake)
+})

@@ -56,13 +56,13 @@ export class Renderer extends DurableObject<Env> {
       if (now.early) {  // nobody hears this part
         while (now.early) {
           const frames = Math.min(block, now.early, await now.streams.ready(now.at) - now.at)
-          now.engine.sound({ do: 'render', frames }); now.early -= frames; now.at += frames
+          now.engine.passing({ do: 'render', frames }); now.early -= frames; now.at += frames
         }
         return
       }
       const frames = Math.min(slice, now.left)
       for (let done = 0; done < frames;) {
-        const { sound } = now.engine.sound({ do: 'render', frames: Math.min(block, frames - done, await now.streams.ready(now.at) - now.at) })
+        const sound = now.engine.passing({ do: 'render', frames: Math.min(block, frames - done, await now.streams.ready(now.at) - now.at) })
         for (let i = 1; i < sound.length; i += 2) { now.meter.add(sound[i - 1], sound[i]); now.ear?.add(sound[i - 1], sound[i]); now.sections?.add(sound[i - 1], sound[i]) }
         if (now.upload) {
           now.filled = write24(sound, now.part, now.filled)
