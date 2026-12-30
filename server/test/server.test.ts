@@ -158,7 +158,7 @@ test('Claude signs in, reads, edits, renders and undoes', async () => {
     const r = await client.callTool({ name, arguments: args as Record<string, unknown> })
     return { wrong: r.isError === true, text: (r.content as { text: string }[])[0].text, content: r.content as { resource?: { blob: string } }[] }
   }
-  assert.equal((await client.listTools()).tools.length, 21)
+  assert.equal((await client.listTools()).tools.length, 22)
   assert.match((await call('list_projects', {})).text, /beat: One beat/)
   assert.match((await call('read_project', { project: 'beat' })).text, /bass: synth, 2 placements; level_db -12/)
   assert.match((await call('read_format', {})).text, /Drum pads/)
@@ -270,7 +270,8 @@ test('instruments of the library are shared by the projects', async () => {
   const client = new Client({ name: 'test', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${await connect()}` } } }))
   const call = async (name: string, args: object) => { const r = await client.callTool({ name, arguments: args as Record<string, unknown> }); return (r.content as { text: string }[])[0].text }
-  assert.equal(await call('list_instruments', { search: 'cello' }), 'Test pack (CC0)\n  test-pack/cello: Cello, D3 to E4. C1 (24): Long, C#1 (25): short')
+  assert.match(await call('list_instruments', { search: 'cello' }), /^Test pack \(CC0\)\n  test-pack\/cello: Cello, D3 to E4, \d+\.\d MB\. C1 \(24\): Long, C#1 \(25\): short\n6 more are free to bring in/)
+  assert.match(await call('list_instruments', { search: 'tuba', free: true }), /^VSCO 2 Community Edition \(CC0, free for any use\)\n  vsco-2-community-edition\/tuba-every-way-to-play: Tuba, every way to play\n/)
   assert.match(await call('list_instruments', { search: 'harp' }), /No instrument/)
   const notes = [{ start: 0, length: 1, pitch: 57 }], project = await server.projects.create('strings', { offscreen: 1, length_seconds: 3, tracks: [{ id: 'low', source: { type: 'synth', notes } }] })
   assert.match(await call('add_instrument', { project: 'strings', instrument: 'test-pack/cello' }), /The track is "cello". It plays D3 to E4. A note on one of these keys .* C1 Long, C#1 short/s)

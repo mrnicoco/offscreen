@@ -71,7 +71,7 @@ The plugin in [agent-kit/](../agent-kit/README.md) teaches Claude to use them we
 - **`copy_project`** also copies the recordings, the film, the sounds of plugins and their bakes.
 - **`measure_tracks`** gives one table with the loudness of the mix and of each track in each section. Nothing is kept. It stops after about 45 seconds and names the tracks that are left.
 
-- **`list_instruments`** shows the library with the range of each instrument and the keys that switch its ways to play, and **`add_instrument`** puts one on a track.
+- **`list_instruments`** shows the library with the range of each instrument and the keys that switch its ways to play, and **`add_instrument`** puts one on a track. **`bring_instrument`** gets one of the free orchestra VSCO 2 into the library, which `list_instruments` shows with `free`. A large one takes several calls, because Cloudflare allows 50 requests to the web for each.
 
 Claude cannot hear. `render` gives it the loudness (LUFS, ITU-R BS.1770), the peak, the loudest three seconds and the silences, of the whole mix or of one `track`. More on request:
 

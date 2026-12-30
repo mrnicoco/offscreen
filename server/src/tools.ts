@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { idOf, isObj, type Json, Mistake, type Obj, read } from './address.ts'
 import { operation } from './messages.ts'
 import { barOf, readNotes, writeNotes } from './notation.ts'
+import { type Bringer, offers } from './instruments/bring.ts'
 import { about, type Library } from './library.ts'
 import type { Plugins } from './plugins.ts'
 import type { Projects } from './projects.ts'
@@ -14,7 +15,7 @@ A project is a JSON document. Every part has an address made of ids from the out
 Read the format with read_format before the first edit, and the project with read_project. Change anything with edit_project, and write notes with write_pattern.
 Every edit is checked by the engine, kept in a history and heard at once by the person who has the project open.
 You cannot hear the result, but render measures it, for the whole mix or for one "track". Its "analysis" gives the pitch, harmonics, brightness and attack of a note, and its "spectrogram" is a picture of the sound over time. Use them to check a timbre or a part, measure_tracks to balance a mix, and ask the person to listen for the rest. Before a large change, make a copy with copy_project.
-The library has instruments made of recordings, for the sampler: list_instruments shows them, and add_instrument puts one on a track. They play without any other computer.
+The library has instruments made of recordings, for the sampler: list_instruments shows them, and add_instrument puts one on a track. If one is missing, list_instruments with "free" shows a free orchestra, and bring_instrument puts what you need from it into the library. They play without any other computer.
 Plugins run on the studio PC of the person. When it is connected, list_plugins and read_plugin_parameters tell what they can do, and see_plugin_window shows the window of one.`
 
 const short = (e: Edit) => `${e.n}. ${e.label} (${e.by}, ${e.at.slice(0, 16).replace('T', ' ')} UTC)${e.undoes ? `, undoes ${e.undoes.join(', ')}` : ''}`
@@ -55,7 +56,7 @@ const note = (key: number) => `${['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#
 type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 const picture = (data: Uint8Array, mimeType: string): Content => ({ type: 'image', data: Buffer.from(data).toString('base64'), mimeType })
 
-export function studio(projects: Projects, library: Library, plugins: () => Plugins | undefined, by: string, url: string, format: string) {
+export function studio(projects: Projects, library: Library, bringer: Bringer, plugins: () => Plugins | undefined, by: string, url: string, format: string) {
   const server = new McpServer({ name: 'offscreen', version: '0.1.0' }, { instructions })
   const id = z.string().describe('The id of the project, from list_projects')
   const text = (t: string) => ({ content: [{ type: 'text', text: t }] as Content[] })
@@ -109,15 +110,33 @@ export function studio(projects: Projects, library: Library, plugins: () => Plug
     project: id, label: z.string().max(200).describe('What this edit does, in a few words for the history'), operations: z.array(operation).min(1).max(5000),
   }), 'change', async a => `Done. ${short(await (await projects.get(a.project)).edit(by, a.label, a.operations))}`)
 
-  tool('list_instruments', 'List the instruments of the library', 'Lists the instruments that the sampler can play, with their range, and the keys that switch between ways to play, such as bowed and plucked. Notes outside the range are silent.', z.object({
+  tool('list_instruments', 'List the instruments of the library', 'Lists the instruments that the sampler can play, with their range, and the keys that switch between ways to play, such as bowed and plucked. Notes outside the range are silent. With "free" it lists instead what bring_instrument can add to the library.', z.object({
     search: z.string().max(100).optional().describe('Only those with these words in their name or the name of their collection'),
+    free: z.boolean().default(false).describe('List the instruments of free collections that are not in the library yet'),
   }), 'read', async a => {
-    const words = (a.search ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-    const lines = (await library.packs()).flatMap(p => {
-      const found = p.instruments.filter(i => { const all = `${p.id} ${p.name} ${i.id} ${i.name} ${i.switches.map(s => s.name).join(' ')}`.toLowerCase(); return words.every(w => all.includes(w)) })
-      return found.length ? [`${p.name}${p.licence ? ` (${p.licence})` : ''}`, ...found.map(i => `  ${p.id}/${i.id}: ${i.name}, ${note(i.keys[0])} to ${note(i.keys[1])}${i.switches.length ? `. ${i.switches.map(s => `${note(s.key)} (${s.key}): ${s.name}`).join(', ')}` : ''}`)] : []
+    const words = (a.search ?? '').toLowerCase().split(/\s+/).filter(Boolean), fits = (all: string) => words.every(w => all.toLowerCase().includes(w)), packs = await library.packs()
+    const more = offers.filter(o => fits(`${o.pack} ${o.from.name} ${o.id} ${o.name}`) && !packs.some(p => p.id === o.pack && p.instruments.some(i => i.id === o.id)))
+    if (a.free) return more.map((o, i) => `${o.pack === more[i - 1]?.pack ? '' : `${o.from.name} (${o.from.licence})\n`}  ${o.pack}/${o.id}: ${o.name}`).join('\n') || 'No free instrument that is missing in the library has these words in its name.'
+    const lines = packs.flatMap(p => {
+      const found = p.instruments.filter(i => fits(`${p.id} ${p.name} ${i.id} ${i.name} ${i.switches.map(s => s.name).join(' ')}`))
+      return found.length ? [`${p.name}${p.licence ? ` (${p.licence})` : ''}`, ...found.map(i => `  ${p.id}/${i.id}: ${i.name}, ${note(i.keys[0])} to ${note(i.keys[1])}, ${(i.bytes / 1e6).toFixed(1)} MB${i.switches.length ? `. ${i.switches.map(s => `${note(s.key)} (${s.key}): ${s.name}`).join(', ')}` : ''}`)] : []
     })
-    return lines.join('\n') || (words.length ? 'No instrument has these words in its name.' : 'The library is empty. The person can add SFZ and SF2 instruments in the Studio, with "Track" and then "Instrument…". A free orchestra is one click away there.')
+    if (!lines.length) lines.push(words.length ? 'No instrument of the library has these words in its name.' : 'The library is empty.')
+    if (more.length) lines.push(`${more.length} more ${more.length > 1 ? 'are' : 'is'} free to bring in. Ask again with "free" to see ${more.length > 1 ? 'them' : 'it'}.`)
+    return lines.join('\n')
+  })
+
+  tool('bring_instrument', 'Bring a free instrument into the library', `Puts an instrument of a free collection into the library, which all projects share. Then add_instrument can put it on a track.
+A large one arrives over several calls: call it again with the same instrument until the answer says that it is in the library. Bring one at a time, and only those that you need, because the storage is limited. The names that end with "every way to play" are the largest.`, z.object({
+    instrument: z.string().describe('From list_instruments with "free", such as "vsco-2-community-edition/tuba-sustained"'),
+  }), 'change', async a => {
+    const [pack, name, ...more] = a.instrument.split('/')
+    if (!pack || !name || more.length) throw new Mistake('an instrument is written like "vsco-2-community-edition/tuba-sustained"')
+    if ((await library.packs()).some(p => p.id === pack && p.instruments.some(i => i.id === name))) return `${a.instrument} is in the library already.`
+    const { name: title, have, of, remarks, done } = await bringer.bring(pack, name), notes = remarks.length ? ` ${remarks.join('. ')}.` : ''
+    if (!done) return `${title}: ${have} of ${of} recordings have arrived.${notes} Call bring_instrument again with the same instrument to go on.`
+    const known = (await library.packs()).find(p => p.id === pack)!.instruments.find(i => i.id === name)!
+    return `${title} is in the library as ${a.instrument}: ${note(known.keys[0])} to ${note(known.keys[1])}, ${(known.bytes / 1e6).toFixed(1)} MB.${notes}`
   })
 
   tool('add_instrument', 'Put an instrument on a track', 'Makes a new track that plays an instrument of the library, or gives it to a track that exists, which keeps its notes. Afterwards every setting of its groups can be changed with edit_project, and it plays notes and patterns like a synth.', z.object({

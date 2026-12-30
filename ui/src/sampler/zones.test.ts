@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { objects, type Obj } from '../sound/types.ts'
-import { vsco } from './free.ts'
+import { vsco } from '../../../server/src/instruments/free.ts'
 import { boxOf, boxesOf, firstLoop, peaksOf, pulled, shown, under, written } from './zones.ts'
 
 const group: Obj = { id: 'long', zones: [{ id: 'c3', file: 'a.wav', root: 48, keys: [40, 50], velocities: [0, 0.5] }, { id: 'g3', file: 'b.wav', keys: ['F3', 'A3'] }, { id: 'all', file: 'c.wav' }] }
