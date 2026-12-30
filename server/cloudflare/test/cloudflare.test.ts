@@ -15,9 +15,9 @@ const root = join(import.meta.dirname, '../..'), password = 'correct horse batte
 let folder: string, url: string, worker: ChildProcess, cookie: string
 type Obj = { [key: string]: any }
 
-async function start() {
+async function start(storage = 60e6) {
   const port = new URL(url).port
-  worker = spawn(process.execPath, [join(root, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--port', port, '--persist-to', folder, '--var', `OFFSCREEN_PASSWORD:${password}`, '--var', 'OFFSCREEN_STORAGE:60000000', '--log-level', 'error', '--show-interactive-dev-session', 'false'],
+  worker = spawn(process.execPath, [join(root, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--port', port, '--persist-to', folder, '--var', `OFFSCREEN_PASSWORD:${password}`, '--var', `OFFSCREEN_STORAGE:${storage}`, '--log-level', 'error', '--show-interactive-dev-session', 'false'],
     { cwd: root, detached: true, stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } })
   for (let i = 0; i < 600; ++i) {
     if (await fetch(`${url}/health`).then(r => r.ok, () => false)) return
@@ -269,6 +269,47 @@ test('old bakes make room, but not the ones that play', async () => {
   assert.equal((await ask(`/files/baked/baked/${other}.wav`, { headers: { range: 'bytes=0-9' } })).status, 404)
   assert.equal((await ask(`/files/baked/baked/${key}.wav`, { headers: { range: 'bytes=0-9' } })).status, 206)
   assert.match((await put('film/more.mp4', sound)).error, /the storage is full/)
+})
+
+test('a long piece with many plugins renders, although its bakes are larger than the memory', async () => {
+  await stop(); await start(1e9)  // more room than the test before needs
+  const seconds = 60, paths = ['a', 'b', 'c', 'd', 'late'], late = 5.5
+  const source = (n: number) => ({ type: 'plugin', tail_s: 0, plugins: [{ id: 'synth', plugin: '0123456789ABCDEF0123456789ABCDEF' }], notes: [{ start: 0, length: seconds - (n === 4 ? late : 0), pitch: 60 + n }] })
+  const tracks = paths.map((id, n) => ({ id, level_db: 0, source: source(n) })) as Obj[]
+  tracks[4] = { id: 'group', start: 2.5, children: [{ ...tracks[4], start: 3 }] }
+  assert.equal((await create('many', { offscreen: 1, name: 'Many', length_seconds: seconds, tracks })).status, 201)
+  const bakes = await new Promise<Obj[]>(done => {
+    const socket = new WebSocket(`${url.replace('http', 'ws')}/live?project=many`, { headers: { cookie, origin: url } })
+    socket.on('message', d => { const m = JSON.parse(String(d)); if (m.type === 'bakes') { done(m.bakes); socket.close() } })
+  })
+  assert.equal(bakes.length, 5)
+  // Every bake steps to another level each second, so a sample tells where it comes from. The right side of "late" is alone.
+  const level = (n: number, t: number) => (n + 1) / 100 + t / 10000
+  for (const b of bakes) {
+    const n = paths.indexOf(b.path.split('/').at(-2)), frames = 48000 * (seconds - (n === 4 ? late : 0)), wav = Buffer.alloc(44 + frames * 8)
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + frames * 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(3, 20); wav.writeUInt16LE(2, 22)
+    wav.writeUInt32LE(48000, 24); wav.writeUInt32LE(384000, 28); wav.writeUInt16LE(8, 32); wav.writeUInt16LE(32, 34); wav.write('data', 36); wav.writeUInt32LE(frames * 8, 40)
+    const sound = new Float32Array(frames * 2)
+    for (let i = 0; i < frames; ++i) { const x = level(n, Math.floor(i / 48000)); if (n < 4) sound[2 * i] = x; else sound[2 * i + 1] = x }
+    Buffer.from(sound.buffer).copy(wav, 44)
+    assert.equal((await json(`/api/projects/many/baked/${b.key}.wav`, { method: 'PUT', body: new Uint8Array(wav) })).status, 201)
+  }
+  await stop(); await start(1e9)  // the project is looked at again
+  const { call, client } = await claude()
+  const listen = async (args: Obj) => {
+    const r = await call('render', { project: 'many', ...args })
+    assert.ok(!r.isError, r.content[0].text)
+    const said = JSON.parse(r.content[0].text), d = new DataView(await (await ask(new URL(said.listen).pathname)).arrayBuffer())
+    assert.equal(said.waiting_plugins, undefined)
+    return (t: number, side: number) => { const at = 44 + Math.round(t * 48000) * 6 + side * 3; return (d.getUint8(at) | d.getUint8(at + 1) << 8 | d.getInt8(at + 2) << 16) / 8388608 }
+  }
+  const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-5, `${what}: ${a} instead of ${b}`)
+  const left = (t: number) => [0, 1, 2, 3].reduce((sum, n) => sum + level(n, Math.floor(t)), 0), right = (t: number) => t < late ? 0 : level(4, Math.floor(t - late))
+  const mix = await listen({}), part = await listen({ from: 31.2, to: 40 }), alone = await listen({ track: 'b', from: 20, to: 24 })
+  for (let t = 0.05; t < seconds - 0.05; t += 0.1) { near(mix(t, 0), left(t), `left at ${t}`); near(mix(t, 1), right(t), `right at ${t}`) }
+  for (let t = 0.05; t < 8.7; t += 0.1) { near(part(t, 0), left(31.2 + t), `part at ${t}`); near(part(t, 1), right(31.2 + t), `right of the part at ${t}`) }
+  for (let t = 0.05; t < 3.9; t += 0.1) near(alone(t, 0), level(1, Math.floor(20 + t)), `alone at ${t}`)
+  await client.close()
 })
 
 async function claude() {
