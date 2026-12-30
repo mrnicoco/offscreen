@@ -11,7 +11,7 @@ Read `offscreen-studio` first if you have not worked in this studio yet. You can
 
 1. Name the sections from the markers, the placements or the person, with their times in seconds.
 2. `measure_tracks` with these sections. Keep this table as "before".
-3. `render` the whole mix with `spectrogram`, 19 seconds or less, once in a quiet and once in the fullest section.
+3. `render` the whole mix with `spectrogram`, once in a quiet and once in the fullest section.
 4. `render` single tracks with `spectrogram` only where the table or the picture shows a problem.
 
 For work on a finished piece, use `copy_project` first and correct the copy.
